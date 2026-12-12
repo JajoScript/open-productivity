@@ -2,11 +2,10 @@
 
 //! Application state and its transitions. No window code, so it is tested directly.
 
-use std::any::Any;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use open_productivity_core::{Preferences, Workspace, WorkspaceError, open_database};
+use open_productivity_core::{Connection, Preferences, Workspace, WorkspaceError, open_database};
 
 use crate::text;
 
@@ -20,8 +19,9 @@ pub struct Dirs {
 }
 
 impl Dirs {
-    /// A non-empty `home` wins. Otherwise the system folders are used: the *local* data
-    /// folder, because on Windows Roaming would sync an in-use database between machines.
+    /// A non-empty `home` wins. Otherwise the system folders are used: the *local*
+    /// ones, because on Windows Roaming would copy an in-use database and paths of this
+    /// machine to other machines.
     pub fn resolve(
         home: Option<OsString>,
         system_data: Option<PathBuf>,
@@ -47,7 +47,7 @@ impl Dirs {
         Dirs::resolve(
             std::env::var_os("OPEN_PRODUCTIVITY_HOME"),
             dirs::data_local_dir(),
-            dirs::config_dir(),
+            dirs::config_local_dir(),
         )
     }
 }
@@ -90,9 +90,8 @@ pub struct Session {
     prefs: Preferences,
     pub screen: Screen,
     pub notice: Option<Notice>,
-    // The core does not re-export the connection type, so it is held opaquely.
     // Kept only so the active database stays open while the workspace is.
-    _database: Option<Box<dyn Any>>,
+    _database: Option<Connection>,
 }
 
 impl Session {
@@ -157,7 +156,7 @@ impl Session {
         let workspace = load(root).map_err(|e| text::workspace_error(&e))?;
         let database =
             open_database(&self.dirs.data, &workspace).map_err(|e| text::database_error(&e))?;
-        self._database = Some(Box::new(database));
+        self._database = Some(database);
         self.screen = Screen::Workspace(workspace);
         self.notice = None;
         Ok(())

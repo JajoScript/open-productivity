@@ -9,4 +9,5 @@ mod workspace;
 
 pub use database::{DatabaseError, get_setting, open_database, set_setting};
 pub use preferences::Preferences;
+pub use rusqlite::Connection;
 pub use workspace::{Workspace, WorkspaceError};
