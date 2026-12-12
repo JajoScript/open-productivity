@@ -1,0 +1,22 @@
+[package]
+name = "open-productivity-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "open-productivity"
+path = "src/main.rs"
+
+[dependencies]
+dirs = "6"
+gpui-kit = "=0.13.0"
+open-productivity-core = { path = "../core" }
+
+[dev-dependencies]
+gpui-kit = { version = "=0.13.0", features = ["test-support"] }
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
