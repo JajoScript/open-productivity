@@ -70,6 +70,10 @@ Las preferencias de cada equipo (`preferences.json`) están en la carpeta de con
 
 > Aviso: como `data/` todavía está vacía y la base activa no está en el workspace, copiar la carpeta del workspace aún no respalda tu configuración ni tus datos.
 
+## Selector de carpetas en Linux
+
+El selector usa `xdg-desktop-portal`. Si no está disponible, como ocurre en WSL, la aplicación muestra un campo para escribir la ruta.
+
 ## Compilar para Windows desde WSL
 
 `scripts/windows.sh` ejecuta el `cargo.exe` de Windows sobre este mismo repositorio, para probar en Windows sin cambiar de sistema:
