@@ -5,7 +5,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use open_productivity_core::{Connection, Preferences, Workspace, WorkspaceError, open_database};
+use open_productivity_core::{
+    Connection, DatabaseError, Language, Preferences, ThemePreference, Weekday, Workspace,
+    WorkspaceError, first_weekday, open_database, set_first_weekday,
+};
 
 use crate::text;
 
@@ -52,15 +55,75 @@ impl Dirs {
     }
 }
 
+/// The language to draw with: the saved one, else the system's (`es*` is Spanish,
+/// anything else English).
+pub fn effective_language(saved: Option<Language>, system_locale: Option<&str>) -> Language {
+    saved.unwrap_or_else(|| {
+        let is_spanish = system_locale.is_some_and(|l| {
+            let lang = l.split(['-', '_']).next().unwrap_or("");
+            lang.eq_ignore_ascii_case("es")
+        });
+        if is_spanish {
+            Language::Es
+        } else {
+            Language::En
+        }
+    })
+}
+
+/// Why a notice exists. Kept as data, not text, so it follows the interface language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cause {
+    PickerFailed,
+    PathEmpty,
+    PathNoHome,
+    PathNotAbsolute(String),
+    NotFound(PathBuf),
+    NotEmpty(PathBuf),
+    NotAWorkspace(PathBuf),
+    NewerFormat,
+    InvalidManifest(String),
+    WorkspaceIo(String),
+    NewerSchema,
+    DatabaseOpen(String),
+    DatabaseIo(String),
+    LastWorkspaceFailed { path: PathBuf, reason: Box<Cause> },
+    LastWorkspaceNotSaved(String),
+    SettingNotSaved(String),
+}
+
+impl From<&WorkspaceError> for Cause {
+    fn from(err: &WorkspaceError) -> Self {
+        match err {
+            WorkspaceError::NotFound(p) => Cause::NotFound(p.clone()),
+            WorkspaceError::NotEmpty(p) => Cause::NotEmpty(p.clone()),
+            WorkspaceError::NotAWorkspace(p) => Cause::NotAWorkspace(p.clone()),
+            WorkspaceError::NewerFormat { .. } => Cause::NewerFormat,
+            WorkspaceError::Invalid(detail) => Cause::InvalidManifest(detail.to_string()),
+            WorkspaceError::Io(e) => Cause::WorkspaceIo(e.to_string()),
+        }
+    }
+}
+
+impl From<&DatabaseError> for Cause {
+    fn from(err: &DatabaseError) -> Self {
+        match err {
+            DatabaseError::NewerSchema { .. } => Cause::NewerSchema,
+            DatabaseError::Sqlite(e) => Cause::DatabaseOpen(e.to_string()),
+            DatabaseError::Io(e) => Cause::DatabaseIo(e.to_string()),
+        }
+    }
+}
+
 /// Turns text typed by the user into a folder path. Pure, so it is tested without a window.
 /// Surrounding spaces are trimmed; a leading `~` (alone or before `/`) is the home folder.
-pub fn parse_typed_path(input: &str, home: Option<&Path>) -> Result<PathBuf, String> {
+pub fn parse_typed_path(input: &str, home: Option<&Path>) -> Result<PathBuf, Cause> {
     let typed = input.trim();
     if typed.is_empty() {
-        return Err(text::PATH_EMPTY.into());
+        return Err(Cause::PathEmpty);
     }
     let path = if typed == "~" || typed.starts_with("~/") {
-        let home = home.ok_or_else(|| text::PATH_NO_HOME.to_string())?;
+        let home = home.ok_or(Cause::PathNoHome)?;
         match typed[1..].trim_start_matches('/') {
             "" => home.to_path_buf(),
             rest => home.join(rest),
@@ -71,7 +134,7 @@ pub fn parse_typed_path(input: &str, home: Option<&Path>) -> Result<PathBuf, Str
     if path.is_absolute() {
         Ok(path)
     } else {
-        Err(text::path_not_absolute(typed))
+        Err(Cause::PathNotAbsolute(typed.to_string()))
     }
 }
 
@@ -84,22 +147,26 @@ pub enum NoticeKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub kind: NoticeKind,
-    pub text: String,
+    pub cause: Cause,
 }
 
 impl Notice {
-    fn error(text: String) -> Self {
+    fn error(cause: Cause) -> Self {
         Notice {
             kind: NoticeKind::Error,
-            text,
+            cause,
         }
     }
 
-    fn warning(text: String) -> Self {
+    fn warning(cause: Cause) -> Self {
         Notice {
             kind: NoticeKind::Warning,
-            text,
+            cause,
         }
+    }
+
+    pub fn text(&self, language: Language) -> String {
+        text::cause(language, &self.cause)
     }
 }
 
@@ -111,28 +178,85 @@ pub enum Screen {
 pub struct Session {
     dirs: Dirs,
     prefs: Preferences,
+    system_locale: Option<String>,
     pub screen: Screen,
     pub notice: Option<Notice>,
-    // Kept only so the active database stays open while the workspace is.
-    _database: Option<Connection>,
+    // Open while the workspace is; holds its per-workspace settings.
+    database: Option<Connection>,
+}
+
+// Setters and getters that only the settings screen (slice 03, task 3) uses.
+#[cfg_attr(not(test), expect(dead_code))]
+impl Session {
+    pub fn language(&self) -> Language {
+        effective_language(self.prefs.language, self.system_locale.as_deref())
+    }
+
+    pub fn saved_language(&self) -> Option<Language> {
+        self.prefs.language
+    }
+
+    pub fn theme(&self) -> ThemePreference {
+        self.prefs.theme
+    }
+
+    pub fn sidebar_collapsed(&self) -> bool {
+        self.prefs.sidebar_collapsed
+    }
+
+    pub fn set_language(&mut self, language: Option<Language>) {
+        self.prefs.language = language;
+        self.save_prefs();
+    }
+
+    pub fn set_theme(&mut self, theme: ThemePreference) {
+        self.prefs.theme = theme;
+        self.save_prefs();
+    }
+
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool) {
+        self.prefs.sidebar_collapsed = collapsed;
+        self.save_prefs();
+    }
+
+    /// Monday when no workspace is open or it cannot be read.
+    pub fn first_weekday(&self) -> Weekday {
+        self.database
+            .as_ref()
+            .and_then(|db| first_weekday(db).ok())
+            .unwrap_or(Weekday::Monday)
+    }
+
+    /// Does nothing without an open workspace.
+    pub fn set_first_weekday(&mut self, day: Weekday) {
+        let Some(db) = &self.database else { return };
+        if let Err(e) = set_first_weekday(db, day) {
+            self.notice = Some(Notice::warning(Cause::SettingNotSaved(e.to_string())));
+        }
+    }
 }
 
 impl Session {
     /// Loads the preferences and reopens the last workspace if there is one.
-    pub fn start(dirs: Dirs) -> Session {
+    /// `system_locale` is the system's locale (e.g. `es-CL`), used while no language is saved.
+    pub fn start(dirs: Dirs, system_locale: Option<String>) -> Session {
         let prefs = Preferences::load(&dirs.config);
         let last = prefs.last_workspace.clone();
         let mut session = Session {
             dirs,
             prefs,
+            system_locale,
             screen: Screen::Welcome,
             notice: None,
-            _database: None,
+            database: None,
         };
         if let Some(path) = last {
             // The preference is kept on failure: the folder may be on a disconnected drive.
             if let Err(reason) = session.try_open(&path, Workspace::open) {
-                session.notice = Some(Notice::warning(text::last_workspace_failed(&path, &reason)));
+                session.notice = Some(Notice::warning(Cause::LastWorkspaceFailed {
+                    path,
+                    reason: Box::new(reason),
+                }));
             }
         }
         session
@@ -149,19 +273,25 @@ impl Session {
     /// Goes back to the welcome screen. `last_workspace` is kept.
     pub fn leave(&mut self) {
         self.screen = Screen::Welcome;
-        self._database = None;
+        self.database = None;
         self.notice = None;
     }
 
     /// The native picker could not start (not the user cancelling). The technical detail
     /// is the caller's to log; the screen only asks for a typed path.
     pub fn picker_failed(&mut self) {
-        self.notice = Some(Notice::warning(text::PICKER_FAILED.into()));
+        self.notice = Some(Notice::warning(Cause::PickerFailed));
     }
 
     /// Shows a problem with the typed path, as the picker flow would show it.
-    pub fn path_error(&mut self, message: String) {
-        self.notice = Some(Notice::error(message));
+    pub fn path_error(&mut self, cause: Cause) {
+        self.notice = Some(Notice::error(cause));
+    }
+
+    fn save_prefs(&mut self) {
+        if let Err(e) = self.prefs.save(&self.dirs.config) {
+            self.notice = Some(Notice::warning(Cause::SettingNotSaved(e.to_string())));
+        }
     }
 
     fn open_chosen(&mut self, root: &Path, load: fn(&Path) -> Result<Workspace, WorkspaceError>) {
@@ -170,10 +300,10 @@ impl Session {
                 self.prefs.last_workspace = Some(root.to_path_buf());
                 self.notice = match self.prefs.save(&self.dirs.config) {
                     Ok(()) => None,
-                    Err(e) => Some(Notice::warning(text::preferences_not_saved(&e))),
+                    Err(e) => Some(Notice::warning(Cause::LastWorkspaceNotSaved(e.to_string()))),
                 };
             }
-            Err(message) => self.notice = Some(Notice::error(message)),
+            Err(cause) => self.notice = Some(Notice::error(cause)),
         }
     }
 
@@ -182,11 +312,10 @@ impl Session {
         &mut self,
         root: &Path,
         load: fn(&Path) -> Result<Workspace, WorkspaceError>,
-    ) -> Result<(), String> {
-        let workspace = load(root).map_err(|e| text::workspace_error(&e))?;
-        let database =
-            open_database(&self.dirs.data, &workspace).map_err(|e| text::database_error(&e))?;
-        self._database = Some(database);
+    ) -> Result<(), Cause> {
+        let workspace = load(root).map_err(|e| Cause::from(&e))?;
+        let database = open_database(&self.dirs.data, &workspace).map_err(|e| Cause::from(&e))?;
+        self.database = Some(database);
         self.screen = Screen::Workspace(workspace);
         self.notice = None;
         Ok(())
@@ -226,10 +355,10 @@ mod tests {
         }
     }
 
-    fn error_text(session: &Session) -> &str {
+    fn error_text(session: &Session) -> String {
         let notice = session.notice.as_ref().expect("a notice");
         assert_eq!(notice.kind, NoticeKind::Error);
-        &notice.text
+        notice.text(Language::Es)
     }
 
     #[test]
@@ -257,7 +386,7 @@ mod tests {
     #[test]
     fn starts_on_welcome_without_a_previous_workspace() {
         let env = env();
-        let session = Session::start(env.dirs.clone());
+        let session = Session::start(env.dirs.clone(), None);
         assert!(matches!(session.screen, Screen::Welcome));
         assert!(session.notice.is_none());
     }
@@ -266,7 +395,7 @@ mod tests {
     fn create_opens_the_workspace_and_remembers_it() {
         let env = env();
         let root = env.ws_parent.join("My Notes");
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
 
         assert_eq!(open_name(&session), Some("My Notes"));
@@ -286,9 +415,9 @@ mod tests {
     fn reopening_the_app_enters_the_last_workspace() {
         let env = env();
         let root = env.ws_parent.join("w");
-        Session::start(env.dirs.clone()).create(&root);
+        Session::start(env.dirs.clone(), None).create(&root);
 
-        let session = Session::start(env.dirs.clone());
+        let session = Session::start(env.dirs.clone(), None);
         assert_eq!(open_name(&session), Some("w"));
         assert!(session.notice.is_none());
     }
@@ -297,10 +426,10 @@ mod tests {
     fn create_on_an_existing_workspace_opens_it_unchanged() {
         let env = env();
         let root = env.ws_parent.join("w");
-        Session::start(env.dirs.clone()).create(&root);
+        Session::start(env.dirs.clone(), None).create(&root);
         let before = fs::read(root.join("workspace.json")).unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.leave();
         session.create(&root);
         assert_eq!(open_name(&session), Some("w"));
@@ -311,10 +440,10 @@ mod tests {
     fn open_works_on_an_existing_workspace() {
         let env = env();
         let root = env.ws_parent.join("w");
-        Session::start(env.dirs.clone()).create(&root);
+        Session::start(env.dirs.clone(), None).create(&root);
         fs::remove_dir_all(&env.dirs.config).unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.open(&root);
         assert_eq!(open_name(&session), Some("w"));
         assert_eq!(
@@ -330,7 +459,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.txt"), "x").unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         assert!(matches!(session.screen, Screen::Welcome));
         assert!(error_text(&session).contains("ya tiene otros archivos"));
@@ -344,7 +473,7 @@ mod tests {
         let root = env.ws_parent.join("plain");
         fs::create_dir_all(&root).unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.open(&root);
         assert!(matches!(session.screen, Screen::Welcome));
         assert!(error_text(&session).contains("no es un workspace"));
@@ -355,7 +484,7 @@ mod tests {
     #[test]
     fn open_a_missing_folder_shows_an_error() {
         let env = env();
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.open(&env.ws_parent.join("nope"));
         assert!(error_text(&session).contains("No se encontró la carpeta"));
     }
@@ -369,7 +498,7 @@ mod tests {
             r#"{"format": 99, "id": "0190a0a0-0000-7000-8000-000000000000", "name": "f"}"#;
         fs::write(root.join("workspace.json"), manifest).unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.open(&root);
         assert!(matches!(session.screen, Screen::Welcome));
         assert!(error_text(&session).contains("versión más nueva"));
@@ -386,7 +515,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("workspace.json"), "{ nope").unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.open(&root);
         assert!(error_text(&session).contains("no se puede leer"));
     }
@@ -397,7 +526,7 @@ mod tests {
         let root = env.ws_parent.join("file");
         fs::write(&root, "not a folder").unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         assert!(matches!(session.screen, Screen::Welcome));
         assert!(session.notice.is_some());
@@ -410,7 +539,7 @@ mod tests {
         // A file where the data folder should be makes the database fail to open.
         fs::write(&env.dirs.data, "in the way").unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         assert!(matches!(session.screen, Screen::Welcome));
         assert!(error_text(&session).contains("base de datos"));
@@ -423,26 +552,30 @@ mod tests {
         let root = env.ws_parent.join("w");
         fs::write(&env.dirs.config, "in the way").unwrap();
 
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         assert_eq!(open_name(&session), Some("w"));
         let notice = session.notice.as_ref().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
-        assert!(notice.text.contains("no se pudo guardar"));
+        assert!(notice.text(Language::Es).contains("no se pudo guardar"));
     }
 
     #[test]
     fn missing_last_workspace_warns_with_the_path_and_keeps_the_preference() {
         let env = env();
         let root = env.ws_parent.join("gone");
-        Session::start(env.dirs.clone()).create(&root);
+        Session::start(env.dirs.clone(), None).create(&root);
         fs::remove_dir_all(&root).unwrap();
 
-        let session = Session::start(env.dirs.clone());
+        let session = Session::start(env.dirs.clone(), None);
         assert!(matches!(session.screen, Screen::Welcome));
         let notice = session.notice.as_ref().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
-        assert!(notice.text.contains(&root.display().to_string()));
+        assert!(
+            notice
+                .text(Language::Es)
+                .contains(&root.display().to_string())
+        );
         assert_eq!(
             Preferences::load(&env.dirs.config).last_workspace,
             Some(root)
@@ -453,7 +586,7 @@ mod tests {
     fn leaving_keeps_the_last_workspace() {
         let env = env();
         let root = env.ws_parent.join("w");
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         session.leave();
         assert!(matches!(session.screen, Screen::Welcome));
@@ -468,7 +601,7 @@ mod tests {
     fn a_failed_open_keeps_the_current_workspace() {
         let env = env();
         let root = env.ws_parent.join("w");
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         session.open(&env.ws_parent.join("nope"));
         assert_eq!(open_name(&session), Some("w"));
@@ -478,11 +611,11 @@ mod tests {
     #[test]
     fn picker_failure_is_shown() {
         let env = env();
-        let mut session = Session::start(env.dirs.clone());
+        let mut session = Session::start(env.dirs.clone(), None);
         session.picker_failed();
         let notice = session.notice.as_ref().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
-        assert_eq!(notice.text, text::PICKER_FAILED);
+        assert_eq!(notice.cause, Cause::PickerFailed);
     }
 
     fn abs(rest: &str) -> PathBuf {
@@ -507,27 +640,18 @@ mod tests {
 
     #[test]
     fn typed_tilde_without_home_is_an_error() {
-        assert_eq!(
-            parse_typed_path("~/x", None),
-            Err(text::PATH_NO_HOME.into())
-        );
+        assert_eq!(parse_typed_path("~/x", None), Err(Cause::PathNoHome));
     }
 
     #[test]
     fn typed_empty_or_relative_paths_are_errors() {
         let home = abs("home");
-        assert_eq!(
-            parse_typed_path("", Some(&home)),
-            Err(text::PATH_EMPTY.into())
-        );
-        assert_eq!(
-            parse_typed_path("  ", Some(&home)),
-            Err(text::PATH_EMPTY.into())
-        );
+        assert_eq!(parse_typed_path("", Some(&home)), Err(Cause::PathEmpty));
+        assert_eq!(parse_typed_path("  ", Some(&home)), Err(Cause::PathEmpty));
         for rel in ["notes", "./notes", "../notes", "~user/x", "a/b"] {
             assert_eq!(
                 parse_typed_path(rel, Some(&home)),
-                Err(text::path_not_absolute(rel)),
+                Err(Cause::PathNotAbsolute(rel.to_string())),
                 "{rel}"
             );
         }
@@ -537,5 +661,122 @@ mod tests {
     fn typed_absolute_path_is_kept() {
         let p = abs("some/dir");
         assert_eq!(parse_typed_path(p.to_str().unwrap(), None), Ok(p));
+    }
+
+    #[test]
+    fn effective_language_prefers_the_saved_one() {
+        assert_eq!(
+            effective_language(Some(Language::En), Some("es-CL")),
+            Language::En
+        );
+        assert_eq!(
+            effective_language(Some(Language::Es), Some("en-US")),
+            Language::Es
+        );
+        assert_eq!(effective_language(Some(Language::Es), None), Language::Es);
+    }
+
+    #[test]
+    fn effective_language_falls_back_to_the_system() {
+        for es in ["es", "es-CL", "es_ES", "ES-mx", "es_ES.UTF-8"] {
+            assert_eq!(effective_language(None, Some(es)), Language::Es, "{es}");
+        }
+        for en in ["en", "en-US", "fr-FR", "de", "esperanto", "", "C"] {
+            assert_eq!(effective_language(None, Some(en)), Language::En, "{en}");
+        }
+        assert_eq!(effective_language(None, None), Language::En);
+    }
+
+    #[test]
+    fn session_language_uses_the_given_system_locale() {
+        let env = env();
+        let es = Session::start(env.dirs.clone(), Some("es-CL".into()));
+        let en = Session::start(env.dirs.clone(), Some("ja-JP".into()));
+        assert_eq!(es.language(), Language::Es);
+        assert_eq!(en.language(), Language::En);
+        assert_eq!(es.saved_language(), None);
+    }
+
+    #[test]
+    fn preferences_are_saved_at_once_and_read_back() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.set_language(Some(Language::Es));
+        session.set_theme(ThemePreference::Dark);
+        session.set_sidebar_collapsed(true);
+        assert!(session.notice.is_none());
+
+        let loaded = Preferences::load(&env.dirs.config);
+        assert_eq!(loaded.language, Some(Language::Es));
+        assert_eq!(loaded.theme, ThemePreference::Dark);
+        assert!(loaded.sidebar_collapsed);
+
+        let again = Session::start(env.dirs.clone(), Some("en".into()));
+        assert_eq!(again.language(), Language::Es);
+        assert_eq!(again.theme(), ThemePreference::Dark);
+        assert!(again.sidebar_collapsed());
+
+        let mut session = again;
+        session.set_language(None);
+        assert_eq!(session.language(), Language::En);
+        assert_eq!(Preferences::load(&env.dirs.config).language, None);
+    }
+
+    #[test]
+    fn a_failed_save_applies_the_change_and_warns() {
+        let env = env();
+        fs::write(&env.dirs.config, "in the way").unwrap();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.set_theme(ThemePreference::Light);
+        session.set_language(Some(Language::Es));
+        session.set_sidebar_collapsed(true);
+        assert_eq!(session.theme(), ThemePreference::Light);
+        assert_eq!(session.language(), Language::Es);
+        assert!(session.sidebar_collapsed());
+        let notice = session.notice.as_ref().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Warning);
+        assert!(matches!(notice.cause, Cause::SettingNotSaved(_)));
+    }
+
+    #[test]
+    fn a_notice_follows_the_language_it_is_drawn_in() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.open(&env.ws_parent.join("nope"));
+        let notice = session.notice.clone().unwrap();
+        assert!(
+            notice
+                .text(Language::Es)
+                .contains("No se encontró la carpeta")
+        );
+        assert!(notice.text(Language::En).contains("was not found"));
+    }
+
+    #[test]
+    fn the_first_weekday_belongs_to_the_workspace() {
+        let env = env();
+        let (a, b) = (env.ws_parent.join("a"), env.ws_parent.join("b"));
+        let mut session = Session::start(env.dirs.clone(), None);
+        // Nothing open: the default, and setting does nothing.
+        assert_eq!(session.first_weekday(), Weekday::Monday);
+        session.set_first_weekday(Weekday::Friday);
+        assert_eq!(session.first_weekday(), Weekday::Monday);
+
+        session.create(&a);
+        assert_eq!(session.first_weekday(), Weekday::Monday);
+        session.set_first_weekday(Weekday::Sunday);
+        assert_eq!(session.first_weekday(), Weekday::Sunday);
+        assert!(session.notice.is_none());
+
+        session.leave();
+        session.create(&b);
+        assert_eq!(session.first_weekday(), Weekday::Monday);
+        session.set_first_weekday(Weekday::Wednesday);
+
+        session.open(&a);
+        assert_eq!(session.first_weekday(), Weekday::Sunday);
+        // Kept after restarting.
+        let session = Session::start(env.dirs.clone(), None);
+        assert_eq!(session.first_weekday(), Weekday::Sunday);
     }
 }

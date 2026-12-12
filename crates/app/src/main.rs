@@ -8,6 +8,7 @@
 
 mod state;
 mod text;
+mod theme;
 mod view;
 
 use gpui_kit::component::TitleBar;
@@ -29,6 +30,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            theme::init_font(cx);
 
             // Closing the window ends the application.
             cx.on_window_closed(|cx, _| {
@@ -50,7 +52,9 @@ fn main() {
             options.window_min_size = Some(size(px(720.), px(480.)));
 
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| AppView::new(Session::start(dirs), window, cx))
+                cx.new(|cx| {
+                    AppView::new(Session::start(dirs, sys_locale::get_locale()), window, cx)
+                })
             })
             .detach_and_log_err(cx);
         });
