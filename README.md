@@ -4,7 +4,7 @@ Aplicación de escritorio de productividad. Es local: funciona sin cuenta ni nub
 
 ## Estado
 
-En desarrollo. La versión 0.1 solo permite crear un workspace (una carpeta elegida por ti), abrirlo y recordarlo para la siguiente vez. Todavía no tiene módulos de productividad.
+En desarrollo. La versión 0.1 permite crear un workspace (una carpeta elegida por ti), abrirlo y recordarlo para la siguiente vez, y elegir idioma, tema y primer día de la semana. Todavía no tiene módulos de productividad.
 
 ## Requisitos
 
