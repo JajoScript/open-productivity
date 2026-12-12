@@ -20,3 +20,7 @@ tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[[example]]
+name = "drag_and_drop"
+test = true
