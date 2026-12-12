@@ -30,6 +30,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            view::bind_keys(cx);
             theme::init_font(cx);
 
             // Closing the window ends the application.

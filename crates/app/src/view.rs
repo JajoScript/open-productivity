@@ -1,23 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod settings;
+mod sidebar;
+mod welcome;
+
 use std::path::PathBuf;
 
 use gpui_kit::component::{
     ActiveTheme as _, StyledExt as _, TitleBar,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    input::{Input, InputEvent, InputState},
+    button::Button,
+    input::{InputEvent, InputState},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, PathPromptOptions, Subscription, TestSupportExt as _, Window,
-    WindowAppearance, div, px,
+    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, Subscription, Window,
+    WindowAppearance, actions, div,
 };
 
-use open_productivity_core::{Language, ThemePreference};
+use open_productivity_core::{Language, ThemePreference, Weekday};
 
-use crate::state::{Notice, NoticeKind, Screen, Session, parse_typed_path};
+use crate::state::{Screen, Section, Session, parse_typed_path};
 use crate::{text, theme};
+
+actions!(open_productivity, [ToggleSidebar, OpenSettings]);
+
+/// Key bindings that work wherever the focus is. Call once per application.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-b", ToggleSidebar, None),
+        KeyBinding::new("ctrl-,", OpenSettings, None),
+    ]);
+}
 
 pub struct AppView {
     pub session: Session,
@@ -26,6 +39,7 @@ pub struct AppView {
     manual: Option<bool>,
     path_input: Entity<InputState>,
     focus_pending: bool,
+    toggle_focus: FocusHandle,
     _subscription: Subscription,
     _appearance: Subscription,
 }
@@ -45,11 +59,24 @@ impl AppView {
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.system_appearance_changed(window.appearance(), cx);
         });
+        // App-level handlers, so they run whichever control has the focus (or none).
+        let view = cx.weak_entity();
+        App::on_action(cx, {
+            let view = view.clone();
+            move |_: &ToggleSidebar, cx| {
+                view.update(cx, |this, cx| this.toggle_sidebar(cx)).ok();
+            }
+        });
+        App::on_action(cx, move |_: &OpenSettings, cx| {
+            view.update(cx, |this, cx| this.go_to(Section::Settings, cx))
+                .ok();
+        });
         Self {
             session,
             manual: None,
             path_input,
             focus_pending: false,
+            toggle_focus: cx.focus_handle(),
             _subscription: subscription,
             _appearance: appearance,
         }
@@ -60,6 +87,30 @@ impl AppView {
         if self.session.theme() == ThemePreference::System {
             theme::apply_theme(ThemePreference::System, appearance, cx);
         }
+    }
+
+    fn workspace_open(&self) -> bool {
+        matches!(self.session.screen, Screen::Workspace(_))
+    }
+
+    /// Only with a workspace open: the welcome screen has no sidebar.
+    fn go_to(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.workspace_open() {
+            self.session.go_to(section);
+            cx.notify();
+        }
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.workspace_open() {
+            let collapsed = !self.session.sidebar_collapsed();
+            self.set_sidebar_collapsed(collapsed, cx);
+        }
+    }
+
+    fn set_first_weekday(&mut self, day: Weekday, cx: &mut Context<Self>) {
+        self.session.set_first_weekday(day);
+        cx.notify();
     }
 
     fn show_field(&mut self, create: bool) {
@@ -127,74 +178,6 @@ impl AppView {
             self.manual = None;
         }
     }
-
-    fn notice(notice: &Notice, language: Language) -> impl IntoElement {
-        let message = notice.text(language);
-        let alert = match notice.kind {
-            NoticeKind::Error => Alert::error("alert", message.clone()),
-            NoticeKind::Warning => Alert::warning("alert", message.clone()),
-        };
-        div()
-            .id("notice")
-            .test_support()
-            .aria_label(message)
-            .w(px(520.))
-            .child(alert)
-    }
-
-    fn welcome(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let l = self.session.language();
-        div()
-            .v_flex()
-            .gap_4()
-            .items_center()
-            .child(
-                div()
-                    .text_2xl()
-                    .font_semibold()
-                    .child(text::welcome_title(l)),
-            )
-            .child(
-                div()
-                    .max_w(px(520.))
-                    .text_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(text::welcome_body(l)),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .gap_3()
-                    .child(
-                        Button::new("create")
-                            .primary()
-                            .label(text::create_workspace(l))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.choose_folder(true, window, cx)
-                            })),
-                    )
-                    .child(Button::new("open").label(text::open_workspace(l)).on_click(
-                        cx.listener(|this, _, window, cx| this.choose_folder(false, window, cx)),
-                    )),
-            )
-            .children(self.manual.map(|create| {
-                let label = if create {
-                    text::create_workspace(l)
-                } else {
-                    text::open_workspace(l)
-                };
-                div()
-                    .h_flex()
-                    .gap_3()
-                    .w(px(520.))
-                    .child(Input::new(&self.path_input).id("path").flex_1())
-                    .child(
-                        Button::new("path-submit").primary().label(label).on_click(
-                            cx.listener(|this, _, window, cx| this.submit_typed(window, cx)),
-                        ),
-                    )
-            }))
-    }
 }
 
 fn locale(language: Language) -> &'static str {
@@ -204,8 +187,6 @@ fn locale(language: Language) -> &'static str {
     }
 }
 
-// Entry points for the settings screen (slice 03, task 3).
-#[cfg_attr(not(test), expect(dead_code))]
 impl AppView {
     pub fn set_language(
         &mut self,
@@ -247,26 +228,71 @@ impl Render for AppView {
                 .update(cx, |input, cx| input.focus(window, cx));
         }
         let l = self.session.language();
+        let notice = self.session.notice.as_ref().map(|n| welcome::notice(n, l));
+
         let body = match &self.session.screen {
-            Screen::Welcome => self.welcome(cx),
-            Screen::Workspace(ws) => div()
+            Screen::Welcome => div()
+                .flex_1()
                 .v_flex()
-                .gap_4()
                 .items_center()
-                .child(div().text_2xl().font_semibold().child(ws.name.clone()))
-                .child(div().text_color(cx.theme().muted_foreground).child(format!(
-                    "{}: {}",
-                    text::path_label(l),
-                    ws.root.display()
-                )))
-                .child(
-                    Button::new("change")
-                        .label(text::change_workspace(l))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.session.leave();
-                            cx.notify();
-                        })),
-                ),
+                .justify_center()
+                .gap_6()
+                .p_6()
+                .children(notice)
+                .child(self.welcome(cx))
+                .into_any_element(),
+            Screen::Workspace(ws) => {
+                let (name, root) = (ws.name.clone(), ws.root.clone());
+                let content = match self.session.section {
+                    Section::Home => div()
+                        .id("home")
+                        .flex_1()
+                        .v_flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_4()
+                        .p_6()
+                        .child(div().text_2xl().font_semibold().child(name.clone()))
+                        .child(div().text_color(cx.theme().muted_foreground).child(format!(
+                            "{}: {}",
+                            text::path_label(l),
+                            root.display()
+                        )))
+                        .child(
+                            Button::new("change")
+                                .label(text::change_workspace(l))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.session.leave();
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                    Section::Settings => div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.settings(cx))
+                        .into_any_element(),
+                };
+                let sidebar = self.sidebar(&name, window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .h_flex()
+                    .child(sidebar)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .h_full()
+                            .v_flex()
+                            .children(
+                                notice.map(|n| div().h_flex().justify_center().p_4().child(n)),
+                            )
+                            .child(content),
+                    )
+                    .into_any_element()
+            }
         };
 
         div()
@@ -275,18 +301,7 @@ impl Render for AppView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(TitleBar::new().child(text::APP_TITLE))
-            .child(
-                div()
-                    .id("content")
-                    .flex_1()
-                    .v_flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_6()
-                    .p_6()
-                    .children(self.session.notice.as_ref().map(|n| Self::notice(n, l)))
-                    .child(body),
-            )
+            .child(body)
     }
 }
 
@@ -320,7 +335,10 @@ mod tests {
         dirs: Dirs,
         system_locale: &str,
     ) -> (gpui_kit::WindowHandle<Root>, gpui_kit::Entity<AppView>) {
-        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+        });
         let mut view = None;
         let handle = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
             let v = cx.new(|cx| {
@@ -621,5 +639,440 @@ mod tests {
             WindowAppearance::Light,
         );
         cx.update(|cx| assert_eq!(Theme::global(cx).mode, ThemeMode::Dark));
+    }
+}
+
+#[cfg(test)]
+mod nav_tests {
+    use super::*;
+    use crate::state::Dirs;
+    use gpui_kit::base::Root;
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::test::TestEventExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{ElementId, MouseButton, Role, ScrollDelta, TestAppContext, point, px, size};
+    use open_productivity_core::Preferences;
+
+    fn dirs(tmp: &tempfile::TempDir) -> Dirs {
+        Dirs {
+            data: tmp.path().join("data"),
+            config: tmp.path().join("config"),
+        }
+    }
+
+    fn open(
+        cx: &mut TestAppContext,
+        dirs: Dirs,
+    ) -> (gpui_kit::WindowHandle<Root>, Entity<AppView>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+        });
+        let mut view = None;
+        let handle = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+            let v = cx.new(|cx| AppView::new(Session::start(dirs, Some("es".into())), window, cx));
+            view = Some(v.clone());
+            Root::new(v, window, cx)
+        });
+        (handle, view.unwrap())
+    }
+
+    /// A workspace named "Mine" is the last one, so the app starts inside it.
+    fn open_in_workspace(
+        cx: &mut TestAppContext,
+        tmp: &tempfile::TempDir,
+    ) -> (gpui_kit::WindowHandle<Root>, Entity<AppView>) {
+        let d = dirs(tmp);
+        Session::start(d.clone(), None).create(&tmp.path().join("ws").join("Mine"));
+        open(cx, d)
+    }
+
+    fn click_label(window: &mut Window, label: &str, cx: &mut App) {
+        let at = window.find_by_label(label).bounds().center();
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    }
+
+    fn settings_open(window: &Window) -> bool {
+        window.try_find("settings").is_some()
+    }
+
+    fn week_labels(window: &Window) -> Vec<String> {
+        (0..7_usize)
+            .map(|i| window.find(("week-day", i)).label().unwrap().to_string())
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_lists_the_workspace_home_and_settings_only(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, _view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("workspace-name").label().unwrap(), "Mine");
+            assert_eq!(
+                window.find_all_by_role(Role::TreeItem).len(),
+                2,
+                "no modules that do not exist yet"
+            );
+            assert_eq!(window.find_by_label("Inicio").selected(), Some(true));
+            assert_eq!(
+                window.find_by_label("Configuración").selected(),
+                Some(false)
+            );
+            // Home shows what the workspace view always showed.
+            assert!(window.find("change").visible());
+            assert!(!settings_open(window));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn clicks_move_between_home_and_settings(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, _view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            click_label(window, "Configuración", cx);
+            assert!(settings_open(window));
+            assert!(window.try_find("change").is_none());
+            assert_eq!(window.find_by_label("Configuración").selected(), Some(true));
+            assert_eq!(window.find_by_label("Inicio").selected(), Some(false));
+            click_label(window, "Inicio", cx);
+            assert!(!settings_open(window));
+            assert!(window.find("change").visible());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_collapses_with_the_button_and_with_ctrl_b(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        let collapsed =
+            |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).session.sidebar_collapsed());
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("workspace-name").bounds().size.width > px(100.));
+            click_label(window, "Contraer barra lateral", cx);
+        })
+        .unwrap();
+        assert!(collapsed(cx));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // The name shrinks to its initial; its full name stays as the label.
+            assert_eq!(window.find("workspace-name").label().unwrap(), "Mine");
+            assert!(window.find("workspace-name").bounds().size.width < px(60.));
+            assert!(window.try_find_by_label("Expandir barra lateral").is_some());
+            // Collapsed, the items are still there, by name for assistive technology.
+            assert!(window.try_find_by_label("Inicio").is_some());
+            window.press("ctrl-b", cx);
+        })
+        .unwrap();
+        assert!(!collapsed(cx));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find_by_label("Contraer barra lateral").is_some());
+            window.press("ctrl-b", cx);
+        })
+        .unwrap();
+        assert!(collapsed(cx));
+        // Kept for the next start.
+        assert!(Preferences::load(&tmp.path().join("config")).sidebar_collapsed);
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_comma_opens_settings_without_a_previous_click(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.focused(cx).is_none());
+            window.press("ctrl-,", cx);
+            assert!(settings_open(window));
+        })
+        .unwrap();
+        cx.update(|cx| assert_eq!(view.read(cx).session.section, Section::Settings));
+    }
+
+    #[gpui_kit::test]
+    fn the_shortcuts_do_nothing_on_the_welcome_screen(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open(cx, dirs(&tmp));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-b", cx);
+            window.press("ctrl-,", cx);
+            assert!(window.find("create").visible());
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let session = &view.read(cx).session;
+            assert!(!session.sidebar_collapsed());
+            assert_eq!(session.section, Section::Home);
+        });
+        assert!(!tmp.path().join("config").exists());
+    }
+
+    #[gpui_kit::test]
+    fn the_shortcuts_work_while_a_control_has_the_focus(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-,", cx);
+            window.press("tab", cx);
+            assert!(window.focused(cx).is_some());
+            window.press("ctrl-b", cx);
+        })
+        .unwrap();
+        cx.update(|cx| assert!(view.read(cx).session.sidebar_collapsed()));
+    }
+
+    #[gpui_kit::test]
+    fn the_settings_are_in_two_groups_and_change_the_language_at_once(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("ctrl-,", cx);
+            assert!(window.find("group-device").visible());
+            assert!(window.find("group-workspace").visible());
+            assert!(
+                window
+                    .within("group-device")
+                    .try_find("language-en")
+                    .is_some()
+            );
+            assert!(
+                window
+                    .within("group-device")
+                    .try_find("theme-dark")
+                    .is_some()
+            );
+            assert!(
+                window
+                    .within("group-workspace")
+                    .try_find(("first-day", 0_usize))
+                    .is_some()
+            );
+            click_label(window, "English", cx);
+            window.render_frame(cx);
+            assert!(window.try_find_by_label("Home").is_some());
+            assert!(window.try_find_by_label("Settings").is_some());
+            assert!(window.try_find_by_label("Inicio").is_none());
+            assert_eq!(window.find("language-en").checked(), Some(true));
+            click_label(window, "Español", cx);
+            window.render_frame(cx);
+            assert!(window.try_find_by_label("Inicio").is_some());
+        })
+        .unwrap();
+        cx.update(|cx| assert_eq!(view.read(cx).session.saved_language(), Some(Language::Es)));
+    }
+
+    #[gpui_kit::test]
+    fn theme_and_first_day_apply_at_once_and_are_kept(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, _view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("ctrl-,", cx);
+            assert_eq!(window.find("theme-system").checked(), Some(true));
+            window.click("theme-dark", cx);
+            assert_eq!(window.find("theme-dark").checked(), Some(true));
+            assert_eq!(window.find("theme-system").checked(), Some(false));
+            assert_eq!(
+                week_labels(window),
+                ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+            );
+            window.click(("first-day", 6_usize), cx);
+            assert_eq!(
+                week_labels(window),
+                ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"]
+            );
+            window.click(("first-day", 2_usize), cx);
+            assert_eq!(
+                week_labels(window),
+                ["mié", "jue", "vie", "sáb", "dom", "lun", "mar"]
+            );
+            assert_eq!(window.find(("first-day", 2_usize)).checked(), Some(true));
+        })
+        .unwrap();
+        cx.update(|cx| assert_eq!(Theme::global(cx).mode, ThemeMode::Dark));
+
+        // A new session over the same folders finds all of it.
+        let session = Session::start(dirs(&tmp), Some("es".into()));
+        assert_eq!(session.theme(), ThemePreference::Dark);
+        assert_eq!(session.first_weekday(), Weekday::Wednesday);
+    }
+
+    #[gpui_kit::test]
+    fn language_is_kept_for_the_next_session(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, _view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("ctrl-,", cx);
+            window.click("language-en", cx);
+            assert_eq!(window.find("language-system").checked(), Some(false));
+        })
+        .unwrap();
+        let session = Session::start(dirs(&tmp), Some("es".into()));
+        assert_eq!(session.language(), Language::En);
+    }
+
+    #[gpui_kit::test]
+    fn the_first_day_follows_the_workspace_that_is_opened(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        let other = tmp.path().join("ws").join("Other");
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("ctrl-,", cx);
+            window.click(("first-day", 6_usize), cx);
+            click_label(window, "Inicio", cx);
+            window.click("change", cx);
+        })
+        .unwrap();
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.apply_choice(true, other.clone());
+                cx.notify();
+            })
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // Back on Home of the new workspace, which still starts on Monday.
+            assert!(!settings_open(window));
+            window.press("ctrl-,", cx);
+            assert_eq!(window.find(("first-day", 0_usize)).checked(), Some(true));
+            assert_eq!(week_labels(window)[0], "lun");
+            window.press("ctrl-,", cx);
+            click_label(window, "Inicio", cx);
+            window.click("change", cx);
+        })
+        .unwrap();
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.apply_choice(false, tmp.path().join("ws").join("Mine"));
+                cx.notify();
+            })
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("ctrl-,", cx);
+            assert_eq!(week_labels(window)[0], "dom");
+        })
+        .unwrap();
+    }
+
+    fn tab_to(window: &mut Window, id: impl Into<ElementId> + Clone, cx: &mut App) {
+        for _ in 0..40 {
+            if window.find(id.clone()).focused() == Some(true) {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("Tab never reached the control");
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_works_with_the_keyboard(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // First stop: the main menu; second: Configuración.
+            window.press("tab", cx);
+            window.press("tab", cx);
+            window.press("enter", cx);
+            assert!(settings_open(window));
+            assert_eq!(window.find_by_label("Configuración").selected(), Some(true));
+            window.press("shift-tab", cx);
+            window.press("enter", cx);
+            assert!(!settings_open(window));
+            // The toggle button, with Enter and with Space.
+            tab_to(window, "collapse", cx);
+            window.press("enter", cx);
+            assert!(window.try_find_by_label("Expandir barra lateral").is_some());
+            window.press("space", cx);
+            assert!(window.try_find_by_label("Contraer barra lateral").is_some());
+        })
+        .unwrap();
+        cx.update(|cx| assert!(!view.read(cx).session.sidebar_collapsed()));
+    }
+
+    #[gpui_kit::test]
+    fn every_option_works_with_the_keyboard(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("ctrl-,", cx);
+            tab_to(window, "language-en", cx);
+            window.press("enter", cx);
+            assert_eq!(window.find("language-en").checked(), Some(true));
+            tab_to(window, "theme-dark", cx);
+            window.press("space", cx);
+            assert_eq!(window.find("theme-dark").checked(), Some(true));
+            // Only the chosen option is a tab stop; the arrows move within the group.
+            tab_to(window, ("first-day", 0_usize), cx);
+            window.press("right", cx);
+            window.press("right", cx);
+            window.press("right", cx);
+            window.press("space", cx);
+            assert_eq!(window.find(("first-day", 3_usize)).checked(), Some(true));
+            assert_eq!(week_labels(window)[0], "Thu");
+            window.press("right", cx);
+            window.press("right", cx);
+            window.press("enter", cx);
+            assert_eq!(week_labels(window)[0], "Sat");
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let session = &view.read(cx).session;
+            assert_eq!(session.saved_language(), Some(Language::En));
+            assert_eq!(session.theme(), ThemePreference::Dark);
+            assert_eq!(session.first_weekday(), Weekday::Saturday);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn notices_are_shown_in_both_sections_above_the_content(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, view) = open_in_workspace(cx, &tmp);
+        // The preferences folder becomes unwritable after the workspace is open.
+        std::fs::remove_dir_all(tmp.path().join("config")).unwrap();
+        std::fs::write(tmp.path().join("config"), "in the way").unwrap();
+        cx.update(|cx| view.update(cx, |v, cx| v.set_sidebar_collapsed(true, cx)));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let home = window.find("notice");
+            assert!(home.visible());
+            assert!(home.bounds().origin.y < window.find("change").bounds().origin.y);
+            window.press("ctrl-,", cx);
+            let settings = window.find("notice");
+            assert!(settings.visible());
+            assert!(settings.bounds().origin.y < window.find("group-device").bounds().origin.y);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn settings_scroll_when_the_window_is_low(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, _view) = open_in_workspace(cx, &tmp);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("ctrl-,", cx);
+        })
+        .unwrap();
+        cx.simulate_window_resize(handle.into(), size(px(900.), px(360.)));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let before = window.find(("week-day", 6_usize)).bounds().origin.y;
+            assert!(before > px(360.), "the last row starts below the window");
+            window.scroll(
+                "settings",
+                ScrollDelta::Pixels(point(px(0.), px(-600.))),
+                cx,
+            );
+            let after = window.find(("week-day", 6_usize)).bounds().origin.y;
+            assert!(after < before, "{after:?} < {before:?}");
+        })
+        .unwrap();
     }
 }
