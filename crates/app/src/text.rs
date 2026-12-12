@@ -54,10 +54,13 @@ pub fn preferences_not_saved(detail: &std::io::Error) -> String {
 }
 
 pub fn last_workspace_failed(path: &Path, reason: &str) -> String {
-    format!(
-        "No se pudo abrir el último workspace ({}). {reason}",
-        path.display()
-    )
+    let path = path.display().to_string();
+    // Most reasons already name the folder.
+    if reason.contains(&path) {
+        format!("No se pudo abrir el último workspace. {reason}")
+    } else {
+        format!("No se pudo abrir el último workspace ({path}). {reason}")
+    }
 }
 
 pub fn picker_failed(detail: &str) -> String {
