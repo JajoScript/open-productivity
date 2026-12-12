@@ -11,27 +11,83 @@ use crate::fsutil::write_atomic;
 
 const FILE_NAME: &str = "preferences.json";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    Es,
+    En,
+}
+
+impl Language {
+    pub const ALL: [Language; 2] = [Language::Es, Language::En];
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    pub const ALL: [ThemePreference; 3] = [
+        ThemePreference::System,
+        ThemePreference::Light,
+        ThemePreference::Dark,
+    ];
+}
+
 /// Per-machine preferences stored in `preferences.json`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preferences {
     pub last_workspace: Option<PathBuf>,
+    /// `None` means use the system language.
+    pub language: Option<Language>,
+    pub theme: ThemePreference,
+    pub sidebar_collapsed: bool,
     // Keys written by a newer version are kept so saving does not erase them.
-    #[serde(flatten)]
     unknown: Map<String, Value>,
 }
 
 impl Preferences {
-    /// A missing or unreadable file yields defaults. The file is not touched until `save`.
+    /// A missing or unreadable file yields defaults. A value that is not recognized falls back
+    /// to the default of its own key only. The file is not touched until `save`.
     pub fn load(config_dir: &Path) -> Preferences {
-        fs::read(config_dir.join(FILE_NAME))
+        let mut map: Map<String, Value> = fs::read(config_dir.join(FILE_NAME))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        fn take<T: serde::de::DeserializeOwned>(
+            map: &mut Map<String, Value>,
+            key: &str,
+        ) -> Option<T> {
+            map.remove(key).and_then(|v| serde_json::from_value(v).ok())
+        }
+        Preferences {
+            last_workspace: take(&mut map, "last_workspace"),
+            language: take(&mut map, "language"),
+            theme: take(&mut map, "theme").unwrap_or_default(),
+            sidebar_collapsed: take(&mut map, "sidebar_collapsed").unwrap_or_default(),
+            unknown: map,
+        }
     }
 
     pub fn save(&self, config_dir: &Path) -> io::Result<()> {
         fs::create_dir_all(config_dir)?;
-        let json = serde_json::to_vec_pretty(self)?;
+        let mut map = self.unknown.clone();
+        let mut put = |key: &str, value: Value| map.insert(key.to_owned(), value);
+        put(
+            "last_workspace",
+            serde_json::to_value(&self.last_workspace)?,
+        );
+        if let Some(language) = self.language {
+            put("language", serde_json::to_value(language)?);
+        }
+        put("theme", serde_json::to_value(self.theme)?);
+        put("sidebar_collapsed", Value::Bool(self.sidebar_collapsed));
+        let json = serde_json::to_vec_pretty(&map)?;
         write_atomic(&config_dir.join(FILE_NAME), &json)
     }
 }
@@ -74,7 +130,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join(FILE_NAME),
-            r#"{"last_workspace": "/a", "theme": "dark", "nested": {"x": [1, 2]}}"#,
+            r#"{"last_workspace": "/a", "future": "dark", "nested": {"x": [1, 2]}}"#,
         )
         .unwrap();
         let mut prefs = Preferences::load(dir.path());
@@ -84,8 +140,77 @@ mod tests {
         let saved: Value =
             serde_json::from_slice(&fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
         assert_eq!(saved["last_workspace"], "/b");
-        assert_eq!(saved["theme"], "dark");
+        assert_eq!(saved["future"], "dark");
         assert_eq!(saved["nested"]["x"][1], 2);
+    }
+
+    fn load_str(json: &str) -> Preferences {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(FILE_NAME), json).unwrap();
+        Preferences::load(dir.path())
+    }
+
+    #[test]
+    fn every_preference_round_trips() {
+        for language in Language::ALL {
+            for theme in ThemePreference::ALL {
+                let dir = tempfile::tempdir().unwrap();
+                let prefs = Preferences {
+                    last_workspace: Some(PathBuf::from("/w")),
+                    language: Some(language),
+                    theme,
+                    sidebar_collapsed: true,
+                    ..Default::default()
+                };
+                prefs.save(dir.path()).unwrap();
+                assert_eq!(Preferences::load(dir.path()), prefs);
+            }
+        }
+    }
+
+    #[test]
+    fn defaults() {
+        let prefs = Preferences::default();
+        assert_eq!(prefs.language, None);
+        assert_eq!(prefs.theme, ThemePreference::System);
+        assert!(!prefs.sidebar_collapsed);
+    }
+
+    #[test]
+    fn file_from_previous_version_still_loads() {
+        let prefs = load_str(r#"{"last_workspace": "/a"}"#);
+        assert_eq!(prefs.last_workspace, Some(PathBuf::from("/a")));
+        assert_eq!(prefs.language, None);
+        assert_eq!(prefs.theme, ThemePreference::System);
+        assert!(!prefs.sidebar_collapsed);
+    }
+
+    #[test]
+    fn unrecognized_value_only_resets_its_own_key() {
+        let all = r#""last_workspace": "/a", "language": "en", "theme": "dark", "sidebar_collapsed": true"#;
+        for (bad, check) in [
+            (r#""language": "fr""#, 0),
+            (r#""theme": 3"#, 1),
+            (r#""sidebar_collapsed": "x""#, 2),
+        ] {
+            let key = bad.split(':').next().unwrap();
+            let kept: Vec<_> = all.split(", ").filter(|p| !p.starts_with(key)).collect();
+            let prefs = load_str(&format!("{{{}, {bad}}}", kept.join(", ")));
+            assert_eq!(prefs.last_workspace, Some(PathBuf::from("/a")), "{bad}");
+            assert_eq!(
+                prefs.language,
+                if check == 0 { None } else { Some(Language::En) }
+            );
+            assert_eq!(
+                prefs.theme,
+                if check == 1 {
+                    ThemePreference::System
+                } else {
+                    ThemePreference::Dark
+                }
+            );
+            assert_eq!(prefs.sidebar_collapsed, check != 2);
+        }
     }
 
     #[test]
