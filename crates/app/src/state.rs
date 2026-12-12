@@ -90,6 +90,19 @@ pub enum Cause {
     LastWorkspaceFailed { path: PathBuf, reason: Box<Cause> },
     LastWorkspaceNotSaved(String),
     SettingNotSaved(String),
+    FirstWeekdayNotSaved(String),
+}
+
+impl Cause {
+    /// Notices that a later successful save makes obsolete.
+    fn is_save_failure(&self) -> bool {
+        matches!(
+            self,
+            Cause::LastWorkspaceNotSaved(_)
+                | Cause::SettingNotSaved(_)
+                | Cause::FirstWeekdayNotSaved(_)
+        )
+    }
 }
 
 impl From<&WorkspaceError> for Cause {
@@ -175,18 +188,25 @@ pub enum Screen {
     Workspace(Workspace),
 }
 
+/// The part of an open workspace being shown. Not saved: a workspace always opens on Home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Section {
+    #[default]
+    Home,
+    Settings,
+}
+
 pub struct Session {
     dirs: Dirs,
     prefs: Preferences,
     system_locale: Option<String>,
     pub screen: Screen,
     pub notice: Option<Notice>,
+    pub section: Section,
     // Open while the workspace is; holds its per-workspace settings.
     database: Option<Connection>,
 }
 
-// Setters and getters that only the settings screen (slice 03, task 3) uses.
-#[cfg_attr(not(test), expect(dead_code))]
 impl Session {
     pub fn language(&self) -> Language {
         effective_language(self.prefs.language, self.system_locale.as_deref())
@@ -227,11 +247,30 @@ impl Session {
             .unwrap_or(Weekday::Monday)
     }
 
-    /// Does nothing without an open workspace.
+    /// Does nothing without an open workspace. The value is read back from the database,
+    /// so if saving fails the change is not applied.
     pub fn set_first_weekday(&mut self, day: Weekday) {
         let Some(db) = &self.database else { return };
-        if let Err(e) = set_first_weekday(db, day) {
-            self.notice = Some(Notice::warning(Cause::SettingNotSaved(e.to_string())));
+        match set_first_weekday(db, day) {
+            Ok(()) => self.clear_save_failure(),
+            Err(e) => {
+                self.notice = Some(Notice::warning(Cause::FirstWeekdayNotSaved(e.to_string())));
+            }
+        }
+    }
+
+    pub fn go_to(&mut self, section: Section) {
+        self.section = section;
+    }
+
+    /// Drops a failed-save notice, and only that kind.
+    fn clear_save_failure(&mut self) {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.cause.is_save_failure())
+        {
+            self.notice = None;
         }
     }
 }
@@ -248,6 +287,7 @@ impl Session {
             system_locale,
             screen: Screen::Welcome,
             notice: None,
+            section: Section::Home,
             database: None,
         };
         if let Some(path) = last {
@@ -273,6 +313,7 @@ impl Session {
     /// Goes back to the welcome screen. `last_workspace` is kept.
     pub fn leave(&mut self) {
         self.screen = Screen::Welcome;
+        self.section = Section::Home;
         self.database = None;
         self.notice = None;
     }
@@ -289,8 +330,11 @@ impl Session {
     }
 
     fn save_prefs(&mut self) {
-        if let Err(e) = self.prefs.save(&self.dirs.config) {
-            self.notice = Some(Notice::warning(Cause::SettingNotSaved(e.to_string())));
+        match self.prefs.save(&self.dirs.config) {
+            Ok(()) => self.clear_save_failure(),
+            Err(e) => {
+                self.notice = Some(Notice::warning(Cause::SettingNotSaved(e.to_string())));
+            }
         }
     }
 
@@ -317,6 +361,7 @@ impl Session {
         let database = open_database(&self.dirs.data, &workspace).map_err(|e| Cause::from(&e))?;
         self.database = Some(database);
         self.screen = Screen::Workspace(workspace);
+        self.section = Section::Home;
         self.notice = None;
         Ok(())
     }
@@ -778,5 +823,100 @@ mod tests {
         // Kept after restarting.
         let session = Session::start(env.dirs.clone(), None);
         assert_eq!(session.first_weekday(), Weekday::Sunday);
+    }
+
+    /// Makes writes to the workspace settings fail (or work again).
+    fn break_settings(session: &Session, broken: bool) {
+        let (from, to) = if broken {
+            ("setting", "setting_away")
+        } else {
+            ("setting_away", "setting")
+        };
+        session
+            .database
+            .as_ref()
+            .unwrap()
+            .execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_failed_first_weekday_save_is_not_applied_and_says_so() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.create(&env.ws_parent.join("w"));
+        break_settings(&session, true);
+        session.set_first_weekday(Weekday::Friday);
+        assert_eq!(session.first_weekday(), Weekday::Monday);
+        let notice = session.notice.as_ref().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Warning);
+        assert!(matches!(notice.cause, Cause::FirstWeekdayNotSaved(_)));
+        assert!(
+            notice
+                .text(Language::En)
+                .starts_with("Could not save the first day")
+        );
+    }
+
+    #[test]
+    fn a_later_successful_save_clears_failed_save_notices() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.create(&env.ws_parent.join("w"));
+
+        break_settings(&session, true);
+        session.set_first_weekday(Weekday::Friday);
+        assert!(session.notice.is_some());
+        break_settings(&session, false);
+        session.set_first_weekday(Weekday::Friday);
+        assert!(session.notice.is_none());
+        assert_eq!(session.first_weekday(), Weekday::Friday);
+
+        // A failed preferences save is cleared by a preferences save that works.
+        let config = env.dirs.config.clone();
+        fs::remove_dir_all(&config).unwrap();
+        fs::write(&config, "in the way").unwrap();
+        session.set_theme(ThemePreference::Dark);
+        assert!(matches!(
+            session.notice.as_ref().unwrap().cause,
+            Cause::SettingNotSaved(_)
+        ));
+        fs::remove_file(&config).unwrap();
+        session.set_theme(ThemePreference::Light);
+        assert!(session.notice.is_none());
+    }
+
+    #[test]
+    fn a_successful_save_keeps_notices_of_other_kinds() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.picker_failed();
+        session.set_theme(ThemePreference::Dark);
+        session.set_sidebar_collapsed(true);
+        assert_eq!(session.notice.as_ref().unwrap().cause, Cause::PickerFailed);
+
+        session.path_error(Cause::PathEmpty);
+        session.set_language(Some(Language::En));
+        assert_eq!(session.notice.as_ref().unwrap().cause, Cause::PathEmpty);
+    }
+
+    #[test]
+    fn a_workspace_always_opens_on_home() {
+        let env = env();
+        let (a, b) = (env.ws_parent.join("a"), env.ws_parent.join("b"));
+        let mut session = Session::start(env.dirs.clone(), None);
+        assert_eq!(session.section, Section::Home);
+        session.create(&a);
+        session.go_to(Section::Settings);
+        assert_eq!(session.section, Section::Settings);
+        session.leave();
+        assert_eq!(session.section, Section::Home);
+        session.create(&b);
+        session.go_to(Section::Settings);
+        // A failed open keeps what is shown.
+        session.open(&env.ws_parent.join("nope"));
+        assert_eq!(session.section, Section::Settings);
+        session.open(&a);
+        assert_eq!(session.section, Section::Home);
     }
 }

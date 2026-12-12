@@ -56,20 +56,122 @@ pub fn path_placeholder(l: Language) -> &'static str {
     pick(l, "Ruta de la carpeta", "Folder path")
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
-pub fn weekday_name(l: Language, day: Weekday) -> &'static str {
-    match day {
-        Weekday::Monday => pick(l, "lunes", "Monday"),
-        Weekday::Tuesday => pick(l, "martes", "Tuesday"),
-        Weekday::Wednesday => pick(l, "miércoles", "Wednesday"),
-        Weekday::Thursday => pick(l, "jueves", "Thursday"),
-        Weekday::Friday => pick(l, "viernes", "Friday"),
-        Weekday::Saturday => pick(l, "sábado", "Saturday"),
-        Weekday::Sunday => pick(l, "domingo", "Sunday"),
+pub fn nav_home(l: Language) -> &'static str {
+    pick(l, "Inicio", "Home")
+}
+
+pub fn nav_settings(l: Language) -> &'static str {
+    pick(l, "Configuración", "Settings")
+}
+
+pub fn sidebar_collapse(l: Language) -> &'static str {
+    pick(l, "Contraer barra lateral", "Collapse sidebar")
+}
+
+pub fn sidebar_expand(l: Language) -> &'static str {
+    pick(l, "Expandir barra lateral", "Expand sidebar")
+}
+
+pub fn settings_title(l: Language) -> &'static str {
+    nav_settings(l)
+}
+
+pub fn group_device(l: Language) -> &'static str {
+    pick(l, "Este equipo", "This computer")
+}
+
+pub fn group_device_note(l: Language) -> &'static str {
+    pick(
+        l,
+        "Se queda en este equipo, para cualquier workspace.",
+        "Stays on this computer, for any workspace.",
+    )
+}
+
+pub fn group_workspace(l: Language) -> &'static str {
+    pick(l, "Este workspace", "This workspace")
+}
+
+pub fn group_workspace_note(l: Language) -> &'static str {
+    pick(
+        l,
+        "Viaja con la carpeta del workspace.",
+        "Travels with the workspace folder.",
+    )
+}
+
+pub fn language_label(l: Language) -> &'static str {
+    pick(l, "Idioma", "Language")
+}
+
+pub fn language_description(l: Language) -> &'static str {
+    pick(
+        l,
+        "El idioma de toda la interfaz. «Sistema» usa el de este equipo.",
+        "The language of the whole interface. “System” uses this computer's.",
+    )
+}
+
+pub fn system_option(l: Language) -> &'static str {
+    pick(l, "Sistema", "System")
+}
+
+/// Language names are never translated.
+pub fn language_name(language: Language) -> &'static str {
+    match language {
+        Language::Es => "Español",
+        Language::En => "English",
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
+pub fn theme_label(l: Language) -> &'static str {
+    pick(l, "Tema", "Theme")
+}
+
+pub fn theme_description(l: Language) -> &'static str {
+    pick(
+        l,
+        "Claro, oscuro o el que use el sistema.",
+        "Light, dark or the one the system uses.",
+    )
+}
+
+pub fn theme_light(l: Language) -> &'static str {
+    pick(l, "Claro", "Light")
+}
+
+pub fn theme_dark(l: Language) -> &'static str {
+    pick(l, "Oscuro", "Dark")
+}
+
+pub fn first_day_label(l: Language) -> &'static str {
+    pick(l, "Primer día de la semana", "First day of the week")
+}
+
+pub fn first_day_description(l: Language) -> &'static str {
+    pick(
+        l,
+        "Con qué día empieza la semana en este workspace.",
+        "Which day the week starts on in this workspace.",
+    )
+}
+
+pub fn week_preview(l: Language) -> &'static str {
+    pick(l, "Así se ve la semana", "How the week looks")
+}
+
+pub fn weekday_name(l: Language, day: Weekday) -> &'static str {
+    match day {
+        Weekday::Monday => pick(l, "Lunes", "Monday"),
+        Weekday::Tuesday => pick(l, "Martes", "Tuesday"),
+        Weekday::Wednesday => pick(l, "Miércoles", "Wednesday"),
+        Weekday::Thursday => pick(l, "Jueves", "Thursday"),
+        Weekday::Friday => pick(l, "Viernes", "Friday"),
+        Weekday::Saturday => pick(l, "Sábado", "Saturday"),
+        Weekday::Sunday => pick(l, "Domingo", "Sunday"),
+    }
+}
+
 pub fn weekday_short(l: Language, day: Weekday) -> &'static str {
     match day {
         Weekday::Monday => pick(l, "lun", "Mon"),
@@ -194,6 +296,12 @@ pub fn cause(l: Language, c: &Cause) -> String {
                 "The workspace is open, but it could not be saved to open it next time: {detail}"
             ),
         },
+        Cause::FirstWeekdayNotSaved(detail) => match l {
+            Language::Es => {
+                format!("No se pudo guardar el primer día de la semana: {detail}")
+            }
+            Language::En => format!("Could not save the first day of the week: {detail}"),
+        },
         Cause::SettingNotSaved(detail) => match l {
             Language::Es => format!(
                 "El cambio se aplicó, pero no se pudo guardar y se perderá al cerrar: {detail}"
@@ -222,7 +330,7 @@ mod tests {
                 assert_eq!(sorted.len(), 7, "{list:?}");
             }
         }
-        assert_eq!(weekday_name(Language::Es, Weekday::Wednesday), "miércoles");
+        assert_eq!(weekday_name(Language::Es, Weekday::Wednesday), "Miércoles");
         assert_eq!(weekday_short(Language::En, Weekday::Wednesday), "Wed");
     }
 
@@ -253,6 +361,7 @@ mod tests {
             },
             Cause::LastWorkspaceNotSaved("denied".into()),
             Cause::SettingNotSaved("denied".into()),
+            Cause::FirstWeekdayNotSaved("denied".into()),
         ];
         for c in &causes {
             let es = cause(Language::Es, c);
