@@ -16,21 +16,21 @@ mod board;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, DragMoveEvent, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle,
-    Task, TestSupportExt as _, Window, WindowBounds, canvas, div, px, size,
+    TestSupportExt as _, Window, WindowBounds, canvas, div, px, size,
 };
 
 use crate::board::{Board, Card, CardId, Position, autoscroll_velocity, drop_index};
 
 const TITLE: &str = "Arrastrar y soltar";
 const GAP: f32 = 8.;
-/// Nominal time between auto-scroll steps.
-const TICK: Duration = Duration::from_millis(16);
+/// Longest time one auto-scroll step accounts for, so a stalled frame does not cause a jump.
+const MAX_STEP: Duration = Duration::from_millis(50);
 
 /// The drag payload: which card is being moved.
 #[derive(Clone, Copy)]
@@ -86,13 +86,15 @@ struct DragState {
     card: CardId,
     pointer: Point<Pixels>,
     target: Option<Position>,
-    /// Drives auto-scroll; dropping it stops the timer.
-    _tick: Task<()>,
+    /// When the previous auto-scroll step ran.
+    last_step: Instant,
 }
 
 struct DragDemo {
     board: Board,
     drag: Option<DragState>,
+    /// A step is already scheduled for the next frame.
+    stepping: bool,
     scrolls: Vec<ScrollHandle>,
     layout: Rc<RefCell<Layout>>,
     focus: FocusHandle,
@@ -111,6 +113,7 @@ impl DragDemo {
             })),
             board,
             drag: None,
+            stepping: false,
             focus,
         }
     }
@@ -124,21 +127,16 @@ impl DragDemo {
     ) {
         // Esc is delivered to the focused element.
         window.focus(&self.focus, cx);
-        let tick = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(TICK).await;
-                if !matches!(this.update(cx, |this, cx| this.tick(cx)), Ok(true)) {
-                    break;
-                }
-            }
-        });
         self.drag = Some(DragState {
             card,
             pointer,
             target: None,
-            _tick: tick,
+            last_step: cx.background_executor().now(),
         });
         self.update_target();
+        if !self.stepping {
+            self.schedule_step(window, cx);
+        }
         cx.notify();
     }
 
@@ -188,11 +186,27 @@ impl DragDemo {
         }
     }
 
-    /// One auto-scroll step. Returns false once the drag is over, which ends the timer.
-    fn tick(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(pointer) = self.drag.as_ref().map(|d| d.pointer) else {
+    /// Follows the display's frames instead of a timer: short timers on Windows fire
+    /// about every 30 ms, which looks jerky.
+    fn schedule_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stepping = true;
+        cx.on_next_frame(window, |this, window, cx| {
+            this.stepping = false;
+            if this.step(cx) {
+                this.schedule_step(window, cx);
+            }
+        });
+    }
+
+    /// One auto-scroll step. Returns false once the drag is over, which ends the loop.
+    fn step(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        let Some(drag) = self.drag.as_mut() else {
             return false;
         };
+        let pointer = drag.pointer;
+        let elapsed = now.duration_since(drag.last_step).min(MAX_STEP);
+        drag.last_step = now;
         if !cx.has_active_drag() {
             // Dropped outside every column, so no drop handler ran.
             self.drag = None;
@@ -210,7 +224,7 @@ impl DragDemo {
             );
             if max > px(0.) && velocity != 0. {
                 let mut offset = handle.offset();
-                let y = (offset.y - px(velocity * TICK.as_secs_f32())).clamp(-max, px(0.));
+                let y = (offset.y - px(velocity * elapsed.as_secs_f32())).clamp(-max, px(0.));
                 if y != offset.y {
                     offset.y = y;
                     handle.set_offset(offset);
@@ -471,6 +485,25 @@ mod tests {
         (0..3).map(|c| column(view, cx, c).len()).sum()
     }
 
+    const FRAME: Duration = Duration::from_millis(16);
+
+    /// Lets `time` pass, delivering one display frame every `frame`.
+    fn run_frames(
+        cx: &mut TestAppContext,
+        handle: WindowHandle<Root>,
+        time: Duration,
+        frame: Duration,
+    ) {
+        for _ in 0..time.as_millis() / frame.as_millis() {
+            cx.executor().advance_clock(frame);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+    }
+
     /// Window-space centre of a card, after a fresh frame.
     fn card_center(window: &mut Window, id: u32, cx: &mut App) -> Point<Pixels> {
         window.render_frame(cx);
@@ -688,8 +721,7 @@ mod tests {
         .unwrap();
         assert_eq!(offset(cx), px(0.));
         // The pointer stays still while time passes.
-        cx.executor().advance_clock(Duration::from_millis(300));
-        cx.run_until_parked();
+        run_frames(cx, handle, Duration::from_millis(300), FRAME);
         let down = offset(cx);
         assert!(down < px(-50.), "{down:?}");
         // The target follows the content.
@@ -700,8 +732,7 @@ mod tests {
         })
         .unwrap();
         // It reaches the end and stops there.
-        cx.executor().advance_clock(Duration::from_secs(10));
-        cx.run_until_parked();
+        run_frames(cx, handle, Duration::from_secs(10), FRAME);
         let max = cx.read(|cx| view.read(cx).scrolls[0].max_offset().y);
         assert_eq!(offset(cx), -max);
         // Dragging back to the top edge scrolls the other way.
@@ -713,8 +744,7 @@ mod tests {
             );
         })
         .unwrap();
-        cx.executor().advance_clock(Duration::from_millis(300));
-        cx.run_until_parked();
+        run_frames(cx, handle, Duration::from_millis(300), FRAME);
         assert!(offset(cx) > -max);
         // Away from both edges nothing moves.
         let middle = point(from.x, viewport.center().y);
@@ -723,16 +753,14 @@ mod tests {
         })
         .unwrap();
         let rest = offset(cx);
-        cx.executor().advance_clock(Duration::from_millis(300));
-        cx.run_until_parked();
+        run_frames(cx, handle, Duration::from_millis(300), FRAME);
         assert_eq!(offset(cx), rest);
-        // Back to the edge, then release: scrolling stops and the timer is gone.
+        // Back to the edge, then release: scrolling stops.
         cx.update_window(handle.into(), |_, window, cx| {
             window.pointer_move(near_bottom, Some(MouseButton::Left), cx);
         })
         .unwrap();
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
+        run_frames(cx, handle, Duration::from_millis(100), FRAME);
         assert!(offset(cx) < rest);
         cx.update_window(handle.into(), |_, window, cx| {
             window.pointer_up(near_bottom, MouseButton::Left, cx);
@@ -740,10 +768,39 @@ mod tests {
         .unwrap();
         assert!(cx.read(|cx| view.read(cx).drag.is_none()));
         let stopped = offset(cx);
-        cx.executor().advance_clock(Duration::from_secs(2));
-        cx.run_until_parked();
+        run_frames(cx, handle, Duration::from_secs(2), FRAME);
         assert_eq!(offset(cx), stopped);
         assert_eq!(total(&view, cx), 34);
+    }
+
+    #[gpui_kit::test]
+    fn auto_scroll_speed_does_not_depend_on_the_frame_rate(cx: &mut TestAppContext) {
+        let mut scrolled = [8, 32].map(|frame| {
+            let (handle, view) = open(cx);
+            cx.update_window(handle.into(), |_, window, cx| {
+                let from = card_center(window, 1, cx);
+                let bottom = window.find(("list", 0usize)).bounds().bottom();
+                window.pointer_down(from, MouseButton::Left, cx);
+                for y in [from.y + px(20.), bottom - px(24.)] {
+                    window.pointer_move(point(from.x, y), Some(MouseButton::Left), cx);
+                }
+            })
+            .unwrap();
+            let frame = Duration::from_millis(frame);
+            run_frames(cx, handle, Duration::from_millis(320), frame);
+            let offset = cx.read(|cx| view.read(cx).scrolls[0].offset().y);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.press("escape", cx);
+                // The loop ends: at most one step was pending, and it schedules no other.
+                window.simulate_next_frame(cx);
+                assert!(!view.read(cx).stepping);
+            })
+            .unwrap();
+            f32::from(offset)
+        });
+        scrolled.sort_by(f32::total_cmp);
+        assert!(scrolled[1] < -100., "{scrolled:?}");
+        assert!(scrolled[1] - scrolled[0] < 2., "{scrolled:?}");
     }
 
     #[gpui_kit::test]
@@ -765,8 +822,7 @@ mod tests {
         })
         .unwrap();
         let stopped = cx.read(|cx| view.read(cx).scrolls[0].offset().y);
-        cx.executor().advance_clock(Duration::from_secs(2));
-        cx.run_until_parked();
+        run_frames(cx, handle, Duration::from_secs(2), FRAME);
         assert_eq!(cx.read(|cx| view.read(cx).scrolls[0].offset().y), stopped);
     }
 }
