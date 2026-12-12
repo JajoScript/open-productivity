@@ -49,8 +49,8 @@ fn main() {
             )));
             options.window_min_size = Some(size(px(720.), px(480.)));
 
-            gpui_kit::open_window(options, cx, move |_, cx| {
-                cx.new(|_| AppView::new(Session::start(dirs)))
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| AppView::new(Session::start(dirs), window, cx))
             })
             .detach_and_log_err(cx);
         });

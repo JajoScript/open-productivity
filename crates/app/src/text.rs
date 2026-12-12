@@ -63,6 +63,13 @@ pub fn last_workspace_failed(path: &Path, reason: &str) -> String {
     }
 }
 
-pub fn picker_failed(detail: &str) -> String {
-    format!("No se pudo abrir el selector de carpetas: {detail}")
+pub const PICKER_FAILED: &str =
+    "No se pudo abrir el selector de carpetas. Escribe la ruta de la carpeta.";
+pub const PATH_PLACEHOLDER: &str = "Ruta de la carpeta";
+pub const PATH_EMPTY: &str = "Escribe la ruta de la carpeta.";
+pub const PATH_NO_HOME: &str =
+    "No se pudo determinar tu carpeta personal. Escribe la ruta completa.";
+
+pub fn path_not_absolute(path: &str) -> String {
+    format!("La ruta «{path}» no es absoluta. Escribe la ruta completa de la carpeta.")
 }

@@ -52,6 +52,29 @@ impl Dirs {
     }
 }
 
+/// Turns text typed by the user into a folder path. Pure, so it is tested without a window.
+/// Surrounding spaces are trimmed; a leading `~` (alone or before `/`) is the home folder.
+pub fn parse_typed_path(input: &str, home: Option<&Path>) -> Result<PathBuf, String> {
+    let typed = input.trim();
+    if typed.is_empty() {
+        return Err(text::PATH_EMPTY.into());
+    }
+    let path = if typed == "~" || typed.starts_with("~/") {
+        let home = home.ok_or_else(|| text::PATH_NO_HOME.to_string())?;
+        match typed[1..].trim_start_matches('/') {
+            "" => home.to_path_buf(),
+            rest => home.join(rest),
+        }
+    } else {
+        PathBuf::from(typed)
+    };
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err(text::path_not_absolute(typed))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeKind {
     Error,
@@ -130,8 +153,15 @@ impl Session {
         self.notice = None;
     }
 
-    pub fn picker_failed(&mut self, detail: &str) {
-        self.notice = Some(Notice::error(text::picker_failed(detail)));
+    /// The native picker could not start (not the user cancelling). The technical detail
+    /// is the caller's to log; the screen only asks for a typed path.
+    pub fn picker_failed(&mut self) {
+        self.notice = Some(Notice::warning(text::PICKER_FAILED.into()));
+    }
+
+    /// Shows a problem with the typed path, as the picker flow would show it.
+    pub fn path_error(&mut self, message: String) {
+        self.notice = Some(Notice::error(message));
     }
 
     fn open_chosen(&mut self, root: &Path, load: fn(&Path) -> Result<Workspace, WorkspaceError>) {
@@ -449,7 +479,63 @@ mod tests {
     fn picker_failure_is_shown() {
         let env = env();
         let mut session = Session::start(env.dirs.clone());
-        session.picker_failed("portal missing");
-        assert!(error_text(&session).contains("portal missing"));
+        session.picker_failed();
+        let notice = session.notice.as_ref().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Warning);
+        assert_eq!(notice.text, text::PICKER_FAILED);
+    }
+
+    fn abs(rest: &str) -> PathBuf {
+        // A root that is absolute on both Linux and Windows.
+        std::env::temp_dir().join(rest)
+    }
+
+    #[test]
+    fn typed_path_is_trimmed() {
+        let p = abs("w");
+        let typed = format!("  {}\t ", p.display());
+        assert_eq!(parse_typed_path(&typed, None), Ok(p));
+    }
+
+    #[test]
+    fn typed_tilde_is_the_home_folder() {
+        let home = abs("home");
+        assert_eq!(parse_typed_path("~", Some(&home)), Ok(home.clone()));
+        assert_eq!(parse_typed_path(" ~/ ", Some(&home)), Ok(home.clone()));
+        assert_eq!(parse_typed_path("~/x/y", Some(&home)), Ok(home.join("x/y")));
+    }
+
+    #[test]
+    fn typed_tilde_without_home_is_an_error() {
+        assert_eq!(
+            parse_typed_path("~/x", None),
+            Err(text::PATH_NO_HOME.into())
+        );
+    }
+
+    #[test]
+    fn typed_empty_or_relative_paths_are_errors() {
+        let home = abs("home");
+        assert_eq!(
+            parse_typed_path("", Some(&home)),
+            Err(text::PATH_EMPTY.into())
+        );
+        assert_eq!(
+            parse_typed_path("  ", Some(&home)),
+            Err(text::PATH_EMPTY.into())
+        );
+        for rel in ["notes", "./notes", "../notes", "~user/x", "a/b"] {
+            assert_eq!(
+                parse_typed_path(rel, Some(&home)),
+                Err(text::path_not_absolute(rel)),
+                "{rel}"
+            );
+        }
+    }
+
+    #[test]
+    fn typed_absolute_path_is_kept() {
+        let p = abs("some/dir");
+        assert_eq!(parse_typed_path(p.to_str().unwrap(), None), Ok(p));
     }
 }
