@@ -1,0 +1,8 @@
+# ---- IA
+.claude/
+
+
+# ---- Environment
+.env
+.env.*
+!.env.template
