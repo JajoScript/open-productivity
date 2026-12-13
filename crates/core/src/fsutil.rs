@@ -63,21 +63,29 @@ impl Scratch {
     pub fn create(parent: &Path) -> io::Result<Scratch> {
         // Another holder may remove the empty parent at any moment: that and a name already
         // taken are retried.
+        // Windows answers "access denied" for a folder that is being deleted. A real
+        // permission problem gives up after a few attempts.
         let retry = |e: &io::Error| {
             matches!(
                 e.kind(),
-                io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
+                io::ErrorKind::AlreadyExists
+                    | io::ErrorKind::NotFound
+                    | io::ErrorKind::PermissionDenied
             )
         };
-        loop {
+        for attempt in 0.. {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
             let name = format!("{:08x}", uuid::Uuid::now_v7().as_u128() as u32);
             let path = parent.join(name);
             match fs::create_dir_all(parent).and_then(|()| fs::create_dir(&path)) {
                 Ok(()) => return Ok(Scratch { path }),
-                Err(e) if retry(&e) => {}
+                Err(e) if attempt < 200 && retry(&e) => {}
                 Err(e) => return Err(e),
             }
         }
+        unreachable!()
     }
 
     pub fn path(&self) -> &Path {
