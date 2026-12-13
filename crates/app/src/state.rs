@@ -6,8 +6,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
-    Connection, DatabaseError, Language, Preferences, ThemePreference, Weekday, Workspace,
-    WorkspaceError, first_weekday, open_database, set_first_weekday,
+    Connection, DatabaseError, Language, MotionPreference, Preferences, ThemePreference, Weekday,
+    Workspace, WorkspaceError, first_weekday, open_database, set_first_weekday,
 };
 
 use crate::text;
@@ -224,6 +224,12 @@ impl Session {
         self.prefs.sidebar_collapsed
     }
 
+    // The settings screen of the next task uses it.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn motion(&self) -> MotionPreference {
+        self.prefs.motion
+    }
+
     pub fn set_language(&mut self, language: Option<Language>) {
         self.prefs.language = language;
         self.save_prefs();
@@ -231,6 +237,13 @@ impl Session {
 
     pub fn set_theme(&mut self, theme: ThemePreference) {
         self.prefs.theme = theme;
+        self.save_prefs();
+    }
+
+    // The settings screen of the next task uses it.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn set_motion(&mut self, motion: MotionPreference) {
+        self.prefs.motion = motion;
         self.save_prefs();
     }
 
@@ -749,9 +762,11 @@ mod tests {
         session.set_language(Some(Language::Es));
         session.set_theme(ThemePreference::Dark);
         session.set_sidebar_collapsed(true);
+        session.set_motion(MotionPreference::Still);
         assert!(session.notice.is_none());
 
         let loaded = Preferences::load(&env.dirs.config);
+        assert_eq!(loaded.motion, MotionPreference::Still);
         assert_eq!(loaded.language, Some(Language::Es));
         assert_eq!(loaded.theme, ThemePreference::Dark);
         assert!(loaded.sidebar_collapsed);
@@ -760,6 +775,7 @@ mod tests {
         assert_eq!(again.language(), Language::Es);
         assert_eq!(again.theme(), ThemePreference::Dark);
         assert!(again.sidebar_collapsed());
+        assert_eq!(again.motion(), MotionPreference::Still);
 
         let mut session = again;
         session.set_language(None);
@@ -775,6 +791,8 @@ mod tests {
         session.set_theme(ThemePreference::Light);
         session.set_language(Some(Language::Es));
         session.set_sidebar_collapsed(true);
+        session.set_motion(MotionPreference::Still);
+        assert_eq!(session.motion(), MotionPreference::Still);
         assert_eq!(session.theme(), ThemePreference::Light);
         assert_eq!(session.language(), Language::Es);
         assert!(session.sidebar_collapsed());
