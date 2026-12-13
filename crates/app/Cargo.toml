@@ -16,6 +16,9 @@ jiff = "1"
 open-productivity-core = { path = "../core" }
 sys-locale = "0.3"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", features = ["test-support"] }
 tempfile = "3"
