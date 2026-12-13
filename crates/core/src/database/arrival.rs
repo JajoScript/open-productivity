@@ -15,13 +15,18 @@ use rusqlite::backup::Backup;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use uuid::Uuid;
 
-use super::backup::Batch;
+use super::backup::{Batch, Kind};
+use super::lock::Lock;
 use super::{
-    Database, DatabaseError, ReviewFailure, State, merge_counters, record_change, review_copy,
+    APPLY_LOCK, Database, DatabaseError, ReviewFailure, State, merge_counters, record_change,
+    review_copy,
 };
 use crate::device::Device;
+use crate::fsutil::{Scratch, remove_stale};
 
 const SCRATCH: &str = "arrival";
+/// Scratch folders older than this belong to a process that died.
+const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 static NEXT_CHECK: AtomicU64 = AtomicU64::new(1);
 
 /// Who made the last change of a version, and when.
@@ -68,6 +73,8 @@ pub struct Arrival {
     candidates: Vec<Candidate>,
     /// Candidates behind `status`, in the same order as its versions.
     choices: Vec<usize>,
+    /// The folder with the reviewed copies: this check's own, deleted when it is dropped.
+    _scratch: Scratch,
 }
 
 #[derive(Debug)]
@@ -90,6 +97,7 @@ impl Candidate {
                 name: state
                     .names
                     .get(&state.last_device)
+                    .filter(|name| !name.is_empty())
                     .cloned()
                     .unwrap_or_else(|| state.last_device.to_string()),
             },
@@ -116,10 +124,6 @@ fn maximal(states: &[&State]) -> Vec<usize> {
 }
 
 impl Database {
-    fn scratch_dir(&self) -> PathBuf {
-        self.dir.join(SCRATCH)
-    }
-
     fn backups_dir(&self) -> PathBuf {
         self.dir.join("backups")
     }
@@ -129,13 +133,11 @@ impl Database {
     pub fn check_arrival(&mut self) -> Result<Arrival, DatabaseError> {
         self.current_check = None;
         let local = self.state()?;
-        let scratch = self.scratch_dir();
-        match fs::remove_dir_all(&scratch) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-        fs::create_dir_all(&scratch)?;
+        let parent = self.dir.join(SCRATCH);
+        remove_stale(&parent, STALE);
+        // Each check has a folder of its own, so another check of the same workspace (in
+        // this or another process) never deletes the copies this one is about to load.
+        let scratch = Scratch::create(&parent)?;
 
         let mut candidates = vec![Candidate {
             state: local.clone(),
@@ -143,7 +145,7 @@ impl Database {
         }];
         let mut problems = Vec::new();
         for (id, source) in copies_in(&self.ws.root.join("data"))? {
-            let scratch_copy = scratch.join(format!("{id}.db"));
+            let scratch_copy = scratch.path().join(format!("{id}.db"));
             let kind = match fs::copy(&source, &scratch_copy) {
                 Err(e) => Some(CopyProblemKind::Unreadable(e.to_string())),
                 Ok(_) => match review_copy(&scratch_copy, &self.ws) {
@@ -192,6 +194,7 @@ impl Database {
             local,
             candidates,
             choices,
+            _scratch: scratch,
         })
     }
 
@@ -215,6 +218,7 @@ impl Database {
         arrival: &Arrival,
         index: usize,
     ) -> Result<Option<PathBuf>, DatabaseError> {
+        let _lock = self.lock_for_loading()?;
         self.ensure_current(arrival)?;
         let choice = match &arrival.status {
             ArrivalStatus::UpToDate => return Err(DatabaseError::InvalidChoice),
@@ -227,7 +231,7 @@ impl Database {
         };
         let chosen = &arrival.candidates[choice];
         let Some(chosen_path) = &chosen.path else {
-            self.keep_local(arrival)?;
+            self.keep_local_locked(arrival)?;
             return Ok(None);
         };
         let conflict = matches!(arrival.status, ArrivalStatus::Conflict(_));
@@ -235,8 +239,9 @@ impl Database {
         // Backups first: if one fails, nothing has been replaced.
         let mut batch = Batch::new(self.backups_dir())?;
         let local_backup = if arrival.local.has_changes() {
+            let kind = if conflict { Kind::Conflict } else { Kind::Load };
             let tag = format!("local-{}", self.device.id);
-            Some(batch.add_snapshot(&self.conn, &tag)?)
+            Some(batch.add_snapshot(&self.conn, kind, &tag)?)
         } else {
             None
         };
@@ -285,6 +290,18 @@ impl Database {
 
     /// Keeps the local data in a conflict: backs up the other versions and joins the counters.
     pub fn keep_local(&mut self, arrival: &Arrival) -> Result<(), DatabaseError> {
+        let _lock = self.lock_for_loading()?;
+        self.keep_local_locked(arrival)
+    }
+
+    /// Takes the lock that keeps another process from changing the local data between the
+    /// moment it is checked and the moment it is replaced. Whoever arrives second finds the
+    /// data changed or is still busy: either way what was shown is out of date.
+    fn lock_for_loading(&self) -> Result<Lock, DatabaseError> {
+        Lock::try_take(&self.dir.join(APPLY_LOCK))?.ok_or(DatabaseError::StaleArrival)
+    }
+
+    fn keep_local_locked(&mut self, arrival: &Arrival) -> Result<(), DatabaseError> {
         self.ensure_current(arrival)?;
         let ArrivalStatus::Conflict(_) = &arrival.status else {
             return Err(DatabaseError::InvalidChoice);
@@ -295,7 +312,7 @@ impl Database {
         let mut batch = Batch::new(self.backups_dir())?;
         self.back_up_unchosen(arrival, 0, &mut batch)?;
         let all: Vec<&State> = arrival.candidates.iter().map(|c| &c.state).collect();
-        self.apply(|tx| merge_counters(tx, &all).map(|()| true))?;
+        self.apply_locked(|tx| merge_counters(tx, &all).map(|()| true))?;
         self.finish_resolution(batch);
         Ok(())
     }
@@ -313,7 +330,7 @@ impl Database {
             }
             if let Some(path) = &candidate.path {
                 let tag = format!("other-{}", candidate.state.last_device);
-                batch.add_copy(path, &tag)?;
+                batch.add_copy(path, Kind::Conflict, &tag)?;
             }
         }
         Ok(())
@@ -322,7 +339,6 @@ impl Database {
     fn finish_resolution(&mut self, batch: Batch) {
         self.current_check = None;
         batch.prune();
-        let _ = fs::remove_dir_all(self.scratch_dir());
     }
 }
 

@@ -25,3 +25,93 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     result
 }
+
+/// Removes what is in `dir` and was last changed more than `age` ago: leftovers of processes
+/// that died. Anything newer may belong to a process that is still working. Failing to delete
+/// loses nothing, so it is ignored.
+pub(crate) fn remove_stale(dir: &Path, age: std::time::Duration) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else {
+            continue;
+        };
+        if now.duration_since(modified).is_ok_and(|old| old >= age) {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// A folder of scratch files that belongs to whoever holds this, and is deleted (with what
+/// is in it) when it is dropped; its parent too, if that is left empty. Close every file in
+/// it first: Windows cannot delete what is open.
+#[derive(Debug)]
+pub(crate) struct Scratch {
+    path: std::path::PathBuf,
+}
+
+impl Scratch {
+    /// A new, empty folder `<parent>/<unique name>`.
+    pub fn create(parent: &Path) -> io::Result<Scratch> {
+        let path = parent.join(uuid::Uuid::now_v7().to_string());
+        fs::create_dir_all(&path)?;
+        Ok(Scratch { path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+        if let Some(parent) = self.path.parent() {
+            // Only if empty: other folders there belong to someone else.
+            let _ = fs::remove_dir(parent);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn stale_removes_only_what_is_old_enough() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("file"), "x").unwrap();
+        fs::create_dir(tmp.path().join("dir")).unwrap();
+        fs::write(tmp.path().join("dir").join("inner"), "x").unwrap();
+
+        remove_stale(tmp.path(), Duration::from_secs(86_400));
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+        remove_stale(tmp.path(), Duration::ZERO);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_scratch_folder_is_unique_and_leaves_nothing_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("p");
+        let (a, b) = (
+            Scratch::create(&parent).unwrap(),
+            Scratch::create(&parent).unwrap(),
+        );
+        assert_ne!(a.path(), b.path());
+        fs::write(a.path().join("f"), "x").unwrap();
+        drop(a);
+        assert!(parent.exists(), "the other one is still there");
+        assert!(b.path().exists());
+        drop(b);
+        assert!(!parent.exists());
+    }
+}

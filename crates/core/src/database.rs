@@ -5,6 +5,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::Type;
@@ -16,6 +17,9 @@ use crate::workspace::Workspace;
 
 mod arrival;
 mod backup;
+#[cfg(test)]
+mod fixes;
+mod lock;
 mod publish;
 #[cfg(test)]
 mod scenarios;
@@ -31,6 +35,15 @@ const MIGRATIONS: [&str; 2] = [
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
 const DB_FILE: &str = "open-productivity.db";
+const APPLY_LOCK: &str = "apply.lock";
+/// How long a change waits for another process that is loading a version.
+const APPLY_WAIT: Duration = Duration::from_secs(5);
+/// Counters are compared as numbers that other tools may read as floating point, and a
+/// counter that reaches the largest integer could not be incremented. Nobody makes this many
+/// changes: a copy with a counter outside 1 to this is not a copy of ours.
+pub(crate) const MAX_COUNTER: i64 = 1 << 53;
+/// The most characters of a computer's name that are shown.
+const MAX_NAME_CHARS: usize = 100;
 
 #[derive(Debug)]
 pub enum DatabaseError {
@@ -194,7 +207,27 @@ impl Database {
 
     /// The only way to change data: runs `change` in a transaction and, if it returns `true`,
     /// counts one change for this computer before committing. `false` rolls back.
+    ///
+    /// Waits (up to a few seconds) for another process that is loading a version: what that
+    /// replaces must not take a change that nobody checked.
     pub(crate) fn apply(
+        &mut self,
+        change: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<bool>,
+    ) -> Result<(), rusqlite::Error> {
+        let busy = |detail: String| {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                Some(detail),
+            )
+        };
+        let _lock = lock::Lock::wait_up_to(&self.dir.join(APPLY_LOCK), APPLY_WAIT)
+            .map_err(|e| busy(e.to_string()))?
+            .ok_or_else(|| busy("another process is loading a version".into()))?;
+        self.apply_locked(change)
+    }
+
+    /// `apply` for whoever already holds the apply lock.
+    fn apply_locked(
         &mut self,
         change: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<bool>,
     ) -> Result<(), rusqlite::Error> {
@@ -286,8 +319,8 @@ fn ensure_state(
 pub(crate) fn record_change(conn: &Connection, device: &Device) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO device (id, name, counter) VALUES (?1, ?2, 1)
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, counter = counter + 1",
-        params![device.id.to_string(), device.name],
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, counter = MIN(counter, ?3 - 1) + 1",
+        params![device.id.to_string(), device.name, MAX_COUNTER],
     )?;
     conn.execute(
         "UPDATE workspace_state SET last_device = ?1, last_changed_at = ?2",
@@ -324,6 +357,14 @@ fn uuid_column(text: &str) -> rusqlite::Result<Uuid> {
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))
 }
 
+/// A computer's name as it came in a copy: no control characters and a sensible length.
+fn display_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect()
+}
+
 pub(crate) fn read_state(conn: &Connection) -> rusqlite::Result<State> {
     let (workspace_id, last_device, changed_at): (String, String, i64) = conn.query_row(
         "SELECT workspace_id, last_device, last_changed_at FROM workspace_state",
@@ -344,7 +385,7 @@ pub(crate) fn read_state(conn: &Connection) -> rusqlite::Result<State> {
         let (id, name, counter) = row?;
         let id = uuid_column(&id)?;
         counters.insert(id, counter);
-        names.insert(id, name);
+        names.insert(id, display_name(&name));
     }
     Ok(State {
         workspace_id: uuid_column(&workspace_id)?,
@@ -393,11 +434,54 @@ pub(crate) fn review_copy(path: &Path, ws: &Workspace) -> Result<State, ReviewFa
         return Err(ReviewFailure::Damaged(verdict));
     }
     migrate(&mut conn).map_err(|e| ReviewFailure::Damaged(e.to_string()))?;
+    // Anything the application did not create (a trigger, a view, another column) could act
+    // on the data once the copy is loaded.
+    if layout_of(&conn).map_err(damaged)? != *expected_layout() {
+        return Err(ReviewFailure::Damaged(
+            "the schema is not the expected one".into(),
+        ));
+    }
     let state = read_state(&conn).map_err(damaged)?;
     if state.workspace_id != ws.id {
         return Err(ReviewFailure::OtherWorkspace);
     }
+    if let Some(n) = state
+        .counters
+        .values()
+        .find(|n| !(1..=MAX_COUNTER).contains(*n))
+    {
+        return Err(ReviewFailure::Damaged(format!("counter {n}")));
+    }
     Ok(state)
+}
+
+/// Everything about how a database is laid out: its schema and its page size.
+#[derive(Debug, PartialEq, Eq)]
+struct Layout {
+    objects: Vec<(String, String, String, Option<String>)>,
+    page_size: i64,
+}
+
+fn layout_of(conn: &Connection) -> rusqlite::Result<Layout> {
+    let mut stmt = conn.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master")?;
+    let mut objects = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    objects.sort();
+    Ok(Layout {
+        objects,
+        page_size: conn.pragma_query_value(None, "page_size", |r| r.get(0))?,
+    })
+}
+
+/// The layout of a new database, as the migrations leave it.
+fn expected_layout() -> &'static Layout {
+    static EXPECTED: OnceLock<Layout> = OnceLock::new();
+    EXPECTED.get_or_init(|| {
+        let mut conn = Connection::open_in_memory().expect("an in-memory database opens");
+        migrate(&mut conn).expect("the migrations apply to a new database");
+        layout_of(&conn).expect("a new database can be read")
+    })
 }
 
 /// Writes a consistent single-file copy of `conn` to `dest` (not in WAL mode, so no `-wal`

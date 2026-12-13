@@ -9,16 +9,16 @@ use std::path::{Path, PathBuf};
 use super::tests::{device, legacy_database};
 use super::*;
 
-struct Pc {
-    data: PathBuf,
-    device: Device,
-    ws: Workspace,
-    db: Database,
+pub(super) struct Pc {
+    pub(super) data: PathBuf,
+    pub(super) device: Device,
+    pub(super) ws: Workspace,
+    pub(super) db: Database,
 }
 
 impl Pc {
     /// A computer that opens the workspace folder `root` (creating the workspace if needed).
-    fn new(tmp: &Path, name: &str, root: &Path) -> Pc {
+    pub(super) fn new(tmp: &Path, name: &str, root: &Path) -> Pc {
         let data = tmp.join(format!("data-{name}"));
         let ws = Workspace::create(root).unwrap();
         let device = device(name);
@@ -31,37 +31,37 @@ impl Pc {
         }
     }
 
-    fn set(&mut self, value: &str) {
+    pub(super) fn set(&mut self, value: &str) {
         self.db.set_setting("k", value).unwrap();
     }
 
-    fn get(&self) -> Option<String> {
+    pub(super) fn get(&self) -> Option<String> {
         self.db.get_setting("k").unwrap()
     }
 
-    fn publish(&self) {
+    pub(super) fn publish(&self) {
         publish(&self.data, &self.ws, &self.device).unwrap();
     }
 
-    fn check(&mut self) -> Arrival {
+    pub(super) fn check(&mut self) -> Arrival {
         self.db.check_arrival().unwrap()
     }
 
     /// Opens the folder, takes what is there, as a user would.
-    fn sync_from(&mut self) {
+    pub(super) fn sync_from(&mut self) {
         let arrival = self.check();
         assert!(matches!(arrival.status, ArrivalStatus::Newer(_)));
         self.db.adopt(&arrival, 0).unwrap();
     }
 
-    fn published(&self) -> PathBuf {
+    pub(super) fn published(&self) -> PathBuf {
         self.ws
             .root
             .join("data")
             .join(format!("{}.db", self.device.id))
     }
 
-    fn backups(&self) -> Vec<PathBuf> {
+    pub(super) fn backups(&self) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = match fs::read_dir(self.db.dir.join("backups")) {
             Ok(entries) => entries.map(|e| e.unwrap().path()).collect(),
             Err(_) => Vec::new(),
@@ -72,7 +72,7 @@ impl Pc {
 }
 
 /// The value saved under "k" in a backup, read like any database.
-fn value_in(file: &Path) -> Option<String> {
+pub(super) fn value_in(file: &Path) -> Option<String> {
     let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     conn.query_row("SELECT value FROM setting WHERE key = 'k'", [], |r| {
         r.get(0)
@@ -102,7 +102,7 @@ fn snapshot_dir(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     out
 }
 
-fn versions(status: &ArrivalStatus) -> &[Version] {
+pub(super) fn versions(status: &ArrivalStatus) -> &[Version] {
     match status {
         ArrivalStatus::Conflict(v) => v,
         other => panic!("not a conflict: {other:?}"),
@@ -110,7 +110,7 @@ fn versions(status: &ArrivalStatus) -> &[Version] {
 }
 
 /// Two computers that have the same data, as after a round trip.
-fn synced_pair(tmp: &Path) -> (Pc, Pc) {
+pub(super) fn synced_pair(tmp: &Path) -> (Pc, Pc) {
     let root = tmp.join("ws");
     let mut a = Pc::new(tmp, "A", &root);
     a.set("base");
@@ -614,11 +614,14 @@ fn leftovers_of_interrupted_steps_do_not_get_in_the_way() {
     fs::create_dir_all(b.db.dir.join("arrival")).unwrap();
     fs::write(b.db.dir.join("arrival").join("junk.db"), "junk").unwrap();
     fs::create_dir_all(b.db.dir.join("publish")).unwrap();
-    fs::write(
-        b.db.dir.join("publish").join(format!("{}.db", b.device.id)),
-        "junk",
-    )
-    .unwrap();
+    let old_publication = b.db.dir.join("publish").join(format!("{}.db", b.device.id));
+    fs::write(&old_publication, "junk").unwrap();
+    // Left by processes that died long ago: only what is that old is deleted.
+    for junk in [b.db.dir.join("arrival").join("junk.db"), old_publication] {
+        let file = fs::File::options().write(true).open(junk).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(2 * 86_400))
+            .unwrap();
+    }
     fs::create_dir_all(b.db.dir.join("backups")).unwrap();
     fs::write(b.db.dir.join("backups").join(".000-x.db.tmp"), "junk").unwrap();
     let own_tmp =
@@ -641,6 +644,8 @@ fn leftovers_of_interrupted_steps_do_not_get_in_the_way() {
     assert!(!b.db.dir.join("arrival").join("junk.db").exists());
 
     b.db.adopt(&arrival, 0).unwrap();
+    // The scratch folder of a check belongs to it and goes with it.
+    drop(arrival);
     b.set("B says");
     b.publish();
     assert!(!own_tmp.exists());
@@ -753,13 +758,13 @@ fn only_the_last_ten_backups_stay_and_new_ones_never_go() {
     let dir = tmp.path().join("backups");
     fs::create_dir_all(&dir).unwrap();
     for n in 0..12 {
-        fs::write(dir.join(format!("{n:015}-old.db")), "x").unwrap();
+        fs::write(dir.join(format!("{n:015}-load-old.db")), "x").unwrap();
     }
     let source = tmp.path().join("source.db");
     fs::write(&source, "x").unwrap();
     // New backups sort after the old ones.
     let mut batch = backup::Batch::new(dir.clone()).unwrap();
-    let new = batch.add_copy(&source, "new").unwrap();
+    let new = batch.add_copy(&source, backup::Kind::Load, "new").unwrap();
     batch.prune();
     let names: Vec<_> = fs::read_dir(&dir)
         .unwrap()
@@ -767,13 +772,17 @@ fn only_the_last_ten_backups_stay_and_new_ones_never_go() {
         .collect();
     assert_eq!(names.len(), 10);
     assert!(names.contains(&new));
-    assert!(!dir.join(format!("{:015}-old.db", 0)).exists());
-    assert!(dir.join(format!("{:015}-old.db", 11)).exists());
+    assert!(!dir.join(format!("{:015}-load-old.db", 0)).exists());
+    assert!(dir.join(format!("{:015}-load-old.db", 11)).exists());
 
     // More than ten in one operation: all are kept.
     let mut batch = backup::Batch::new(dir.clone()).unwrap();
     let made: Vec<_> = (0..11)
-        .map(|n| batch.add_copy(&source, &format!("n{n}")).unwrap())
+        .map(|n| {
+            batch
+                .add_copy(&source, backup::Kind::Load, &format!("n{n}"))
+                .unwrap()
+        })
         .collect();
     batch.prune();
     assert!(made.iter().all(|p| p.exists()));
@@ -786,8 +795,8 @@ fn backups_with_the_same_tag_do_not_overwrite_each_other() {
     let source = tmp.path().join("source.db");
     fs::write(&source, "x").unwrap();
     let mut batch = backup::Batch::new(dir.clone()).unwrap();
-    let first = batch.add_copy(&source, "same").unwrap();
-    let second = batch.add_copy(&source, "same").unwrap();
+    let first = batch.add_copy(&source, backup::Kind::Load, "same").unwrap();
+    let second = batch.add_copy(&source, backup::Kind::Load, "same").unwrap();
     assert_ne!(first, second);
     assert!(first < second);
 }
