@@ -6,6 +6,7 @@
 //! The rule is the same everywhere: the lettering, the clock and the fields shrink first,
 //! then cells stack, and what still does not fit scrolls. The screens never clip.
 
+use super::controls::ACTION_HEIGHT;
 use crate::cells::{PYTHON_COLUMNS, PYTHON_ROWS};
 use crate::lettering::{self, CLOCK, LOGO, WORDMARK};
 
@@ -54,6 +55,8 @@ fn body_lines(width: f32, body_px: f32) -> f32 {
     (100. / per_line).ceil().max(2.)
 }
 
+/// Room the two actions of the welcome need side by side, with the margins of their cell.
+const ACTIONS_WIDTH: f32 = 2. * 48. + 2. * 264. + 14.;
 /// Height of the face for each pixel of its width.
 const FACE_RATIO: f32 = PYTHON_ROWS as f32 / PYTHON_COLUMNS as f32;
 
@@ -81,6 +84,9 @@ pub struct Welcome {
     pub compact: bool,
     /// Height of the row with the actions.
     pub actions_h: f32,
+    /// Room over the actions, which centers them: one row, or two where the cell is too
+    /// narrow for both side by side.
+    pub actions_pad: f32,
     /// Room over and under the logotype cell's content.
     pub pad_top: f32,
     pub pad_bottom: f32,
@@ -89,6 +95,7 @@ pub struct Welcome {
 /// `w` × `h` is the area under the title bar.
 pub fn welcome(w: f32, h: f32) -> Welcome {
     let stacked = w < 720.;
+    let left_w = if stacked { w } else { (w * 0.5333).round() };
     let compact = !stacked && h < 640.;
     let actions_h = if compact {
         94.
@@ -103,8 +110,12 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
     } else {
         (h - actions_h).max(330.)
     };
+    let actions_rows = if !compact && left_w < ACTIONS_WIDTH {
+        2. * ACTION_HEIGHT + 14.
+    } else {
+        ACTION_HEIGHT
+    };
     let (pad_top, pad_bottom) = if compact { (28., 24.) } else { (56., 40.) };
-    let left_w = if stacked { w } else { (w * 0.5333).round() };
     let face_cell_w = if stacked { w } else { w - left_w };
     let body_px = if w >= 1000. { 22. } else { 18. };
 
@@ -140,6 +151,7 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
         body_px,
         compact,
         actions_h,
+        actions_pad: (actions_h - actions_rows) / 2.,
         pad_top,
         pad_bottom,
     }

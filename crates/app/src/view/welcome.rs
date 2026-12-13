@@ -10,7 +10,7 @@ use gpui_kit::{
 use open_productivity_core::Language;
 
 use super::AppView;
-use super::controls::{ACTION_HEIGHT, Action, Kind};
+use super::controls::{Action, Kind};
 use super::layout;
 use super::panel::show;
 use super::parts::{grid_cell, label_text, notice, scrolling};
@@ -164,12 +164,8 @@ impl AppView {
             .content_start()
             .gap(px(14.))
             .px(px(48.))
-            .pt(px((actions_h - ACTION_HEIGHT) / 2.))
-            .pb(px(if lay.compact {
-                (actions_h - ACTION_HEIGHT) / 2.
-            } else {
-                24.
-            }))
+            .pt(px(lay.actions_pad))
+            .pb(px(if lay.compact { lay.actions_pad } else { 24. }))
             .min_h(px(actions_h))
             .bg(color(p.sheet))
             .map(|this| {

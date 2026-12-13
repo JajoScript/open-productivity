@@ -1099,9 +1099,9 @@ fn the_workspace_cell_starts_under_the_top_row_and_the_grid_fills_the_rest(
 }
 
 #[gpui_kit::test]
-fn both_welcome_actions_show_whole_in_the_small_windows(cx: &mut TestAppContext) {
+fn both_welcome_actions_show_whole_without_scrolling(cx: &mut TestAppContext) {
     for locale in ["es", "en-US"] {
-        for window in [MEDIUM, SMALL, BIG] {
+        for window in [MEDIUM, SMALL, (1000., 750.), BIG] {
             let tmp = tempfile::tempdir().unwrap();
             let app = start(cx, &tmp, locale, None, window_size_of(window));
             app.cx.update(|win, _| {
@@ -1120,8 +1120,8 @@ fn both_welcome_actions_show_whole_in_the_small_windows(cx: &mut TestAppContext)
                     assert!(b.size.width >= px(200.), "{what}: {b:?}");
                 }
                 assert!(!overlaps(create, open), "{what}");
-                if window != BIG {
-                    // Side by side where they fit.
+                if window == MEDIUM || window == SMALL {
+                    // Side by side in the low windows.
                     assert!(
                         (f32::from(create.top()) - f32::from(open.top())).abs() < 1.,
                         "{what}"
