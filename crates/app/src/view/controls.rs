@@ -14,8 +14,8 @@ use gpui_kit::base::Button as Pressable;
 use gpui_kit::component::{Icon, IconName, StyledExt as _, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Div, ElementId, FocusHandle, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString,
-    Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
+    AccessibleAction, App, Div, ElementId, FocusHandle, FontWeight, Hsla, PathBuilder, Pixels,
+    Role, SharedString, Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
 };
 
 use crate::theme::{self, Palette, color};
@@ -36,6 +36,18 @@ fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandl
         .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
         .read(cx)
         .clone()
+}
+
+/// Runs `on_press` for the pointer, the keyboard and a screen reader. The last one needs its
+/// own handler: without it the library clicks where the control is drawn, and nothing happens
+/// when that place is scrolled out of view.
+fn wire_press(control: Pressable, on_press: OnPress) -> Pressable {
+    let for_reader = on_press.clone();
+    control
+        .on_click(move |_, window, cx| on_press(window, cx))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            for_reader(window, cx)
+        })
 }
 
 /// The line is drawn only when the keyboard put the focus there, as a click would not need it.
@@ -192,7 +204,7 @@ impl RenderOnce for Action {
         // The corner is hidden with the color of the cell the action sits in.
         let cover = color(p.sheet);
         let (hover, pressed) = (colors.hover, colors.pressed);
-        let on_press = self.on_press;
+        let on_press = self.on_press.filter(|_| !self.disabled);
         let weight = if self.kind == Kind::Primary {
             FontWeight::BOLD
         } else {
@@ -203,9 +215,7 @@ impl RenderOnce for Action {
             .accessibility_label(self.name.unwrap_or_else(|| self.label.clone()))
             .track_focus(&handle)
             .disabled(self.disabled)
-            .when_some(on_press, |this, on_press| {
-                this.on_click(move |_, window, cx| on_press(window, cx))
-            })
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_none()
             .h(px(ACTION_HEIGHT))
@@ -323,9 +333,7 @@ impl RenderOnce for RecentRow {
         Pressable::new(id)
             .accessibility_label(self.name)
             .track_focus(&handle)
-            .when_some(on_press, |this, on_press| {
-                this.on_click(move |_, window, cx| on_press(window, cx))
-            })
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_1()
             .min_w_0()
@@ -466,9 +474,7 @@ impl RenderOnce for Segment {
             })
             .track_focus(&handle)
             .tab_stop(!roving || chosen)
-            .when_some(on_press, |this, on_press| {
-                this.on_click(move |_, window, cx| on_press(window, cx))
-            })
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .when_some(neighbours, |this, (previous, next)| {
                 this.on_key_down(move |event, window, cx| {
                     let target = match event.keystroke.key.as_str() {
@@ -573,9 +579,7 @@ impl RenderOnce for NavItem {
             .role(Role::TreeItem)
             .aria_selected(active)
             .track_focus(&handle)
-            .when_some(on_press, |this, on_press| {
-                this.on_click(move |_, window, cx| on_press(window, cx))
-            })
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .w_full()
             .h(px(NAV_ITEM_HEIGHT))
@@ -660,9 +664,7 @@ impl RenderOnce for IconButton {
         Pressable::new(self.id)
             .accessibility_label(self.name)
             .track_focus(&handle)
-            .when_some(on_press, |this, on_press| {
-                this.on_click(move |_, window, cx| on_press(window, cx))
-            })
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_none()
             .size(px(32.))

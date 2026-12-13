@@ -340,10 +340,10 @@ fn the_list_fits_with_a_notice_and_with_the_typed_path(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn the_list_moves_neither_the_buttons_nor_the_face(cx: &mut TestAppContext) {
-    for window in [BIG, MEDIUM, SMALL] {
+fn the_length_of_the_list_moves_neither_the_buttons_nor_the_face(cx: &mut TestAppContext) {
+    for (window, counts) in [(BIG, [0, 5]), (MEDIUM, [1, 5]), (SMALL, [1, 5])] {
         let mut seen = Vec::new();
-        for count in [0, 5] {
+        for count in counts {
             let tmp = tempfile::tempdir().unwrap();
             let (app, _) = on_welcome(cx, &tmp, "es", window, count, true, &Spy::default());
             seen.push(app.cx.update(|win, _| {
@@ -351,6 +351,22 @@ fn the_list_moves_neither_the_buttons_nor_the_face(cx: &mut TestAppContext) {
             }));
         }
         assert_eq!(seen[0], seen[1], "{window:?}");
+    }
+}
+
+/// In a low window the list goes under the buttons: the page makes room so that it shows.
+#[gpui_kit::test]
+fn the_first_row_is_seen_without_scrolling(cx: &mut TestAppContext) {
+    for window in [BIG, MEDIUM, SMALL] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, _) = on_welcome(cx, &tmp, "es", window, 5, false, &Spy::default());
+        app.cx.update(|win, _| {
+            let row = win.find(row(0)).bounds();
+            assert!(row.bottom() <= px(window.1), "{window:?}: {row:?}");
+            let logo = win.find("logo").bounds();
+            let body = win.find("welcome-body").bounds();
+            assert!(logo.bottom() <= body.top(), "{window:?}: {logo:?} {body:?}");
+        });
     }
 }
 

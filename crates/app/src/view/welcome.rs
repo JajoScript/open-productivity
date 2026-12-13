@@ -100,7 +100,7 @@ impl AppView {
         let l = self.session.language();
         let p = theme::palette(cx);
         let rule = color(p.rule);
-        let lay = layout::welcome(w, h);
+        let lay = layout::welcome(w, h, !self.session.recent_workspaces().is_empty());
         let actions_h = lay.actions_h;
 
         let face = div()

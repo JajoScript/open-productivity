@@ -724,7 +724,9 @@ impl Render for AppView {
                     parts::fill_space(self.conflict_screen(w, h, window, cx)).into_any_element()
                 }
                 Screen::Welcome => {
-                    let lay = layout::welcome(window_w, (window_h - layout::TITLE_BAR).max(0.));
+                    let recent = !self.session.recent_workspaces().is_empty();
+                    let lay =
+                        layout::welcome(window_w, (window_h - layout::TITLE_BAR).max(0.), recent);
                     self.logo.update(cx, |logo, cx| {
                         logo.set(
                             welcome::LogoProps {

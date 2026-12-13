@@ -92,8 +92,12 @@ pub struct Welcome {
     pub pad_bottom: f32,
 }
 
-/// `w` × `h` is the area under the title bar.
-pub fn welcome(w: f32, h: f32) -> Welcome {
+/// Room for the title of the recent workspaces and the first of them.
+const RECENT_PEEK: f32 = 124.;
+
+/// `w` × `h` is the area under the title bar. `recent`: there is a list of recent workspaces,
+/// which in a low window goes under the actions and must be seen without scrolling.
+pub fn welcome(w: f32, h: f32, recent: bool) -> Welcome {
     let stacked = w < 720.;
     let left_w = if stacked { w } else { (w * 0.5333).round() };
     let compact = !stacked && h < 640.;
@@ -106,7 +110,8 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
     };
     // The line under the top row takes a pixel of the compact window's height.
     let top_h = if compact {
-        (h - actions_h - 1.).max(200.)
+        let below = if recent { RECENT_PEEK } else { 0. };
+        (h - actions_h - 1. - below).max(200.)
     } else {
         (h - actions_h).max(330.)
     };
@@ -288,7 +293,7 @@ mod tests {
 
     #[test]
     fn at_the_approved_size_the_numbers_are_the_ones_of_the_drawing() {
-        let w = welcome(1200., 726.);
+        let w = welcome(1200., 726., false);
         assert!(!w.stacked);
         assert_eq!((w.left_w, w.top_h, w.body_px), (640., 540., 22.));
         assert_eq!((w.wordmark_h, w.logo_h), (92., 200.));
@@ -312,7 +317,7 @@ mod tests {
     #[test]
     fn the_lettering_shrinks_with_the_window_and_never_overflows_its_cell() {
         for w in [1200., 1000., 900., 800., 720., 640.] {
-            let welcome = welcome(w, 566.);
+            let welcome = welcome(w, 566., false);
             let avail = welcome.left_w - 72.;
             let logo_w = welcome.logo_h * logo_ratio();
             let word_w = welcome.wordmark_h * wordmark_ratio();
@@ -332,9 +337,9 @@ mod tests {
 
     #[test]
     fn the_welcome_stacks_only_below_720() {
-        assert!(!welcome(720., 446.).stacked);
-        assert!(welcome(719., 446.).stacked);
-        let narrow = welcome(600., 600.);
+        assert!(!welcome(720., 446., false).stacked);
+        assert!(welcome(719., 446., false).stacked);
+        let narrow = welcome(600., 600., false);
         assert_eq!((narrow.left_w, narrow.face_cell_w), (600., 600.));
         assert!(narrow.face <= 300.);
     }
