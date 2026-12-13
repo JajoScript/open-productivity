@@ -11,8 +11,8 @@ use std::time::Duration;
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    Bounds, ElementId, Entity, Pixels, ScrollDelta, Size, TestAppContext, VisualTestContext,
-    Window, point, px, size,
+    Bounds, Decorations, ElementId, Entity, Pixels, ScrollDelta, Size, TestAppContext, Tiling,
+    VisualTestContext, Window, point, px, size,
 };
 use open_productivity_core::{Language, MotionPreference, ThemePreference};
 
@@ -1155,6 +1155,33 @@ fn the_heading_of_a_settings_group_is_as_tall_as_its_rows(cx: &mut TestAppContex
             assert!(
                 (f32::from(intro.bottom()) - f32::from(whole.bottom())).abs() < 2.,
                 "{group}: {intro:?} in {whole:?}"
+            );
+        }
+    });
+}
+
+/// On Linux the application draws the frame of the window, with a shadow inside its bounds.
+#[gpui_kit::test]
+fn the_welcome_fits_inside_the_frame_the_application_draws(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = start(cx, &tmp, "es", None, window_size_of(BIG));
+    let window = app.cx.update(|win, _| win.window_handle());
+    app.cx.simulate_window_decorations_change(
+        window,
+        Decorations::Client {
+            tiling: Tiling::default(),
+        },
+    );
+    app.frame();
+    app.cx.update(|win, _| {
+        let inset = px(21.);
+        let python = win.find("python").bounds();
+        assert!(python.right() <= px(BIG.0) - inset, "{python:?}");
+        for id in ["create", "open"] {
+            let b = win.find(id).bounds();
+            assert!(
+                b.left() >= inset && b.bottom() <= px(BIG.1) - inset,
+                "{id}: {b:?}"
             );
         }
     });

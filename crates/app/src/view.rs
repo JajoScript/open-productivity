@@ -16,10 +16,11 @@ use std::rc::Rc;
 use gpui_kit::component::{
     ActiveTheme as _, StyledExt as _,
     input::{InputEvent, InputState},
+    window_paddings,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, StyleRefinement,
+    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels, StyleRefinement,
     Subscription, Task, Window, WindowAppearance, actions, div, px,
 };
 
@@ -427,6 +428,21 @@ impl AppView {
     }
 }
 
+/// The size the screens get. Where the application draws its own frame (Linux), the window
+/// also holds the shadow and a line around it.
+fn inner_size(window: &Window) -> (f32, f32) {
+    let viewport = window.viewport_size();
+    let frame = window_paddings(window);
+    let side = |padding: Pixels| {
+        let padding = f32::from(padding);
+        if padding > 0. { padding + 1. } else { 0. }
+    };
+    (
+        f32::from(viewport.width) - side(frame.left) - side(frame.right),
+        f32::from(viewport.height) - side(frame.top) - side(frame.bottom),
+    )
+}
+
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.focus_pending && self.manual.is_some() {
@@ -436,8 +452,7 @@ impl Render for AppView {
         }
         let l = self.session.language();
         let p = theme::palette(cx);
-        let viewport = window.viewport_size();
-        let (window_w, window_h) = (f32::from(viewport.width), f32::from(viewport.height));
+        let (window_w, window_h) = inner_size(window);
 
         let body = match &self.session.screen {
             Screen::Welcome => {

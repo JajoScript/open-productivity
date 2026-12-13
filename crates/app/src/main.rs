@@ -57,9 +57,11 @@ fn main() {
             {
                 options.icon = logo::window_icon();
             }
+            // On Linux the window also holds its shadow and frame: 21 px on each side.
+            let frame = if cfg!(target_os = "linux") { 42. } else { 0. };
             options.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(1200.), px(760.)),
+                size(px(1200. + frame), px(760. + frame)),
                 cx,
             )));
             options.window_min_size = Some(size(px(720.), px(480.)));
