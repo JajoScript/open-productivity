@@ -77,6 +77,31 @@ pub fn path_placeholder(l: Language) -> &'static str {
     pick(l, "Ruta de la carpeta", "Folder path")
 }
 
+pub fn recent_title(l: Language) -> &'static str {
+    pick(l, "Recientes", "Recent")
+}
+
+pub fn recent_list(l: Language) -> &'static str {
+    pick(l, "Workspaces recientes", "Recent workspaces")
+}
+
+/// What a screen reader says for a row of the list: the whole path, even when it is drawn
+/// shortened.
+pub fn recent_open(l: Language, name: &str, path: &str) -> String {
+    match l {
+        Language::Es => format!("Abrir {name}, {path}"),
+        Language::En => format!("Open {name}, {path}"),
+    }
+}
+
+/// The button next to each row. The name tells which one it is.
+pub fn recent_forget(l: Language, name: &str) -> String {
+    match l {
+        Language::Es => format!("Quitar de la lista: {name}"),
+        Language::En => format!("Remove from the list: {name}"),
+    }
+}
+
 pub fn nav_home(l: Language) -> &'static str {
     pick(l, "Inicio", "Home")
 }
@@ -580,6 +605,21 @@ mod tests {
         assert_eq!(motion_still(Language::Es), "Detenido");
         assert_eq!(motion_still(Language::En), "Still");
         assert_eq!(system_option(Language::Es), "Sistema");
+    }
+
+    #[test]
+    fn the_recent_list_is_written_in_both_languages() {
+        for l in Language::ALL {
+            assert!(!recent_title(l).is_empty() && !recent_list(l).is_empty());
+            assert!(recent_open(l, "Mine", "/a/b").contains("Mine"));
+            assert!(recent_open(l, "Mine", "/a/b").contains("/a/b"));
+            assert!(recent_forget(l, "Mine").contains("Mine"));
+        }
+        assert_ne!(
+            recent_forget(Language::Es, "x"),
+            recent_forget(Language::En, "x")
+        );
+        assert_eq!(recent_title(Language::Es), "Recientes");
     }
 
     #[test]

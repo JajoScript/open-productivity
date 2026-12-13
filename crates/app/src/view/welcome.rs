@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use gpui_kit::StyleRefinement;
-use gpui_kit::component::{IconName, StyledExt as _, input::Input};
+use gpui_kit::component::{
+    IconName, StyledExt as _,
+    input::Input,
+    scroll::{Scrollbar, ScrollbarAxis},
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Role, TestSupportExt as _, WeakEntity, Window, div, px, relative,
+    AnyElement, App, Context, Div, ElementId, Role, TestSupportExt as _, WeakEntity, Window,
+    canvas, div, px, relative,
 };
 
 use open_productivity_core::Language;
 
 use super::AppView;
-use super::controls::{Action, Kind};
+use super::controls::{Action, IconButton, Kind, RecentRow};
 use super::layout;
 use super::panel::show;
-use super::parts::{grid_cell, label_text, notices, scrolling};
+use super::parts::{breakable_name, follow, grid_cell, label_text, notices, split_path, title};
 use crate::lettering::{self, Lettering};
 use crate::text;
 use crate::theme::{self, color};
@@ -89,7 +94,7 @@ impl AppView {
         &self,
         w: f32,
         h: f32,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let l = self.session.language();
@@ -152,6 +157,11 @@ impl AppView {
                     .ok();
             }
         };
+        // Where the focus goes once, after the row that had it was taken off the list.
+        let focus_to = self.focus_after_forget.take();
+        let focus_create = focus_to
+            .as_ref()
+            .is_some_and(|id| *id == ElementId::from("create"));
         let actions = div()
             .id("welcome-actions")
             .test_support()
@@ -180,6 +190,7 @@ impl AppView {
                     .icon(IconName::Plus)
                     .width(px(264.))
                     .disabled(self.picking)
+                    .autofocus(focus_create)
                     .on_press(choose(true)),
             )
             .child(
@@ -192,8 +203,9 @@ impl AppView {
         // The notice and the typed path go in the empty cell next to the actions: nothing
         // above moves when they appear.
         let notices = notices(self.session.notices(), l, p);
+        let recent = self.recent_list(focus_to, window, cx);
         let field = self.manual.map(|create| self.path_entry(create, cx));
-        let has_side = notices.is_some() || field.is_some();
+        let has_side = notices.is_some() || field.is_some() || recent.is_some();
         let side = grid_cell(p)
             .id("welcome-side")
             .test_support()
@@ -211,7 +223,8 @@ impl AppView {
                     .gap(px(16.))
                     .p(px(24.))
                     .children(notices)
-                    .children(field),
+                    .children(field)
+                    .children(recent),
             );
         let bottom = div()
             .flex_1()
@@ -228,11 +241,123 @@ impl AppView {
             // only when it has something to show.
             .when(has_side || !lay.compact, |this| this.child(side));
 
-        scrolling(
-            "welcome",
-            div().v_flex().min_h_full().child(top).child(bottom),
+        // The page scrolls, and the keyboard brings into view the row it reaches.
+        let scroll = self.welcome_scroll.clone();
+        div()
+            .id("welcome")
+            .test_support()
+            .size_full()
+            .relative()
+            .child(
+                div()
+                    .id("welcome-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(div().v_flex().min_h_full().child(top).child(bottom)),
+            )
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::new(&scroll)
+                        .id("welcome-bar")
+                        .axis(ScrollbarAxis::Vertical)
+                        .viewport_from_layout(),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// The workspaces opened before, if there are any: each row opens one and the button next
+    /// to it takes it off the list. `focus_to` is the row that takes the focus, if any.
+    fn recent_list(
+        &self,
+        focus_to: Option<ElementId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let recent = self.session.recent_workspaces();
+        if recent.is_empty() {
+            return None;
+        }
+        let l = self.session.language();
+        let p = theme::palette(cx);
+        let rule = color(p.rule);
+        let rows = recent.into_iter().enumerate().map(|(index, entry)| {
+            let path = entry.path.display().to_string();
+            let (open, forget) = (cx.weak_entity(), cx.weak_entity());
+            let focus = focus_to
+                .as_ref()
+                .is_some_and(|id| *id == ElementId::from(("recent", index)));
+            let (follows, drawn) =
+                follow(("recent-follow", index), &self.welcome_scroll, window, cx);
+            div()
+                .id(("recent-item", index))
+                .test_support()
+                .role(Role::ListItem)
+                .track_focus(&follows)
+                .relative()
+                .child(
+                    canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .h_flex()
+                .items_stretch()
+                .border_b_1()
+                .border_color(rule)
+                .child(
+                    RecentRow::new(
+                        index,
+                        text::recent_open(l, &entry.name, &path),
+                        breakable_name(&entry.name),
+                        split_path(&path),
+                        path,
+                    )
+                    .autofocus(focus)
+                    .on_press(move |_, cx| {
+                        open.update(cx, |this, cx| this.open_recent(index, cx)).ok();
+                    }),
+                )
+                .child(
+                    div().flex_none().h_flex().items_center().px(px(8.)).child(
+                        IconButton::new(
+                            ("recent-forget", index),
+                            text::recent_forget(l, &entry.name),
+                            IconName::Close,
+                        )
+                        .on_press(move |_, cx| {
+                            forget
+                                .update(cx, |this, cx| this.forget_recent(index, cx))
+                                .ok();
+                        }),
+                    ),
+                )
+        });
+        Some(
+            div()
+                .v_flex()
+                .gap(px(12.))
+                .child(
+                    title(17.)
+                        .id("recent-title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_label(text::recent_title(l))
+                        .child(text::recent_title(l)),
+                )
+                .child(
+                    div()
+                        .id("recent-list")
+                        .test_support()
+                        .role(Role::List)
+                        .aria_label(text::recent_list(l))
+                        .v_flex()
+                        .bg(color(p.sheet))
+                        .border_t_1()
+                        .border_color(rule)
+                        .children(rows),
+                ),
         )
-        .into_any_element()
     }
 
     /// The field where a path is typed, with its label and its button.

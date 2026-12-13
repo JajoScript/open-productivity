@@ -7,9 +7,12 @@ use gpui_kit::component::{
     Icon, IconName, StyledExt as _, TitleBar, scroll::ScrollableElement as _,
 };
 use gpui_kit::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::{
-    Bounds, Div, FontWeight, Role, SharedString, TestSupportExt as _, Window, canvas, div, fill,
-    img, point, px, relative, size,
+    App, Bounds, Div, FocusHandle, FontWeight, Pixels, Role, ScrollHandle, SharedString,
+    Subscription, TestSupportExt as _, Window, canvas, div, fill, img, point, px, relative, size,
 };
 
 use open_productivity_core::Language;
@@ -36,6 +39,71 @@ pub fn breakable(path: &str) -> String {
         }
     }
     out
+}
+
+/// The longest end of a path that is never cut: what tells one folder from another.
+const PATH_TAIL: usize = 28;
+
+/// A path in two pieces, so that when the line is short the first one gives way and the
+/// last folder stays whole. A name longer than `PATH_TAIL` keeps its last letters.
+pub fn split_path(path: &str) -> (String, String) {
+    let chars: Vec<char> = path.chars().collect();
+    let end = chars.len();
+    // A separator at the very end belongs to the last name.
+    let body = end.saturating_sub(1);
+    let last = chars[..body]
+        .iter()
+        .rposition(|c| matches!(c, '/' | '\\'))
+        .map_or(0, |i| i + 1);
+    let from = last.max(end.saturating_sub(PATH_TAIL));
+    (
+        chars[..from].iter().collect(),
+        chars[from..].iter().collect(),
+    )
+}
+
+/// What brings a row into view when the keyboard moves the focus into it: the list scrolls,
+/// and a control below its edge would otherwise be reached without being seen.
+struct Follow {
+    focus: FocusHandle,
+    /// Where the row was drawn, in the window.
+    row: Rc<Cell<Bounds<Pixels>>>,
+    _subscription: Subscription,
+}
+
+/// The focus handle to put on the row, and where the row is drawn, which the row reports
+/// with a canvas. `key` tells the row from the others.
+pub fn follow(
+    key: (&'static str, usize),
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> (FocusHandle, Rc<Cell<Bounds<Pixels>>>) {
+    let scroll = scroll.clone();
+    let state = window.use_keyed_state(key, cx, move |window, cx| {
+        let focus = cx.focus_handle();
+        let row: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+        let subscription = {
+            let (scroll, row) = (scroll, row.clone());
+            window.on_focus_in(&focus, cx, move |window, _| {
+                let (view, row) = (scroll.bounds(), row.get());
+                let at = scroll.offset();
+                if row.top() < view.top() {
+                    scroll.set_offset(point(at.x, at.y + (view.top() - row.top())));
+                } else if row.bottom() > view.bottom() {
+                    scroll.set_offset(point(at.x, at.y - (row.bottom() - view.bottom())));
+                }
+                window.refresh();
+            })
+        };
+        Follow {
+            focus,
+            row,
+            _subscription: subscription,
+        }
+    });
+    let follow = state.read(cx);
+    (follow.focus.clone(), follow.row.clone())
 }
 
 /// The 24 px grid of the empty zones, drawn behind whatever is placed over it.
@@ -226,4 +294,44 @@ pub fn title_bar(window: &Window, app: WeakEntity<AppView>) -> impl IntoElement 
                 )
                 .child(text::APP_TITLE),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_keeps_its_last_folder_whole() {
+        assert_eq!(
+            split_path("/home/me/Cloud/Work"),
+            ("/home/me/Cloud/".into(), "Work".into())
+        );
+        assert_eq!(
+            split_path(r"C:\Users\me\Work"),
+            (r"C:\Users\me\".into(), "Work".into())
+        );
+        assert_eq!(
+            split_path("/home/me/Work/"),
+            ("/home/me/".into(), "Work/".into())
+        );
+        assert_eq!(split_path("Work"), (String::new(), "Work".into()));
+        assert_eq!(split_path("/"), (String::new(), "/".into()));
+        assert_eq!(split_path(""), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn a_last_folder_that_is_too_long_keeps_only_its_end() {
+        let name = "x".repeat(40) + "end";
+        let (head, tail) = split_path(&format!("/a/{name}"));
+        assert_eq!(tail.chars().count(), PATH_TAIL);
+        assert!(tail.ends_with("end"));
+        assert_eq!(format!("{head}{tail}"), format!("/a/{name}"));
+    }
+
+    #[test]
+    fn the_pieces_of_a_path_with_wide_letters_join_back() {
+        let path = "/ünïcode/日本語のフォルダ/".to_string() + &"é".repeat(50);
+        let (head, tail) = split_path(&path);
+        assert_eq!(format!("{head}{tail}"), path);
+    }
 }

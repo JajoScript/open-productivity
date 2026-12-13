@@ -3,7 +3,6 @@
 //! The two screens that stand in for a workspace while it is not open yet: the wait while it
 //! is being opened and the choice between versions that cannot be told apart.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::{
@@ -12,60 +11,18 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, FocusHandle, FontWeight, Pixels, Role, ScrollHandle,
-    Subscription, TestSupportExt as _, Window, canvas, div, point, px, relative,
+    AnyElement, App, Context, FontWeight, Role, TestSupportExt as _, Window, canvas, div, px,
+    relative,
 };
 
 use super::AppView;
 use super::controls::{Action, Kind};
 use super::layout;
-use super::parts::{breakable_name, display, grid_cell, notices};
+use super::parts::{breakable_name, display, follow, grid_cell, notices};
 use crate::clock::Stamp;
 use crate::state::Screen;
 use crate::text;
 use crate::theme::{self, color};
-
-/// What brings a version into view when the keyboard moves the focus to it: the list scrolls,
-/// and a button below its edge would otherwise be reached without being seen.
-struct Follow {
-    focus: FocusHandle,
-    /// Where the row was drawn, in the window.
-    row: Rc<Cell<Bounds<Pixels>>>,
-    _subscription: Subscription,
-}
-
-fn follow(
-    index: usize,
-    scroll: &ScrollHandle,
-    window: &mut Window,
-    cx: &mut App,
-) -> (FocusHandle, Rc<Cell<Bounds<Pixels>>>) {
-    let scroll = scroll.clone();
-    let state = window.use_keyed_state(("version-follow", index), cx, move |window, cx| {
-        let focus = cx.focus_handle();
-        let row: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-        let subscription = {
-            let (scroll, row) = (scroll, row.clone());
-            window.on_focus_in(&focus, cx, move |window, _| {
-                let (view, row) = (scroll.bounds(), row.get());
-                let at = scroll.offset();
-                if row.top() < view.top() {
-                    scroll.set_offset(point(at.x, at.y + (view.top() - row.top())));
-                } else if row.bottom() > view.bottom() {
-                    scroll.set_offset(point(at.x, at.y - (row.bottom() - view.bottom())));
-                }
-                window.refresh();
-            })
-        };
-        Follow {
-            focus,
-            row,
-            _subscription: subscription,
-        }
-    });
-    let follow = state.read(cx);
-    (follow.focus.clone(), follow.row.clone())
-}
 
 impl AppView {
     /// The empty grid, and when the wait has gone on, what it is waiting for and a way out.
@@ -168,7 +125,7 @@ impl AppView {
         let rows = screen.versions.iter().enumerate().map(|(index, version)| {
             let stamp = Stamp::new(version.changed_at, &now);
             let device = version.device.name.clone();
-            let (focus, drawn) = follow(index, &scroll, window, cx);
+            let (focus, drawn) = follow(("version-follow", index), &scroll, window, cx);
             let press = {
                 let app = app.clone();
                 Rc::new(move |_: &mut Window, cx: &mut App| {

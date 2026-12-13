@@ -12,6 +12,7 @@ mod settings;
 mod sidebar;
 mod welcome;
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -23,8 +24,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels, Point, ScrollHandle,
-    StyleRefinement, Subscription, Task, Window, WindowAppearance, actions, div, px,
+    App, Context, ElementId, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels, Point,
+    ScrollHandle, StyleRefinement, Subscription, Task, Window, WindowAppearance, actions, div, px,
 };
 
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
@@ -68,6 +69,9 @@ pub struct AppView {
     manual: Option<bool>,
     path_input: Entity<InputState>,
     focus_pending: bool,
+    /// Where the focus goes the next time the welcome is drawn, after a workspace was taken
+    /// off the list of recent ones: it had the focus and it is gone.
+    focus_after_forget: Cell<Option<ElementId>>,
     /// The system dialog for choosing a folder is open: a second one must not open.
     picking: bool,
     /// The typed path was used and the workspace it named is open: the field is emptied
@@ -76,6 +80,9 @@ pub struct AppView {
     work: Work,
     /// Where the list of versions of a conflict is scrolled to.
     versions_scroll: ScrollHandle,
+    /// Where the welcome is scrolled to: its list of recent workspaces may reach below the
+    /// window.
+    welcome_scroll: ScrollHandle,
     /// The opening in the background. Dropping it throws its result away.
     open_task: Option<Task<()>>,
     reveal_task: Option<Task<()>>,
@@ -232,10 +239,12 @@ impl AppView {
             manual: None,
             path_input,
             focus_pending: false,
+            focus_after_forget: Cell::new(None),
             picking: false,
             clear_path: false,
             work,
             versions_scroll: ScrollHandle::default(),
+            welcome_scroll: ScrollHandle::default(),
             open_task: None,
             reveal_task: None,
             publishing: PublishQueue::default(),
@@ -354,6 +363,35 @@ impl AppView {
             .ok();
         })
         .detach();
+    }
+
+    /// Opens the workspace at row `index` of the list of recent ones, as if it had been chosen.
+    pub fn open_recent(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.picking {
+            return;
+        }
+        if let Some(entry) = self.session.recent_workspaces().get(index) {
+            self.apply_choice(false, entry.path.clone(), cx);
+        }
+    }
+
+    /// Takes row `index` off the list of recent ones; the folder is not touched. The focus
+    /// goes to the row that takes its place, or the one before, or "Create workspace".
+    pub fn forget_recent(&mut self, index: usize, cx: &mut Context<Self>) {
+        let recent = self.session.recent_workspaces();
+        let Some(entry) = recent.get(index) else {
+            return;
+        };
+        self.session.forget_recent(&entry.path);
+        let next: ElementId = if index + 1 < recent.len() {
+            ("recent", index).into()
+        } else if index > 0 {
+            ("recent", index - 1).into()
+        } else {
+            "create".into()
+        };
+        self.focus_after_forget.set(Some(next));
+        cx.notify();
     }
 
     /// The detail goes to stderr; the screen asks for a typed path instead.
@@ -668,6 +706,12 @@ impl Render for AppView {
         let l = self.session.language();
         let p = theme::palette(cx);
         let (window_w, window_h) = inner_size(window);
+        // The welcome starts at its top each time it comes back.
+        if !matches!(self.session.screen, Screen::Welcome)
+            && self.welcome_scroll.offset() != Point::default()
+        {
+            self.welcome_scroll.set_offset(Point::default());
+        }
 
         let body = if self.session.opening().is_some() {
             self.drive_field(None, window, cx);

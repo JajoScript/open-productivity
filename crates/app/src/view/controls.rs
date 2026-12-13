@@ -15,7 +15,7 @@ use gpui_kit::component::{Icon, IconName, StyledExt as _, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Div, ElementId, FocusHandle, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString,
-    Stateful, TestSupportExt as _, Window, canvas, div, point, px,
+    Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
 };
 
 use crate::theme::{self, Palette, color};
@@ -88,6 +88,9 @@ pub struct Action {
     icon: Option<IconName>,
     width: Option<Pixels>,
     disabled: bool,
+    /// Takes the focus when it is drawn, once: where it goes after something that had it
+    /// is gone.
+    autofocus: bool,
     on_press: Option<OnPress>,
 }
 
@@ -101,8 +104,14 @@ impl Action {
             icon: None,
             width: None,
             disabled: false,
+            autofocus: false,
             on_press: None,
         }
+    }
+
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
     }
 
     /// A name for screen readers that says more than the label, as when several actions
@@ -175,6 +184,9 @@ impl RenderOnce for Action {
         let p = theme::palette(cx);
         let colors = action_colors(self.kind, self.disabled, p);
         let handle = focus_handle(&self.id, window, cx);
+        if self.autofocus {
+            handle.focus(window, cx);
+        }
         let focused = focus_visible(&handle, window);
         let cut = self.kind == Kind::Primary && !self.disabled;
         // The corner is hidden with the color of the cell the action sits in.
@@ -244,6 +256,135 @@ fn corner(cover: Hsla) -> impl IntoElement {
         )
         .size_full(),
     )
+}
+
+/// A row of a list of places: the name and, under it, the path, whose middle gives way when
+/// the line is short so that its end is always seen. The whole row is the control.
+#[derive(IntoElement)]
+pub struct RecentRow {
+    index: usize,
+    /// What a screen reader says: the name and the whole path.
+    name: SharedString,
+    /// What is drawn as the name, with the places where it may be broken.
+    shown: SharedString,
+    /// The path in two pieces: the first gives way, the second is kept whole.
+    path: (SharedString, SharedString),
+    /// The whole path, for the cursor.
+    tip: SharedString,
+    autofocus: bool,
+    on_press: Option<OnPress>,
+}
+
+impl RecentRow {
+    pub fn new(
+        index: usize,
+        name: impl Into<SharedString>,
+        shown: impl Into<SharedString>,
+        path: (String, String),
+        tip: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            index,
+            name: name.into(),
+            shown: shown.into(),
+            path: (path.0.into(), path.1.into()),
+            tip: tip.into(),
+            autofocus: false,
+            on_press: None,
+        }
+    }
+
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for RecentRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let id: ElementId = ("recent", self.index).into();
+        let handle = focus_handle(&id, window, cx);
+        if self.autofocus {
+            handle.focus(window, cx);
+        }
+        let focused = focus_visible(&handle, window);
+        let (ink, hover) = (color(p.ink), color(p.rule_faint));
+        let on_press = self.on_press;
+        let tip = self.tip;
+        let index = self.index;
+        let (head, tail) = self.path;
+
+        Pressable::new(id)
+            .accessibility_label(self.name)
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| {
+                this.on_click(move |_, window, cx| on_press(window, cx))
+            })
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .justify_start()
+            .px(px(16.))
+            .py(px(12.))
+            .cursor_pointer()
+            .text_color(ink)
+            .hover(|style| style.bg(hover))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .v_flex()
+                    .items_start()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .id(("recent-name", index))
+                            .test_support()
+                            .min_w_0()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(relative(1.25))
+                            .child(self.shown),
+                    )
+                    .child(
+                        div()
+                            .id(("recent-path", index))
+                            .test_support()
+                            .w_full()
+                            .min_w_0()
+                            .h_flex()
+                            .text_size(px(13.))
+                            .line_height(relative(1.3))
+                            .text_color(color(p.ink_soft))
+                            .when(!head.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .id(("recent-path-head", index))
+                                        .test_support()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(head),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id(("recent-path-tail", index))
+                                    .test_support()
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .child(tail),
+                            ),
+                    ),
+            )
+            .when(focused, |this| this.child(focus_line(Line::Inside(ink))))
+    }
 }
 
 /// One option of a segmented control. Joined to its neighbours by a border of ink; the
