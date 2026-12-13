@@ -11,6 +11,7 @@ mod cells;
 mod clock;
 mod fonts;
 mod lettering;
+mod logo;
 mod motion;
 mod state;
 mod text;
@@ -50,6 +51,11 @@ fn main() {
             let mut options = TitleBar::window_options();
             if let Some(titlebar) = options.titlebar.as_mut() {
                 titlebar.title = Some(text::APP_TITLE.into());
+            }
+            options.app_id = Some("open-productivity".into());
+            #[cfg(target_os = "linux")]
+            {
+                options.icon = logo::window_icon();
             }
             options.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
                 None,

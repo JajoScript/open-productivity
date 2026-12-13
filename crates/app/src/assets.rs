@@ -7,12 +7,17 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
+use crate::logo;
+
 icon_assets!(Extra, [House]);
 
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = logo::load(path) {
+            return Ok(Some(bytes));
+        }
         match Extra.load(path)? {
             Some(bytes) => Ok(Some(bytes)),
             None => Assets.load(path),

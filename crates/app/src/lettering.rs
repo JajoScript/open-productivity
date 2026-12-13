@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The letters of the grid: the logotype and the digits of the clock, drawn with strokes
-//! instead of a font. The geometry is plain data (`layout`); `Lettering` and `Mark` only
+//! instead of a font. The geometry is plain data (`layout`); `Lettering` only
 //! paint it. Units are those of the approved mock-up: a letter is 4 wide and the digits are
 //! 7 tall (from y = -2 to y = 5), with every turn cut at 45°.
 
@@ -187,22 +187,6 @@ pub fn layout(text: &str, metrics: Metrics) -> Option<Shape> {
     })
 }
 
-/// The mark of the application: a square with cut corners and a hole.
-pub fn mark_shape() -> Shape {
-    let w = 1.5;
-    let mut strokes = Vec::new();
-    parse("M1 0H3L4 1V3L3 4H1L0 3V1Z", &mut strokes);
-    for p in strokes.iter_mut().flat_map(|s| s.points.iter_mut()) {
-        *p = (p.0 + 0.8, p.1 + 0.8);
-    }
-    Shape {
-        width: 5.6,
-        height: 5.6,
-        stroke: w,
-        strokes,
-    }
-}
-
 /// Draws `shape` to fill `bounds` (which should keep its proportions).
 fn paint_shape(shape: &Shape, bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
     let scale = f32::from(bounds.size.height) / shape.height;
@@ -277,28 +261,6 @@ impl RenderOnce for Lettering {
             .w(width)
             .h(self.height)
             .child(drawing(self.shape, self.color))
-    }
-}
-
-/// The mark, `size` square. Decorative: the name next to it already says what it is.
-#[derive(IntoElement)]
-pub struct Mark {
-    size: Pixels,
-    color: Hsla,
-}
-
-impl Mark {
-    pub fn new(size: Pixels, color: Hsla) -> Self {
-        Self { size, color }
-    }
-}
-
-impl RenderOnce for Mark {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .flex_none()
-            .size(self.size)
-            .child(drawing(mark_shape(), self.color))
     }
 }
 
@@ -465,15 +427,6 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_is_a_closed_square_with_cut_corners() {
-        let mark = mark_shape();
-        assert_eq!(mark.strokes.len(), 1);
-        assert!(mark.strokes[0].closed);
-        assert_eq!(mark.strokes[0].points.len(), 8);
-        assert_eq!(mark.width, mark.height);
-    }
-
-    #[test]
     fn the_path_reader_handles_each_command_and_number_form() {
         let mut strokes = Vec::new();
         parse("M-.65 -2H1.8V5.65M0 0L1 1Z", &mut strokes);
@@ -496,7 +449,7 @@ mod tests {
 
     impl Render for Sample {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().child(Mark::new(px(14.), rgb(0x14171A).into())).child(
+            div().child(
                 Lettering::new("10:42", CLOCK, px(92.), rgb(0x14171A).into(), "10:42").unwrap(),
             )
         }

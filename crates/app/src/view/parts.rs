@@ -4,17 +4,17 @@
 //! styles, the notice and the title bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _, TitleBar, scroll::ScrollableElement as _,
+    Icon, IconName, StyledExt as _, TitleBar, scroll::ScrollableElement as _,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Div, FontWeight, Hsla, Role, SharedString, TestSupportExt as _, canvas, div, fill,
-    point, px, relative, size,
+    Bounds, Div, FontWeight, Role, SharedString, TestSupportExt as _, Window, canvas, div, fill,
+    img, point, px, relative, size,
 };
 
 use open_productivity_core::Language;
 
-use crate::lettering::Mark;
+use crate::logo;
 use crate::state::{Notice, NoticeKind};
 use crate::theme::{Palette, color};
 use crate::{fonts, text};
@@ -154,16 +154,20 @@ pub fn notice(notice: &Notice, language: Language, p: Palette) -> impl IntoEleme
         .child(div().flex_1().min_w_0().child(message))
 }
 
-/// The title bar: the mark and the name, and the controls of the window at the right.
-pub fn title_bar(cx: &App) -> impl IntoElement {
-    let ink: Hsla = cx.theme().foreground;
+/// The title bar: the logo and the name, and the controls of the window at the right.
+pub fn title_bar(window: &Window) -> impl IntoElement {
     TitleBar::new().child(
         div()
             .h_flex()
             .items_center()
             .gap(px(9.))
             .text_size(px(13.))
-            .child(Mark::new(px(14.), ink))
+            .child(
+                // Decorative: the name next to it already says what it is.
+                img(logo::path(logo::bar_size(window.scale_factor())))
+                    .size(px(logo::BAR_LOGICAL))
+                    .flex_none(),
+            )
             .child(text::APP_TITLE),
     )
 }
