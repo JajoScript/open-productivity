@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod background;
 mod cell_field;
+mod conflict;
 mod controls;
 mod home;
 mod layout;
@@ -12,6 +14,7 @@ mod welcome;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::{
     ActiveTheme as _, StyledExt as _,
@@ -26,13 +29,24 @@ use gpui_kit::{
 
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
+use self::background::Work;
 use self::cell_field::{CellField, DEFAULT_FPS, Tones};
 use self::panel::{Panel, show};
 use crate::cells::Field;
 use crate::clock::Moment;
-use crate::state::{Screen, Section, Session, parse_typed_path};
+use crate::state::{Screen, Section, Session, Started, parse_typed_path};
 use crate::theme::{self, color};
+use crate::work::{Opened, PublishQueue, Resolved};
 use crate::{motion, text};
+
+/// How long an opening takes before the window says what it is waiting for.
+const OPENING_WAIT: Duration = Duration::from_millis(400);
+/// How long after the last change the copy in the folder is updated.
+const PUBLISH_DELAY: Duration = Duration::from_secs(3);
+/// The most the window waits for a publication when it is closed.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+/// How often that wait looks at whether the publication has ended.
+const CLOSE_POLL: Duration = Duration::from_millis(50);
 
 actions!(open_productivity, [ToggleSidebar, OpenSettings]);
 
@@ -56,6 +70,18 @@ pub struct AppView {
     focus_pending: bool,
     /// The system dialog for choosing a folder is open: a second one must not open.
     picking: bool,
+    /// The typed path was used and the workspace it named is open: the field is emptied
+    /// on the next frame, which has the window.
+    clear_path: bool,
+    work: Work,
+    /// The opening in the background. Dropping it throws its result away.
+    open_task: Option<Task<()>>,
+    reveal_task: Option<Task<()>>,
+    /// The publications waiting, and the timer that starts one after a quiet moment.
+    publishing: PublishQueue,
+    debounce: Option<Task<()>>,
+    /// The window is waiting for a publication before it closes.
+    closing: Option<Task<()>>,
     toggle_focus: FocusHandle,
     /// The time the clock shows. It changes when the minute does, and only then.
     moment: Moment,
@@ -83,6 +109,18 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::with_work(session, time, Work::real(), window, cx)
+    }
+
+    pub fn with_work(
+        mut session: Session,
+        time: TimeSource,
+        work: Work,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Reopening the last workspace is slow, so it does not hold the window up.
+        let last = session.begin_last_workspace();
         let language = session.language();
         gpui_kit::component::set_locale(locale(language));
         theme::apply_theme(session.theme(), window.appearance(), cx);
@@ -178,12 +216,28 @@ impl AppView {
             }
         });
 
-        Self {
+        // Closing the window by any way but the title bar's button comes here.
+        window.on_window_should_close(cx, {
+            let view = view.clone();
+            move |window, cx| {
+                view.update(cx, |this, cx| this.request_close(window, cx))
+                    .unwrap_or(true)
+            }
+        });
+
+        let mut this = Self {
             session,
             manual: None,
             path_input,
             focus_pending: false,
             picking: false,
+            clear_path: false,
+            work,
+            open_task: None,
+            reveal_task: None,
+            publishing: PublishQueue::default(),
+            debounce: None,
+            closing: None,
             toggle_focus,
             moment,
             time,
@@ -196,7 +250,9 @@ impl AppView {
             _appearance: appearance,
             _activation: activation,
             _clock: ticker,
-        }
+        };
+        this.start_opening(last, cx);
+        this
     }
 
     /// The system theme only matters while the preference is `System`.
@@ -234,13 +290,16 @@ impl AppView {
         }
     }
 
+    /// What changed is published first: the next workspace may be opened at once.
     fn leave_workspace(&mut self, cx: &mut Context<Self>) {
+        self.publish_now(cx);
         self.session.leave();
         cx.notify();
     }
 
     fn set_first_weekday(&mut self, day: Weekday, cx: &mut Context<Self>) {
         self.session.set_first_weekday(day);
+        self.changed(cx);
         cx.notify();
     }
 
@@ -250,17 +309,12 @@ impl AppView {
     }
 
     /// Runs the field's action on the typed path. The text stays if it fails.
-    pub fn submit_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn submit_typed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(create) = self.manual else { return };
         let typed = self.path_input.read(cx).value();
         match parse_typed_path(&typed, dirs::home_dir().as_deref()) {
-            Ok(path) => self.apply_choice(create, path),
+            Ok(path) => self.apply_choice(create, path, cx),
             Err(message) => self.session.path_error(message),
-        }
-        if matches!(self.session.screen, Screen::Workspace(_)) {
-            self.manual = None;
-            self.path_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
         }
         cx.notify();
     }
@@ -286,7 +340,7 @@ impl AppView {
                     // Cancelled: nothing changes.
                     Ok(Ok(None)) => return,
                     Ok(Ok(Some(paths))) => match paths.into_iter().next() {
-                        Some(path) => this.apply_choice(create, path),
+                        Some(path) => this.apply_choice(create, path, cx),
                         None => return,
                     },
                     Ok(Err(e)) => this.picker_failed(create, &e.to_string()),
@@ -306,15 +360,164 @@ impl AppView {
         self.show_field(create);
     }
 
-    pub fn apply_choice(&mut self, create: bool, path: PathBuf) {
-        if create {
-            self.session.create(&path);
+    /// Starts opening (or creating) the workspace at `path`; the window goes on meanwhile.
+    pub fn apply_choice(&mut self, create: bool, path: PathBuf, cx: &mut Context<Self>) {
+        let started = if create {
+            self.session.begin_create(&path)
         } else {
-            self.session.open(&path);
+            self.session.begin_open(&path)
+        };
+        self.start_opening(started, cx);
+    }
+
+    /// Runs the opening in the background and, if it takes long, says so.
+    fn start_opening(&mut self, started: Option<Started>, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(Started { token, request }) = started else {
+            return;
+        };
+        let work = (self.work.open)(cx, request);
+        self.open_task = Some(cx.spawn(async move |this, cx| {
+            let opened = work.await;
+            this.update(cx, |this, cx| this.opened(token, opened, cx))
+                .ok();
+        }));
+        self.reveal_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPENING_WAIT).await;
+            this.update(cx, |this, cx| {
+                this.session.reveal_opening(token);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn opened(&mut self, token: u64, opened: Opened, cx: &mut Context<Self>) {
+        let now = (self.time)();
+        if self.session.finish_open(token, opened, &now) {
+            self.entered(cx);
         }
+        cx.notify();
+    }
+
+    /// After a workspace was opened, or a conflict was resolved.
+    fn entered(&mut self, cx: &mut Context<Self>) {
         if matches!(self.session.screen, Screen::Workspace(_)) {
-            self.manual = None;
+            if self.manual.take().is_some() {
+                self.clear_path = true;
+            }
+            // Data that is in no copy yet goes out at once.
+            self.publish_now(cx);
         }
+    }
+
+    /// Gives up on the opening: whatever it brings is thrown away.
+    pub fn cancel_opening(&mut self, cx: &mut Context<Self>) {
+        self.session.cancel_opening();
+        self.open_task = None;
+        self.reveal_task = None;
+        cx.notify();
+    }
+
+    pub fn choose_version(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(request) = self.session.choose_version(index) else {
+            return;
+        };
+        let work = (self.work.resolve)(cx, request);
+        cx.spawn(async move |this, cx| {
+            let resolved = work.await;
+            this.update(cx, |this, cx| this.resolved(resolved, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn resolved(&mut self, resolved: Resolved, cx: &mut Context<Self>) {
+        let now = (self.time)();
+        self.session.finish_resolve(resolved, &now);
+        self.entered(cx);
+        cx.notify();
+    }
+
+    pub fn cancel_conflict(&mut self, cx: &mut Context<Self>) {
+        self.session.cancel_conflict();
+        cx.notify();
+    }
+
+    /// Something of the workspace changed: the copy in the folder is updated once things
+    /// are quiet for a moment.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if !self.session.is_dirty() {
+            return;
+        }
+        self.debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PUBLISH_DELAY).await;
+            this.update(cx, |this, cx| this.publish_now(cx)).ok();
+        }));
+    }
+
+    /// Asks for the publication of whatever is pending and starts it if it is its turn.
+    fn publish_now(&mut self, cx: &mut Context<Self>) {
+        self.debounce = None;
+        if let Some(job) = self.session.take_publish_job() {
+            self.publishing.request(job);
+        }
+        self.pump_publish(cx);
+    }
+
+    /// One publication at a time, in the whole application.
+    fn pump_publish(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = self.publishing.next() else {
+            return;
+        };
+        let work = (self.work.publish)(cx, job);
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| this.publish_finished(result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn publish_finished(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        self.publishing.finished();
+        match result {
+            Ok(()) => self.session.publish_succeeded(),
+            Err(detail) => {
+                eprintln!("{}: could not publish the copy: {detail}", text::APP_TITLE);
+                self.session.publish_failed();
+            }
+        }
+        cx.notify();
+        self.pump_publish(cx);
+    }
+
+    /// The window was asked to close. `true` if it can, now. With something to publish it
+    /// waits for it, at most `CLOSE_WAIT`, and closes by itself: what is left is found
+    /// the next time the workspace is opened.
+    pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.closing.is_some() {
+            return false;
+        }
+        self.publish_now(cx);
+        if self.publishing.is_idle() {
+            return true;
+        }
+        self.closing = Some(cx.spawn_in(window, async move |this, cx| {
+            let polls = CLOSE_WAIT.as_millis() / CLOSE_POLL.as_millis();
+            for _ in 0..polls {
+                let idle = this
+                    .read_with(cx, |this, _| this.publishing.is_idle())
+                    .unwrap_or(true);
+                if idle {
+                    break;
+                }
+                cx.background_executor().timer(CLOSE_POLL).await;
+            }
+            this.update_in(cx, |_, window, _| window.remove_window())
+                .ok();
+        }));
+        false
     }
 
     /// The field takes what the screen shows (or stops when it shows none) and the colors of
@@ -450,108 +653,124 @@ impl Render for AppView {
             self.path_input
                 .update(cx, |input, cx| input.focus(window, cx));
         }
+        if self.clear_path {
+            self.clear_path = false;
+            self.path_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         let l = self.session.language();
         let p = theme::palette(cx);
         let (window_w, window_h) = inner_size(window);
 
-        let body = match &self.session.screen {
-            Screen::Welcome => {
-                let lay = layout::welcome(window_w, (window_h - layout::TITLE_BAR).max(0.));
-                self.logo.update(cx, |logo, cx| {
-                    logo.set(
-                        welcome::LogoProps {
-                            language: l,
-                            logo_h: lay.logo_h,
-                            wordmark_h: lay.wordmark_h,
-                            body_px: lay.body_px,
-                            pad_top: lay.pad_top,
-                            pad_bottom: lay.pad_bottom,
-                        },
-                        cx,
-                    )
-                });
-                let dark = theme::is_dark(cx);
-                self.drive_field(Some(Field::Python { dark }), window, cx);
-                parts::fill_space(self.welcome_screen(
-                    window_w,
-                    (window_h - layout::TITLE_BAR).max(0.),
-                    window,
-                    cx,
-                ))
-                .into_any_element()
-            }
-            Screen::Workspace(ws) => {
-                let (name, root) = (ws.name.clone(), ws.root.clone());
-                let collapsed = self.session.sidebar_collapsed();
-                let section = self.session.section;
-                let (w, h) = layout::content(window_w, window_h, collapsed);
-                let moment = self.moment;
-
-                let props = sidebar_props(&self.session, &name, &self.toggle_focus);
-                self.sidebar
-                    .update(cx, |sidebar, cx| sidebar.set(props, cx));
-
-                let content = match section {
-                    Section::Home => {
-                        let lay = layout::home(w, h);
-                        self.drive_field(
-                            Some(Field::Day {
-                                now: moment.decimal_hour(),
-                            }),
-                            window,
+        let body = if self.session.opening().is_some() {
+            self.drive_field(None, window, cx);
+            parts::fill_space(self.opening_screen(cx)).into_any_element()
+        } else {
+            match &self.session.screen {
+                Screen::Conflict(_) => {
+                    self.drive_field(None, window, cx);
+                    let (w, h) = (window_w, (window_h - layout::TITLE_BAR).max(0.));
+                    parts::fill_space(self.conflict_screen(w, h, window, cx)).into_any_element()
+                }
+                Screen::Welcome => {
+                    let lay = layout::welcome(window_w, (window_h - layout::TITLE_BAR).max(0.));
+                    self.logo.update(cx, |logo, cx| {
+                        logo.set(
+                            welcome::LogoProps {
+                                language: l,
+                                logo_h: lay.logo_h,
+                                wordmark_h: lay.wordmark_h,
+                                body_px: lay.body_px,
+                                pad_top: lay.pad_top,
+                                pad_bottom: lay.pad_bottom,
+                            },
                             cx,
-                        );
-                        self.clock
-                            .update(cx, |clock, cx| clock.set(clock_props(l, &moment, lay), cx));
-                        self.axis.update(cx, |axis, cx| {
-                            axis.set(
-                                home::AxisProps {
-                                    field_w: lay.field_w,
-                                },
-                                cx,
-                            )
-                        });
-                        self.home_screen(w, h, &name, &root, window, cx)
-                    }
-                    Section::Settings => {
-                        self.drive_field(None, window, cx);
-                        // Nothing moves here, so the screen needs no cache.
-                        let props = settings_props(&self.session, &moment, layout::settings(w));
-                        settings::build(&props, &cx.weak_entity(), window, cx)
-                    }
-                };
-                let notice = self.session.notice.as_ref().map(|n| {
-                    div()
-                        .flex_none()
-                        .px(px(28.))
-                        .py(px(14.))
-                        .border_b_1()
-                        .border_color(color(p.rule))
-                        .child(parts::notice(n, l, p))
-                });
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .h_flex()
-                    .child(show(
-                        &self.sidebar,
-                        StyleRefinement::default()
-                            .w(px(layout::nav_width(collapsed)))
-                            .h_full()
-                            .flex_none(),
+                        )
+                    });
+                    let dark = theme::is_dark(cx);
+                    self.drive_field(Some(Field::Python { dark }), window, cx);
+                    parts::fill_space(self.welcome_screen(
+                        window_w,
+                        (window_h - layout::TITLE_BAR).max(0.),
                         window,
+                        cx,
                     ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .h_full()
-                            .v_flex()
-                            .children(notice)
-                            .child(parts::fill_space(content)),
-                    )
                     .into_any_element()
+                }
+                Screen::Workspace(ws) => {
+                    let (name, root) = (ws.name.clone(), ws.root.clone());
+                    let collapsed = self.session.sidebar_collapsed();
+                    let section = self.session.section;
+                    let (w, h) = layout::content(window_w, window_h, collapsed);
+                    let moment = self.moment;
+
+                    let props = sidebar_props(&self.session, &name, &self.toggle_focus);
+                    self.sidebar
+                        .update(cx, |sidebar, cx| sidebar.set(props, cx));
+
+                    let content = match section {
+                        Section::Home => {
+                            let lay = layout::home(w, h);
+                            self.drive_field(
+                                Some(Field::Day {
+                                    now: moment.decimal_hour(),
+                                }),
+                                window,
+                                cx,
+                            );
+                            self.clock.update(cx, |clock, cx| {
+                                clock.set(clock_props(l, &moment, lay), cx)
+                            });
+                            self.axis.update(cx, |axis, cx| {
+                                axis.set(
+                                    home::AxisProps {
+                                        field_w: lay.field_w,
+                                    },
+                                    cx,
+                                )
+                            });
+                            self.home_screen(w, h, &name, &root, window, cx)
+                        }
+                        Section::Settings => {
+                            self.drive_field(None, window, cx);
+                            // Nothing moves here, so the screen needs no cache.
+                            let props = settings_props(&self.session, &moment, layout::settings(w));
+                            settings::build(&props, &cx.weak_entity(), window, cx)
+                        }
+                    };
+                    let notice = parts::notices(self.session.notices(), l, p).map(|list| {
+                        div()
+                            .flex_none()
+                            .px(px(28.))
+                            .py(px(14.))
+                            .border_b_1()
+                            .border_color(color(p.rule))
+                            .child(list)
+                    });
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .h_flex()
+                        .child(show(
+                            &self.sidebar,
+                            StyleRefinement::default()
+                                .w(px(layout::nav_width(collapsed)))
+                                .h_full()
+                                .flex_none(),
+                            window,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .h_full()
+                                .v_flex()
+                                .children(notice)
+                                .child(parts::fill_space(content)),
+                        )
+                        .into_any_element()
+                }
             }
         };
 
@@ -560,7 +779,7 @@ impl Render for AppView {
             .v_flex()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(parts::title_bar(window))
+            .child(parts::title_bar(window, cx.weak_entity()))
             .child(body)
     }
 }
@@ -631,10 +850,11 @@ mod tests {
         let root = tmp.path().join("ws").join("Mine");
         cx.update(|cx| {
             view.update(cx, |v, cx| {
-                v.apply_choice(true, root.clone());
+                v.apply_choice(true, root.clone(), cx);
                 cx.notify();
             })
         });
+        cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("change").visible());
@@ -652,10 +872,11 @@ mod tests {
         let (handle, view) = open_view(cx, dirs(&tmp));
         cx.update(|cx| {
             view.update(cx, |v, cx| {
-                v.apply_choice(false, tmp.path().to_path_buf());
+                v.apply_choice(false, tmp.path().to_path_buf(), cx);
                 cx.notify();
             })
         });
+        cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             let notice = window.find("notice");
@@ -714,7 +935,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| match &view.read(cx).session.screen {
             Screen::Workspace(ws) => assert_eq!(ws.name, "Typed"),
-            Screen::Welcome => panic!("expected the workspace"),
+            Screen::Welcome | Screen::Conflict(_) => panic!("expected the workspace"),
         });
         assert!(root.join("workspace.json").exists());
         cx.update_window(handle.into(), |_, window, cx| {
@@ -794,10 +1015,11 @@ mod tests {
         let (handle, view) = open_view_in(cx, dirs(&tmp), "es");
         cx.update(|cx| {
             view.update(cx, |v, cx| {
-                v.apply_choice(false, tmp.path().to_path_buf());
+                v.apply_choice(false, tmp.path().to_path_buf(), cx);
                 cx.notify();
             })
         });
+        cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(
@@ -826,7 +1048,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (handle, view) = open_view(cx, dirs(&tmp));
         let root = tmp.path().join("ws").join("Mine");
-        cx.update(|cx| view.update(cx, |v, _| v.apply_choice(true, root.clone())));
+        cx.update(|cx| view.update(cx, |v, cx| v.apply_choice(true, root.clone(), cx)));
+        cx.run_until_parked();
         // The preferences folder becomes unwritable after the workspace is open.
         std::fs::remove_dir_all(tmp.path().join("config")).unwrap();
         std::fs::write(tmp.path().join("config"), "in the way").unwrap();
@@ -1243,10 +1466,11 @@ mod nav_tests {
         .unwrap();
         cx.update(|cx| {
             view.update(cx, |v, cx| {
-                v.apply_choice(true, other.clone());
+                v.apply_choice(true, other.clone(), cx);
                 cx.notify();
             })
         });
+        cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             // Back on Home of the new workspace, which still starts on Monday.
@@ -1261,10 +1485,11 @@ mod nav_tests {
         .unwrap();
         cx.update(|cx| {
             view.update(cx, |v, cx| {
-                v.apply_choice(false, tmp.path().join("ws").join("Mine"));
+                v.apply_choice(false, tmp.path().join("ws").join("Mine"), cx);
                 cx.notify();
             })
         });
+        cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.press("ctrl-,", cx);
             assert_eq!(week_labels(window)[0], "dom");

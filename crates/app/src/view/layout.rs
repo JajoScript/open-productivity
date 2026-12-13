@@ -235,6 +235,32 @@ pub fn settings(w: f32) -> Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Conflict {
+    /// Space at the sides of every part of the screen.
+    pub pad_x: f32,
+    /// Space over and under the title and under the buttons of the foot.
+    pub pad_y: f32,
+    pub title_px: f32,
+}
+
+/// `w` × `h` is the area under the title bar. The screen has no sidebar. The versions are
+/// what scrolls: the title and the way out stay where they are.
+pub fn conflict(w: f32, h: f32) -> Conflict {
+    let low = h < 560.;
+    Conflict {
+        pad_x: if w >= 900. { 48. } else { 28. },
+        pad_y: if low { 16. } else { 28. },
+        title_px: if w >= 900. {
+            34.
+        } else if w >= 640. {
+            28.
+        } else {
+            24.
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

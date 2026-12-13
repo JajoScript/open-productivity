@@ -17,6 +17,7 @@ mod state;
 mod text;
 mod theme;
 mod view;
+mod work;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, Bounds, TaskExt as _, WindowBounds, px, size};
@@ -67,9 +68,7 @@ fn main() {
             options.window_min_size = Some(size(px(720.), px(480.)));
 
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
-                    AppView::new(Session::start(dirs, sys_locale::get_locale()), window, cx)
-                })
+                cx.new(|cx| AppView::new(Session::new(dirs, sys_locale::get_locale()), window, cx))
             })
             .detach_and_log_err(cx);
         });

@@ -6,11 +6,14 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
-    Database, DatabaseError, Language, MotionPreference, Preferences, ThemePreference, Weekday,
-    Workspace, WorkspaceError, first_weekday, set_first_weekday, this_device,
+    ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Device, Language,
+    MotionPreference, Preferences, ThemePreference, Version, Weekday, Workspace, WorkspaceError,
+    first_weekday, set_first_weekday, this_device,
 };
 
+use crate::clock::{Moment, Stamp};
 use crate::text;
+use crate::work::{Conflict, OpenRequest, Opened, PublishJob, Ready, ResolveRequest, Resolved};
 
 const APP_DIR: &str = "open-productivity";
 
@@ -87,13 +90,74 @@ pub enum Cause {
     NewerSchema,
     DatabaseOpen(String),
     DatabaseIo(String),
-    LastWorkspaceFailed { path: PathBuf, reason: Box<Cause> },
+    /// This computer's identity could not be prepared: no workspace can be opened.
+    DeviceUnavailable(String),
+    /// The database kept on this computer under this workspace's name is another's.
+    DatabaseOtherWorkspace,
+    /// The folder of the workspace is gone, or is another workspace now.
+    WorkspaceUnavailable,
+    /// The data changed while the copies were being checked.
+    StaleArrival,
+    /// A version that cannot be chosen.
+    InvalidChoice,
+    /// The copy to load changed or broke while it was being loaded.
+    DamagedCopy,
+    /// The data was loaded but the database is not in the mode it needs.
+    NotInWal,
+    LastWorkspaceFailed {
+        path: PathBuf,
+        reason: Box<Cause>,
+    },
     LastWorkspaceNotSaved(String),
     SettingNotSaved(String),
     FirstWeekdayNotSaved(String),
+    /// Another computer's changes were loaded when the workspace was opened.
+    Loaded {
+        device: String,
+        when: Option<Stamp>,
+    },
+    /// A copy in the folder `data/` was ignored.
+    CopyProblem {
+        kind: ProblemKind,
+        file: String,
+    },
+    /// Several copies were ignored.
+    CopyProblems {
+        count: usize,
+    },
+    PublishFailed,
+}
+
+/// Why a copy of another computer could not be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProblemKind {
+    Damaged,
+    NewerVersion,
+    Unreadable,
+    OtherWorkspace,
+}
+
+/// What a notice is about. A new notice replaces the ones of its own kind and no other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    General,
+    /// What the check of the copies found when the workspace was opened.
+    Arrival,
+    /// The last publication failed.
+    Publish,
 }
 
 impl Cause {
+    fn slot(&self) -> Slot {
+        match self {
+            Cause::Loaded { .. } | Cause::CopyProblem { .. } | Cause::CopyProblems { .. } => {
+                Slot::Arrival
+            }
+            Cause::PublishFailed => Slot::Publish,
+            _ => Slot::General,
+        }
+    }
+
     /// Notices that a later successful save makes obsolete.
     fn is_save_failure(&self) -> bool {
         matches!(
@@ -122,9 +186,29 @@ impl From<&DatabaseError> for Cause {
     fn from(err: &DatabaseError) -> Self {
         match err {
             DatabaseError::NewerSchema { .. } => Cause::NewerSchema,
+            DatabaseError::OtherWorkspace => Cause::DatabaseOtherWorkspace,
+            DatabaseError::WorkspaceUnavailable => Cause::WorkspaceUnavailable,
+            DatabaseError::StaleArrival => Cause::StaleArrival,
+            DatabaseError::InvalidChoice => Cause::InvalidChoice,
+            DatabaseError::DamagedCopy(_) => Cause::DamagedCopy,
+            DatabaseError::NotInWal => Cause::NotInWal,
             DatabaseError::Sqlite(e) => Cause::DatabaseOpen(e.to_string()),
             DatabaseError::Io(e) => Cause::DatabaseIo(e.to_string()),
-            other => Cause::DatabaseOpen(other.to_string()),
+        }
+    }
+}
+
+impl From<&CopyProblem> for Cause {
+    fn from(problem: &CopyProblem) -> Self {
+        let kind = match &problem.kind {
+            CopyProblemKind::Damaged(_) => ProblemKind::Damaged,
+            CopyProblemKind::NewerSchema { .. } => ProblemKind::NewerVersion,
+            CopyProblemKind::Unreadable(_) => ProblemKind::Unreadable,
+            CopyProblemKind::OtherWorkspace => ProblemKind::OtherWorkspace,
+        };
+        Cause::CopyProblem {
+            kind,
+            file: format!("data/{}.db", problem.device_id),
         }
     }
 }
@@ -156,6 +240,8 @@ pub fn parse_typed_path(input: &str, home: Option<&Path>) -> Result<PathBuf, Cau
 pub enum NoticeKind {
     Error,
     Warning,
+    /// Something that happened and needs no action.
+    Info,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,14 +265,67 @@ impl Notice {
         }
     }
 
+    fn info(cause: Cause) -> Self {
+        Notice {
+            kind: NoticeKind::Info,
+            cause,
+        }
+    }
+
     pub fn text(&self, language: Language) -> String {
         text::cause(language, &self.cause)
     }
 }
 
+/// How a workspace came to be opened. Decides what is kept and how a failure is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenKind {
+    Create,
+    Open,
+    /// The last one, when the application starts.
+    Last,
+}
+
+/// A workspace being opened in the background.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    token: u64,
+    kind: OpenKind,
+    root: PathBuf,
+    /// Whether the wait has gone on long enough to say so.
+    pub visible: bool,
+}
+
+impl Opening {
+    /// The name of the folder, which is what the person knows it by.
+    pub fn folder_name(&self) -> String {
+        self.root.file_name().map_or_else(
+            || self.root.display().to_string(),
+            |n| n.to_string_lossy().into(),
+        )
+    }
+}
+
+/// The work to start for an opening, and the token its result comes back with.
+pub struct Started {
+    pub token: u64,
+    pub request: OpenRequest,
+}
+
+/// The versions of a workspace that changed on more than one computer, waiting for a choice.
+pub struct ConflictScreen {
+    pub versions: Vec<Version>,
+    /// The chosen version is being loaded; nothing can be pressed.
+    pub resolving: bool,
+    /// Away while resolving, in the background.
+    data: Option<Conflict>,
+    origin: Opening,
+}
+
 pub enum Screen {
     Welcome,
     Workspace(Workspace),
+    Conflict(Box<ConflictScreen>),
 }
 
 /// The part of an open workspace being shown. Not saved: a workspace always opens on Home.
@@ -201,11 +340,18 @@ pub struct Session {
     dirs: Dirs,
     prefs: Preferences,
     system_locale: Option<String>,
+    /// This computer, once, when the application starts.
+    device: Result<Device, String>,
     pub screen: Screen,
-    pub notice: Option<Notice>,
+    notices: Vec<Notice>,
     pub section: Section,
     // Open while the workspace is; holds its per-workspace settings.
     database: Option<Database>,
+    opening: Option<Opening>,
+    next_token: u64,
+    last_tried: bool,
+    /// The workspace has changes that are not in the folder yet and nobody is publishing.
+    dirty: bool,
 }
 
 impl Session {
@@ -261,10 +407,16 @@ impl Session {
     /// so if saving fails the change is not applied.
     pub fn set_first_weekday(&mut self, day: Weekday) {
         let Some(db) = &mut self.database else { return };
+        let before = first_weekday(db).ok();
         match set_first_weekday(db, day) {
-            Ok(()) => self.clear_save_failure(),
+            Ok(()) => {
+                self.clear_save_failure();
+                if before != Some(day) {
+                    self.dirty = true;
+                }
+            }
             Err(e) => {
-                self.notice = Some(Notice::warning(Cause::FirstWeekdayNotSaved(e.to_string())));
+                self.show(Notice::warning(Cause::FirstWeekdayNotSaved(e.to_string())));
             }
         }
     }
@@ -273,51 +425,290 @@ impl Session {
         self.section = section;
     }
 
+    pub fn notices(&self) -> &[Notice] {
+        &self.notices
+    }
+
+    /// The first notice, for tests that expect only one.
+    #[cfg(test)]
+    pub fn notice(&self) -> Option<&Notice> {
+        self.notices.first()
+    }
+
+    pub fn opening(&self) -> Option<&Opening> {
+        self.opening.as_ref()
+    }
+
+    /// Replaces the notices of the same kind as this one.
+    fn show(&mut self, notice: Notice) {
+        let slot = notice.cause.slot();
+        self.notices.retain(|n| n.cause.slot() != slot);
+        self.notices.push(notice);
+    }
+
+    fn clear(&mut self, slot: Slot) {
+        self.notices.retain(|n| n.cause.slot() != slot);
+    }
+
     /// Drops a failed-save notice, and only that kind.
     fn clear_save_failure(&mut self) {
-        if self
-            .notice
-            .as_ref()
-            .is_some_and(|n| n.cause.is_save_failure())
-        {
-            self.notice = None;
+        self.notices.retain(|n| !n.cause.is_save_failure());
+    }
+
+    /// What the check of the copies found. A copy that was ignored is told whatever else
+    /// happened; several are one sentence with their number.
+    fn show_arrival(&mut self, loaded: Option<Notice>, problems: &[CopyProblem]) {
+        self.clear(Slot::Arrival);
+        self.notices.extend(loaded);
+        for problem in problems {
+            eprintln!(
+                "{}: copy data/{}.db ignored: {:?}",
+                text::APP_TITLE,
+                problem.device_id,
+                problem.kind
+            );
+        }
+        match problems {
+            [] => {}
+            [one] => self.notices.push(Notice::warning(Cause::from(one))),
+            many => self
+                .notices
+                .push(Notice::warning(Cause::CopyProblems { count: many.len() })),
         }
     }
 }
 
 impl Session {
-    /// Loads the preferences and reopens the last workspace if there is one.
+    /// Loads the preferences and this computer's identity. Nothing else is read: opening a
+    /// workspace is slow and is started apart, with `begin_last_workspace`.
     /// `system_locale` is the system's locale (e.g. `es-CL`), used while no language is saved.
-    pub fn start(dirs: Dirs, system_locale: Option<String>) -> Session {
+    pub fn new(dirs: Dirs, system_locale: Option<String>) -> Session {
+        let device = this_device(&dirs.data).map_err(|e| e.to_string());
+        Session::with_device(dirs, system_locale, device)
+    }
+
+    fn with_device(
+        dirs: Dirs,
+        system_locale: Option<String>,
+        device: Result<Device, String>,
+    ) -> Session {
         let prefs = Preferences::load(&dirs.config);
-        let last = prefs.last_workspace.clone();
         let mut session = Session {
             dirs,
             prefs,
             system_locale,
+            device,
             screen: Screen::Welcome,
-            notice: None,
+            notices: Vec::new(),
             section: Section::Home,
             database: None,
+            opening: None,
+            next_token: 0,
+            last_tried: false,
+            dirty: false,
         };
-        if let Some(path) = last {
-            // The preference is kept on failure: the folder may be on a disconnected drive.
-            if let Err(reason) = session.try_open(&path, Workspace::open) {
-                session.notice = Some(Notice::warning(Cause::LastWorkspaceFailed {
-                    path,
-                    reason: Box::new(reason),
-                }));
-            }
+        if let Err(detail) = &session.device {
+            let cause = Cause::DeviceUnavailable(detail.clone());
+            session.show(Notice::error(cause));
         }
         session
     }
 
-    pub fn create(&mut self, root: &Path) {
-        self.open_chosen(root, Workspace::create);
+    /// Starts reopening the last workspace, once. The preference is kept if it fails: the
+    /// folder may be on a disconnected drive.
+    pub fn begin_last_workspace(&mut self) -> Option<Started> {
+        if self.last_tried {
+            return None;
+        }
+        self.last_tried = true;
+        let path = self.prefs.last_workspace.clone()?;
+        self.begin(OpenKind::Last, &path)
     }
 
-    pub fn open(&mut self, root: &Path) {
-        self.open_chosen(root, Workspace::open);
+    pub fn begin_create(&mut self, root: &Path) -> Option<Started> {
+        self.begin(OpenKind::Create, root)
+    }
+
+    pub fn begin_open(&mut self, root: &Path) -> Option<Started> {
+        self.begin(OpenKind::Open, root)
+    }
+
+    /// `None` if it cannot even start; the notice says why.
+    fn begin(&mut self, kind: OpenKind, root: &Path) -> Option<Started> {
+        let device = match &self.device {
+            Ok(device) => device.clone(),
+            Err(detail) => {
+                let cause = Cause::DeviceUnavailable(detail.clone());
+                self.fail(kind, root, cause);
+                return None;
+            }
+        };
+        self.next_token += 1;
+        let token = self.next_token;
+        self.opening = Some(Opening {
+            token,
+            kind,
+            root: root.to_path_buf(),
+            visible: false,
+        });
+        Some(Started {
+            token,
+            request: OpenRequest {
+                data: self.dirs.data.clone(),
+                device,
+                root: root.to_path_buf(),
+                create: kind == OpenKind::Create,
+            },
+        })
+    }
+
+    /// The wait has been long: the window says what it is waiting for. Late news of an
+    /// opening that is no longer the current one is ignored.
+    pub fn reveal_opening(&mut self, token: u64) {
+        if let Some(opening) = self.opening.as_mut().filter(|o| o.token == token) {
+            opening.visible = true;
+        }
+    }
+
+    /// Gives up waiting: whatever comes of it is dropped.
+    pub fn cancel_opening(&mut self) {
+        self.opening = None;
+    }
+
+    /// The result of an opening. `false` if it was not the current one (it was cancelled or
+    /// another was started), in which case nothing changes.
+    pub fn finish_open(&mut self, token: u64, opened: Opened, now: &Moment) -> bool {
+        let Some(opening) = self.opening.take_if(|o| o.token == token) else {
+            return false;
+        };
+        self.settle(opening, opened, now);
+        true
+    }
+
+    fn settle(&mut self, opening: Opening, opened: Opened, now: &Moment) {
+        match opened {
+            Opened::Failed(cause) => {
+                self.screen_after_failed_resolution();
+                self.fail(opening.kind, &opening.root, cause);
+            }
+            Opened::Ready(ready) => self.enter(ready, &opening, now),
+            Opened::Conflict(conflict) => self.ask(conflict, opening),
+        }
+    }
+
+    /// A failure after the conflict screen was up goes back to the start; a failure of a
+    /// plain opening keeps what was shown.
+    fn screen_after_failed_resolution(&mut self) {
+        if matches!(self.screen, Screen::Conflict(_)) {
+            self.screen = Screen::Welcome;
+            self.section = Section::Home;
+        }
+    }
+
+    fn fail(&mut self, kind: OpenKind, root: &Path, cause: Cause) {
+        self.opening = None;
+        let notice = match kind {
+            OpenKind::Last => Notice::warning(Cause::LastWorkspaceFailed {
+                path: root.to_path_buf(),
+                reason: Box::new(cause),
+            }),
+            OpenKind::Create | OpenKind::Open => Notice::error(cause),
+        };
+        self.show(notice);
+    }
+
+    fn enter(&mut self, ready: Ready, opening: &Opening, now: &Moment) {
+        let Ready {
+            workspace,
+            database,
+            loaded,
+            problems,
+            publish,
+        } = ready;
+        self.database = Some(database);
+        self.screen = Screen::Workspace(workspace);
+        self.section = Section::Home;
+        self.dirty = publish;
+        self.clear(Slot::General);
+        let loaded = loaded.map(|version| {
+            Notice::info(Cause::Loaded {
+                device: version.device.name,
+                when: Stamp::new(version.changed_at, now),
+            })
+        });
+        self.show_arrival(loaded, &problems);
+        if opening.kind != OpenKind::Last {
+            self.prefs.last_workspace = Some(opening.root.clone());
+            if let Err(e) = self.prefs.save(&self.dirs.config) {
+                self.show(Notice::warning(Cause::LastWorkspaceNotSaved(e.to_string())));
+            }
+        }
+    }
+
+    /// Shows the versions to choose from. Nothing of the workspace is entered or saved.
+    fn ask(&mut self, conflict: Conflict, origin: Opening) {
+        let ArrivalStatus::Conflict(versions) = &conflict.arrival.status else {
+            return;
+        };
+        let versions = versions.clone();
+        let problems = conflict.arrival.problems.clone();
+        self.database = None;
+        self.dirty = false;
+        self.clear(Slot::General);
+        self.show_arrival(None, &problems);
+        self.screen = Screen::Conflict(Box::new(ConflictScreen {
+            versions,
+            resolving: false,
+            data: Some(conflict),
+            origin,
+        }));
+        self.section = Section::Home;
+    }
+
+    /// Starts loading the version at `index` of the conflict on screen. `None` if there is
+    /// none, it is already being resolved, or the index is not one of its versions.
+    pub fn choose_version(&mut self, index: usize) -> Option<ResolveRequest> {
+        let Screen::Conflict(screen) = &mut self.screen else {
+            return None;
+        };
+        if screen.resolving || index >= screen.versions.len() {
+            return None;
+        }
+        let conflict = screen.data.take()?;
+        screen.resolving = true;
+        Some(ResolveRequest { conflict, index })
+    }
+
+    /// The result of `choose_version`.
+    pub fn finish_resolve(&mut self, resolved: Resolved, now: &Moment) {
+        let Screen::Conflict(screen) = &mut self.screen else {
+            return;
+        };
+        if !screen.resolving {
+            return;
+        }
+        match resolved {
+            Resolved::Failed { conflict, cause } => {
+                screen.data = Some(conflict);
+                screen.resolving = false;
+                self.show(Notice::error(cause));
+            }
+            Resolved::Opened(opened) => {
+                let origin = screen.origin.clone();
+                self.settle(origin, opened, now);
+            }
+        }
+    }
+
+    /// Leaves the conflict without choosing: nothing was changed.
+    pub fn cancel_conflict(&mut self) {
+        let Screen::Conflict(screen) = &self.screen else {
+            return;
+        };
+        if screen.resolving {
+            return;
+        }
+        self.leave();
     }
 
     /// Goes back to the welcome screen. `last_workspace` is kept.
@@ -325,57 +716,95 @@ impl Session {
         self.screen = Screen::Welcome;
         self.section = Section::Home;
         self.database = None;
-        self.notice = None;
+        self.dirty = false;
+        self.clear(Slot::General);
+        self.clear(Slot::Arrival);
+    }
+
+    /// The publication of what changed, if something did, and only once: whoever takes it
+    /// is the one to publish.
+    pub fn take_publish_job(&mut self) -> Option<PublishJob> {
+        if !self.dirty {
+            return None;
+        }
+        let (Screen::Workspace(workspace), Ok(device)) = (&self.screen, &self.device) else {
+            return None;
+        };
+        let job = PublishJob {
+            data: self.dirs.data.clone(),
+            workspace: workspace.clone(),
+            device: device.clone(),
+        };
+        self.dirty = false;
+        Some(job)
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn publish_succeeded(&mut self) {
+        self.clear(Slot::Publish);
+    }
+
+    pub fn publish_failed(&mut self) {
+        self.show(Notice::warning(Cause::PublishFailed));
     }
 
     /// The native picker could not start (not the user cancelling). The technical detail
     /// is the caller's to log; the screen only asks for a typed path.
     pub fn picker_failed(&mut self) {
-        self.notice = Some(Notice::warning(Cause::PickerFailed));
+        self.show(Notice::warning(Cause::PickerFailed));
     }
 
     /// Shows a problem with the typed path, as the picker flow would show it.
     pub fn path_error(&mut self, cause: Cause) {
-        self.notice = Some(Notice::error(cause));
+        self.show(Notice::error(cause));
     }
 
     fn save_prefs(&mut self) {
         match self.prefs.save(&self.dirs.config) {
             Ok(()) => self.clear_save_failure(),
             Err(e) => {
-                self.notice = Some(Notice::warning(Cause::SettingNotSaved(e.to_string())));
+                self.show(Notice::warning(Cause::SettingNotSaved(e.to_string())));
             }
         }
     }
+}
 
-    fn open_chosen(&mut self, root: &Path, load: fn(&Path) -> Result<Workspace, WorkspaceError>) {
-        match self.try_open(root, load) {
-            Ok(()) => {
-                self.prefs.last_workspace = Some(root.to_path_buf());
-                self.notice = match self.prefs.save(&self.dirs.config) {
-                    Ok(()) => None,
-                    Err(e) => Some(Notice::warning(Cause::LastWorkspaceNotSaved(e.to_string()))),
-                };
-            }
-            Err(cause) => self.notice = Some(Notice::error(cause)),
+/// The same steps as the application takes, but waiting for each: what the tests of the state
+/// use, so they need no window.
+#[cfg(test)]
+impl Session {
+    pub fn start(dirs: Dirs, system_locale: Option<String>) -> Session {
+        let mut session = Session::new(dirs, system_locale);
+        let started = session.begin_last_workspace();
+        session.run(started);
+        session
+    }
+
+    fn run(&mut self, started: Option<Started>) {
+        if let Some(Started { token, request }) = started {
+            let opened = crate::work::open_job(request);
+            self.finish_open(token, opened, &Moment::now());
         }
     }
 
-    /// Opens the workspace and its active database; the current screen only changes on success.
-    fn try_open(
-        &mut self,
-        root: &Path,
-        load: fn(&Path) -> Result<Workspace, WorkspaceError>,
-    ) -> Result<(), Cause> {
-        let workspace = load(root).map_err(|e| Cause::from(&e))?;
-        let device = this_device(&self.dirs.data).map_err(|e| Cause::DatabaseIo(e.to_string()))?;
-        let database =
-            Database::open(&self.dirs.data, &workspace, &device).map_err(|e| Cause::from(&e))?;
-        self.database = Some(database);
-        self.screen = Screen::Workspace(workspace);
-        self.section = Section::Home;
-        self.notice = None;
-        Ok(())
+    pub fn create(&mut self, root: &Path) {
+        let started = self.begin_create(root);
+        self.run(started);
+    }
+
+    pub fn open(&mut self, root: &Path) {
+        let started = self.begin_open(root);
+        self.run(started);
+    }
+
+    pub fn choose(&mut self, index: usize) {
+        if let Some(request) = self.choose_version(index) {
+            let resolved = crate::work::resolve_job(request);
+            self.finish_resolve(resolved, &Moment::now());
+        }
     }
 }
 
@@ -409,12 +838,12 @@ mod tests {
     fn open_name(session: &Session) -> Option<&str> {
         match &session.screen {
             Screen::Workspace(ws) => Some(&ws.name),
-            Screen::Welcome => None,
+            Screen::Welcome | Screen::Conflict(_) => None,
         }
     }
 
     fn error_text(session: &Session) -> String {
-        let notice = session.notice.as_ref().expect("a notice");
+        let notice = session.notice().expect("a notice");
         assert_eq!(notice.kind, NoticeKind::Error);
         notice.text(Language::Es)
     }
@@ -446,7 +875,7 @@ mod tests {
         let env = env();
         let session = Session::start(env.dirs.clone(), None);
         assert!(matches!(session.screen, Screen::Welcome));
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
     }
 
     #[test]
@@ -457,7 +886,7 @@ mod tests {
         session.create(&root);
 
         assert_eq!(open_name(&session), Some("My Notes"));
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
         for entry in ["workspace.json", "notes", "attachments", "data"] {
             assert!(root.join(entry).exists(), "{entry}");
         }
@@ -477,7 +906,7 @@ mod tests {
 
         let session = Session::start(env.dirs.clone(), None);
         assert_eq!(open_name(&session), Some("w"));
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
     }
 
     #[test]
@@ -587,7 +1016,7 @@ mod tests {
         let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         assert!(matches!(session.screen, Screen::Welcome));
-        assert!(session.notice.is_some());
+        assert!(session.notice().is_some());
     }
 
     #[test]
@@ -613,7 +1042,7 @@ mod tests {
         let mut session = Session::start(env.dirs.clone(), None);
         session.create(&root);
         assert_eq!(open_name(&session), Some("w"));
-        let notice = session.notice.as_ref().unwrap();
+        let notice = session.notice().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
         assert!(notice.text(Language::Es).contains("no se pudo guardar"));
     }
@@ -627,7 +1056,7 @@ mod tests {
 
         let session = Session::start(env.dirs.clone(), None);
         assert!(matches!(session.screen, Screen::Welcome));
-        let notice = session.notice.as_ref().unwrap();
+        let notice = session.notice().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
         assert!(
             notice
@@ -648,7 +1077,7 @@ mod tests {
         session.create(&root);
         session.leave();
         assert!(matches!(session.screen, Screen::Welcome));
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
         assert_eq!(
             Preferences::load(&env.dirs.config).last_workspace,
             Some(root)
@@ -663,7 +1092,7 @@ mod tests {
         session.create(&root);
         session.open(&env.ws_parent.join("nope"));
         assert_eq!(open_name(&session), Some("w"));
-        assert!(session.notice.is_some());
+        assert!(session.notice().is_some());
     }
 
     #[test]
@@ -671,7 +1100,7 @@ mod tests {
         let env = env();
         let mut session = Session::start(env.dirs.clone(), None);
         session.picker_failed();
-        let notice = session.notice.as_ref().unwrap();
+        let notice = session.notice().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
         assert_eq!(notice.cause, Cause::PickerFailed);
     }
@@ -763,7 +1192,7 @@ mod tests {
         session.set_theme(ThemePreference::Dark);
         session.set_sidebar_collapsed(true);
         session.set_motion(MotionPreference::Still);
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
 
         let loaded = Preferences::load(&env.dirs.config);
         assert_eq!(loaded.motion, MotionPreference::Still);
@@ -796,7 +1225,7 @@ mod tests {
         assert_eq!(session.theme(), ThemePreference::Light);
         assert_eq!(session.language(), Language::Es);
         assert!(session.sidebar_collapsed());
-        let notice = session.notice.as_ref().unwrap();
+        let notice = session.notice().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
         assert!(matches!(notice.cause, Cause::SettingNotSaved(_)));
     }
@@ -806,7 +1235,7 @@ mod tests {
         let env = env();
         let mut session = Session::start(env.dirs.clone(), None);
         session.open(&env.ws_parent.join("nope"));
-        let notice = session.notice.clone().unwrap();
+        let notice = session.notice().cloned().unwrap();
         assert!(
             notice
                 .text(Language::Es)
@@ -829,7 +1258,7 @@ mod tests {
         assert_eq!(session.first_weekday(), Weekday::Monday);
         session.set_first_weekday(Weekday::Sunday);
         assert_eq!(session.first_weekday(), Weekday::Sunday);
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
 
         session.leave();
         session.create(&b);
@@ -873,7 +1302,7 @@ mod tests {
         break_settings(&session, true);
         session.set_first_weekday(Weekday::Friday);
         assert_eq!(session.first_weekday(), Weekday::Monday);
-        let notice = session.notice.as_ref().unwrap();
+        let notice = session.notice().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);
         assert!(matches!(notice.cause, Cause::FirstWeekdayNotSaved(_)));
         assert!(
@@ -891,10 +1320,10 @@ mod tests {
 
         break_settings(&session, true);
         session.set_first_weekday(Weekday::Friday);
-        assert!(session.notice.is_some());
+        assert!(session.notice().is_some());
         break_settings(&session, false);
         session.set_first_weekday(Weekday::Friday);
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
         assert_eq!(session.first_weekday(), Weekday::Friday);
 
         // A failed preferences save is cleared by a preferences save that works.
@@ -903,12 +1332,12 @@ mod tests {
         fs::write(&config, "in the way").unwrap();
         session.set_theme(ThemePreference::Dark);
         assert!(matches!(
-            session.notice.as_ref().unwrap().cause,
+            session.notice().unwrap().cause,
             Cause::SettingNotSaved(_)
         ));
         fs::remove_file(&config).unwrap();
         session.set_theme(ThemePreference::Light);
-        assert!(session.notice.is_none());
+        assert!(session.notice().is_none());
     }
 
     #[test]
@@ -918,11 +1347,11 @@ mod tests {
         session.picker_failed();
         session.set_theme(ThemePreference::Dark);
         session.set_sidebar_collapsed(true);
-        assert_eq!(session.notice.as_ref().unwrap().cause, Cause::PickerFailed);
+        assert_eq!(session.notice().unwrap().cause, Cause::PickerFailed);
 
         session.path_error(Cause::PathEmpty);
         session.set_language(Some(Language::En));
-        assert_eq!(session.notice.as_ref().unwrap().cause, Cause::PathEmpty);
+        assert_eq!(session.notice().unwrap().cause, Cause::PathEmpty);
     }
 
     #[test]
@@ -943,5 +1372,490 @@ mod tests {
         assert_eq!(session.section, Section::Settings);
         session.open(&a);
         assert_eq!(session.section, Section::Home);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Two computers on one workspace: each has its own data folder and identity.
+
+    struct Machine {
+        dirs: Dirs,
+        device: Device,
+    }
+
+    fn machine(env: &Env, name: &str) -> Machine {
+        let dirs = Dirs {
+            data: env._tmp.path().join(format!("data-{name}")),
+            config: env._tmp.path().join(format!("config-{name}")),
+        };
+        let device = Device {
+            name: name.to_string(),
+            ..this_device(&dirs.data).unwrap()
+        };
+        Machine { dirs, device }
+    }
+
+    /// The application started on `machine`, with nothing open.
+    fn session_on(machine: &Machine) -> Session {
+        Session::with_device(
+            machine.dirs.clone(),
+            Some("es".into()),
+            Ok(machine.device.clone()),
+        )
+    }
+
+    fn open_on(machine: &Machine, root: &Path) -> Session {
+        let mut session = session_on(machine);
+        session.open(root);
+        session
+    }
+
+    /// What the application does after a change, once the wait is over.
+    fn publish(session: &mut Session) {
+        let job = session.take_publish_job().expect("something to publish");
+        job.run().unwrap();
+    }
+
+    fn change_day(session: &mut Session, day: Weekday) {
+        session.set_first_weekday(day);
+        let failed = session
+            .notices()
+            .iter()
+            .any(|n| matches!(n.cause, Cause::FirstWeekdayNotSaved(_)));
+        assert!(!failed);
+        assert_eq!(session.first_weekday(), day);
+    }
+
+    fn loaded_from(session: &Session) -> Option<String> {
+        session.notices().iter().find_map(|n| match &n.cause {
+            Cause::Loaded { device, .. } => Some(device.clone()),
+            _ => None,
+        })
+    }
+
+    fn versions_of(session: &Session) -> &[Version] {
+        match &session.screen {
+            Screen::Conflict(screen) => &screen.versions,
+            _ => panic!("no conflict on screen"),
+        }
+    }
+
+    /// Both computers changed the workspace after A published it.
+    fn diverged(env: &Env) -> (Machine, Machine, PathBuf) {
+        let (a, b) = (machine(env, "a"), machine(env, "b"));
+        let root = env.ws_parent.join("Shared");
+        let mut at_a = session_on(&a);
+        at_a.create(&root);
+        change_day(&mut at_a, Weekday::Tuesday);
+        publish(&mut at_a);
+        let mut at_b = open_on(&b, &root);
+        change_day(&mut at_b, Weekday::Thursday);
+        change_day(&mut at_a, Weekday::Wednesday);
+        publish(&mut at_a);
+        publish(&mut at_b);
+        (a, b, root)
+    }
+
+    #[test]
+    fn a_new_computer_recovers_the_workspace_and_says_where_it_came_from() {
+        let env = env();
+        let (a, b) = (machine(&env, "a"), machine(&env, "b"));
+        let root = env.ws_parent.join("Shared");
+        let mut at_a = session_on(&a);
+        at_a.create(&root);
+        change_day(&mut at_a, Weekday::Wednesday);
+        publish(&mut at_a);
+
+        let at_b = open_on(&b, &root);
+        assert_eq!(open_name(&at_b), Some("Shared"));
+        assert_eq!(at_b.first_weekday(), Weekday::Wednesday);
+        assert_eq!(loaded_from(&at_b).as_deref(), Some("a"));
+        let notice = at_b.notice().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Info);
+        // The date is in the sentence, in the language of the interface.
+        assert!(
+            notice
+                .text(Language::Es)
+                .starts_with("Se cargaron los cambios de a, del ")
+        );
+        assert!(
+            notice
+                .text(Language::En)
+                .starts_with("Loaded the changes from a, made on ")
+        );
+    }
+
+    #[test]
+    fn changes_go_and_come_back_and_a_computer_that_is_up_to_date_hears_nothing() {
+        let env = env();
+        let (a, b) = (machine(&env, "a"), machine(&env, "b"));
+        let root = env.ws_parent.join("Shared");
+        let mut at_a = session_on(&a);
+        at_a.create(&root);
+        change_day(&mut at_a, Weekday::Wednesday);
+        publish(&mut at_a);
+
+        let mut at_b = open_on(&b, &root);
+        change_day(&mut at_b, Weekday::Thursday);
+        publish(&mut at_b);
+
+        let again = open_on(&a, &root);
+        assert_eq!(again.first_weekday(), Weekday::Thursday);
+        assert_eq!(loaded_from(&again).as_deref(), Some("b"));
+        // Nothing to publish: what A has is what B published.
+        assert!(!again.is_dirty());
+
+        let at_b = open_on(&b, &root);
+        assert_eq!(at_b.first_weekday(), Weekday::Thursday);
+        assert!(at_b.notice().is_none());
+    }
+
+    #[test]
+    fn what_was_not_published_is_published_when_the_workspace_is_opened_again() {
+        let env = env();
+        let a = machine(&env, "a");
+        let root = env.ws_parent.join("w");
+        let mut session = session_on(&a);
+        session.create(&root);
+        change_day(&mut session, Weekday::Friday);
+        assert!(session.is_dirty());
+        // The application closed before it could.
+        let mut again = open_on(&a, &root);
+        assert_eq!(again.first_weekday(), Weekday::Friday);
+        assert!(again.is_dirty());
+        publish(&mut again);
+        assert!(!again.is_dirty());
+    }
+
+    #[test]
+    fn a_change_is_pending_once_and_only_if_it_changed_something() {
+        let env = env();
+        let mut session = session_on(&machine(&env, "a"));
+        session.create(&env.ws_parent.join("w"));
+        assert!(!session.is_dirty() && session.take_publish_job().is_none());
+        session.set_first_weekday(Weekday::Sunday);
+        assert!(session.is_dirty());
+        assert!(session.take_publish_job().is_some());
+        assert!(session.take_publish_job().is_none());
+        // Saving what was already there is not a change.
+        session.set_first_weekday(Weekday::Sunday);
+        assert!(!session.is_dirty());
+        session.set_first_weekday(Weekday::Monday);
+        session.leave();
+        assert!(
+            !session.is_dirty(),
+            "nothing is pending without a workspace"
+        );
+    }
+
+    #[test]
+    fn two_computers_that_both_changed_are_asked_before_entering() {
+        let env = env();
+        let (a, _b, root) = diverged(&env);
+        let at_a = open_on(&a, &root);
+        assert!(matches!(at_a.screen, Screen::Conflict(_)));
+        assert_eq!(versions_of(&at_a).len(), 2);
+        assert_eq!(versions_of(&at_a).iter().filter(|v| v.local).count(), 1);
+        assert!(at_a.notices().is_empty());
+        assert!(!at_a.is_dirty());
+    }
+
+    #[test]
+    fn the_workspace_is_remembered_only_once_a_version_is_chosen() {
+        let env = env();
+        let (_a, _b, root) = diverged(&env);
+        // A third computer, which never had it: it sees both versions and none is its own.
+        let c = machine(&env, "c");
+        let mut at_c = open_on(&c, &root);
+        assert_eq!(versions_of(&at_c).len(), 2);
+        assert!(versions_of(&at_c).iter().all(|v| !v.local));
+        assert_eq!(Preferences::load(&c.dirs.config).last_workspace, None);
+        at_c.cancel_conflict();
+        assert_eq!(Preferences::load(&c.dirs.config).last_workspace, None);
+        let mut at_c = open_on(&c, &root);
+        at_c.choose(0);
+        assert_eq!(open_name(&at_c), Some("Shared"));
+        assert_eq!(Preferences::load(&c.dirs.config).last_workspace, Some(root));
+    }
+
+    #[test]
+    fn each_choice_enters_the_workspace_and_the_other_computer_gets_it_without_asking() {
+        for choose_local in [true, false] {
+            let env = env();
+            let (a, b, root) = diverged(&env);
+            let mut at_a = open_on(&a, &root);
+            let index = versions_of(&at_a)
+                .iter()
+                .position(|v| v.local == choose_local)
+                .unwrap();
+            at_a.choose(index);
+            assert_eq!(open_name(&at_a), Some("Shared"));
+            let expected = if choose_local {
+                Weekday::Wednesday
+            } else {
+                Weekday::Thursday
+            };
+            assert_eq!(at_a.first_weekday(), expected);
+            assert_eq!(
+                Preferences::load(&a.dirs.config).last_workspace,
+                Some(root.clone())
+            );
+            // The result is in no copy: it goes out at once.
+            publish(&mut at_a);
+
+            let at_b = open_on(&b, &root);
+            assert_eq!(
+                open_name(&at_b),
+                Some("Shared"),
+                "no question: {choose_local}"
+            );
+            assert_eq!(at_b.first_weekday(), expected);
+            assert_eq!(loaded_from(&at_b).as_deref(), Some("a"));
+        }
+    }
+
+    #[test]
+    fn cancelling_the_conflict_changes_nothing() {
+        let env = env();
+        let (a, _b, root) = diverged(&env);
+        let mut at_a = open_on(&a, &root);
+        let before = versions_of(&at_a).to_vec();
+        at_a.cancel_conflict();
+        assert!(matches!(at_a.screen, Screen::Welcome));
+        assert!(at_a.notices().is_empty());
+
+        // The same question again, with the same versions, and no backup was made.
+        let again = open_on(&a, &root);
+        assert_eq!(versions_of(&again), before.as_slice());
+        let workspaces = a.dirs.data.join("workspaces");
+        for entry in fs::read_dir(workspaces).unwrap() {
+            assert!(!entry.unwrap().path().join("backups").exists());
+        }
+    }
+
+    #[test]
+    fn a_version_can_be_chosen_once_and_only_among_those_shown() {
+        let env = env();
+        let (a, _b, root) = diverged(&env);
+        let mut at_a = open_on(&a, &root);
+        assert!(at_a.choose_version(2).is_none());
+        let request = at_a.choose_version(0).expect("the first version");
+        // Pressed again while it is loading: nothing, and it cannot be cancelled either.
+        assert!(at_a.choose_version(1).is_none());
+        at_a.cancel_conflict();
+        assert!(matches!(&at_a.screen, Screen::Conflict(s) if s.resolving));
+        let resolved = crate::work::resolve_job(request);
+        at_a.finish_resolve(resolved, &Moment::now());
+        assert_eq!(open_name(&at_a), Some("Shared"));
+    }
+
+    #[test]
+    fn a_failure_loading_the_version_leaves_the_conflict_to_choose_again() {
+        let env = env();
+        let (a, _b, root) = diverged(&env);
+        let mut at_a = open_on(&a, &root);
+        let request = at_a.choose_version(0).unwrap();
+        at_a.finish_resolve(
+            Resolved::Failed {
+                conflict: request.conflict,
+                cause: Cause::DamagedCopy,
+            },
+            &Moment::now(),
+        );
+        let Screen::Conflict(screen) = &at_a.screen else {
+            panic!("still the conflict");
+        };
+        assert!(!screen.resolving);
+        let notice = at_a.notice().unwrap();
+        assert_eq!(
+            (notice.kind, &notice.cause),
+            (NoticeKind::Error, &Cause::DamagedCopy)
+        );
+        assert!(at_a.choose_version(1).is_some(), "it can be chosen again");
+    }
+
+    fn write_bad_copy(root: &Path, name: &str) -> String {
+        let id = this_device(&root.parent().unwrap().join(format!("id-{name}")))
+            .unwrap()
+            .id;
+        fs::write(
+            root.join("data").join(format!("{id}.db")),
+            b"not a database",
+        )
+        .unwrap();
+        format!("data/{id}.db")
+    }
+
+    #[test]
+    fn a_damaged_copy_is_told_by_name_and_the_workspace_opens_anyway() {
+        let env = env();
+        let a = machine(&env, "a");
+        let root = env.ws_parent.join("w");
+        let mut first = session_on(&a);
+        first.create(&root);
+        let file = write_bad_copy(&root, "x");
+        let session = open_on(&a, &root);
+        assert_eq!(open_name(&session), Some("w"));
+        let notice = session.notice().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Warning);
+        assert!(notice.text(Language::Es).contains(&file));
+        assert!(notice.text(Language::Es).contains("dañada"));
+        assert!(notice.text(Language::En).contains("damaged"));
+    }
+
+    #[test]
+    fn several_copies_with_problems_are_one_sentence_and_show_with_the_loaded_notice() {
+        let env = env();
+        let (a, b) = (machine(&env, "a"), machine(&env, "b"));
+        let root = env.ws_parent.join("w");
+        let mut at_a = session_on(&a);
+        at_a.create(&root);
+        change_day(&mut at_a, Weekday::Saturday);
+        publish(&mut at_a);
+        for name in ["x", "y", "z"] {
+            write_bad_copy(&root, name);
+        }
+        let at_b = open_on(&b, &root);
+        assert_eq!(at_b.first_weekday(), Weekday::Saturday);
+        let kinds: Vec<_> = at_b.notices().iter().map(|n| n.kind).collect();
+        assert_eq!(kinds, [NoticeKind::Info, NoticeKind::Warning]);
+        assert_eq!(at_b.notices()[1].cause, Cause::CopyProblems { count: 3 });
+        assert!(at_b.notices()[1].text(Language::Es).contains("3 copias"));
+    }
+
+    #[test]
+    fn the_problems_of_the_copies_are_also_shown_with_the_conflict() {
+        let env = env();
+        let (a, _b, root) = diverged(&env);
+        let file = write_bad_copy(&root, "x");
+        let at_a = open_on(&a, &root);
+        assert!(matches!(at_a.screen, Screen::Conflict(_)));
+        assert!(at_a.notice().unwrap().text(Language::Es).contains(&file));
+    }
+
+    #[test]
+    fn without_this_computers_identity_nothing_can_be_opened() {
+        let env = env();
+        let mut session =
+            Session::with_device(env.dirs.clone(), None, Err("the disk is full".into()));
+        let told = |session: &Session| {
+            let notice = session.notice().unwrap();
+            assert_eq!(notice.kind, NoticeKind::Error);
+            notice.text(Language::En)
+        };
+        assert!(told(&session).contains("the disk is full"));
+        session.create(&env.ws_parent.join("w"));
+        assert!(matches!(session.screen, Screen::Welcome));
+        assert!(session.opening().is_none());
+        assert!(told(&session).contains("no workspace can be opened"));
+        assert!(!env.ws_parent.join("w").exists());
+    }
+
+    #[test]
+    fn the_last_workspace_is_reopened_once_and_in_the_background() {
+        let env = env();
+        let root = env.ws_parent.join("w");
+        Session::start(env.dirs.clone(), None).create(&root);
+        let mut session = Session::new(env.dirs.clone(), None);
+        // Nothing is read until the opening is started and run.
+        assert!(matches!(session.screen, Screen::Welcome));
+        let started = session.begin_last_workspace().expect("a last workspace");
+        assert!(session.opening().is_some());
+        assert!(session.begin_last_workspace().is_none());
+        let opened = crate::work::open_job(started.request);
+        assert!(session.finish_open(started.token, opened, &Moment::now()));
+        assert_eq!(open_name(&session), Some("w"));
+        assert!(session.opening().is_none());
+    }
+
+    #[test]
+    fn the_result_of_an_opening_that_was_cancelled_or_replaced_is_dropped() {
+        let env = env();
+        let (a, b) = (env.ws_parent.join("a"), env.ws_parent.join("b"));
+        let mut session = session_on(&machine(&env, "m"));
+        let first = session.begin_create(&a).unwrap();
+        session.reveal_opening(first.token);
+        assert!(session.opening().unwrap().visible);
+        session.cancel_opening();
+        assert!(session.opening().is_none());
+        let late = crate::work::open_job(first.request);
+        assert!(!session.finish_open(first.token, late, &Moment::now()));
+        assert!(matches!(session.screen, Screen::Welcome));
+
+        // A second opening while the first is slow: the second wins.
+        let slow = session.begin_create(&a).unwrap();
+        let fast = session.begin_create(&b).unwrap();
+        assert!(!session.opening().unwrap().visible);
+        session.reveal_opening(slow.token);
+        assert!(!session.opening().unwrap().visible, "only the current one");
+        let fast_done = crate::work::open_job(fast.request);
+        assert!(session.finish_open(fast.token, fast_done, &Moment::now()));
+        let slow_done = crate::work::open_job(slow.request);
+        assert!(!session.finish_open(slow.token, slow_done, &Moment::now()));
+        assert_eq!(open_name(&session), Some("b"));
+    }
+
+    #[test]
+    fn a_failure_while_starting_says_it_was_the_last_workspace() {
+        let env = env();
+        let root = env.ws_parent.join("gone");
+        let a = machine(&env, "a");
+        let mut first = session_on(&a);
+        first.create(&root);
+        fs::remove_dir_all(&root).unwrap();
+        let mut session = session_on(&a);
+        let started = session.begin_last_workspace().unwrap();
+        let opened = crate::work::open_job(started.request);
+        assert!(session.finish_open(started.token, opened, &Moment::now()));
+        let notice = session.notice().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Warning);
+        assert!(matches!(notice.cause, Cause::LastWorkspaceFailed { .. }));
+    }
+
+    #[test]
+    fn a_failed_publication_is_told_and_a_later_one_that_works_clears_it() {
+        let env = env();
+        let mut session = session_on(&machine(&env, "a"));
+        session.picker_failed();
+        session.publish_failed();
+        session.publish_failed();
+        let causes: Vec<_> = session.notices().iter().map(|n| n.cause.clone()).collect();
+        assert_eq!(causes, [Cause::PickerFailed, Cause::PublishFailed]);
+        assert_eq!(session.notices()[1].kind, NoticeKind::Warning);
+        session.publish_succeeded();
+        assert_eq!(session.notices().len(), 1);
+        // The other notices are still there.
+        assert_eq!(session.notice().unwrap().cause, Cause::PickerFailed);
+    }
+
+    #[test]
+    fn the_errors_of_the_core_have_a_text_a_person_understands() {
+        use open_productivity_core::DatabaseError as E;
+        let errors = [
+            E::NewerSchema {
+                found: 9,
+                supported: 2,
+            },
+            E::OtherWorkspace,
+            E::WorkspaceUnavailable,
+            E::StaleArrival,
+            E::InvalidChoice,
+            E::DamagedCopy("integrity check".into()),
+            E::NotInWal,
+            E::Io(std::io::Error::other("disk")),
+        ];
+        for error in &errors {
+            let cause = Cause::from(error);
+            for l in Language::ALL {
+                let text = text::cause(l, &cause);
+                // No Rust: the technical wording stays in stderr.
+                assert!(!text.contains("WAL") && !text.contains("arrival"), "{text}");
+                assert!(!text.is_empty());
+            }
+        }
+        assert_eq!(
+            Cause::from(&E::OtherWorkspace),
+            Cause::DatabaseOtherWorkspace
+        );
+        assert_eq!(Cause::from(&E::DamagedCopy("x".into())), Cause::DamagedCopy);
     }
 }

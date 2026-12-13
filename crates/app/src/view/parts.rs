@@ -14,6 +14,9 @@ use gpui_kit::{
 
 use open_productivity_core::Language;
 
+use gpui_kit::{ElementId, WeakEntity};
+
+use super::AppView;
 use crate::logo;
 use crate::state::{Notice, NoticeKind};
 use crate::theme::{Palette, color};
@@ -127,16 +130,23 @@ pub fn label_text(p: Palette) -> Div {
     div().text_size(px(13.)).text_color(color(p.ink_soft))
 }
 
-/// What the application says about something that went wrong or that it could not save:
-/// always an icon and text, never only a color.
-pub fn notice(notice: &Notice, language: Language, p: Palette) -> impl IntoElement {
+/// What the application says about something that went wrong, that it could not save or
+/// that happened: always an icon and text, never only a color. `index` is its place among
+/// those on screen; the first keeps the plain name `notice`.
+pub fn notice(notice: &Notice, language: Language, p: Palette, index: usize) -> impl IntoElement {
     let message: SharedString = notice.text(language).into();
     let (icon, tone) = match notice.kind {
         NoticeKind::Error => (IconName::CircleX, color(p.error)),
         NoticeKind::Warning => (IconName::TriangleAlert, color(p.ink)),
+        NoticeKind::Info => (IconName::Info, color(p.ink)),
+    };
+    let id: ElementId = if index == 0 {
+        "notice".into()
+    } else {
+        ("notice", index).into()
     };
     div()
-        .id("notice")
+        .id(id)
         .test_support()
         .role(Role::Alert)
         .aria_label(message.clone())
@@ -154,20 +164,66 @@ pub fn notice(notice: &Notice, language: Language, p: Palette) -> impl IntoEleme
         .child(div().flex_1().min_w_0().child(message))
 }
 
-/// The title bar: the logo and the name, and the controls of the window at the right.
-pub fn title_bar(window: &Window) -> impl IntoElement {
-    TitleBar::new().child(
-        div()
-            .h_flex()
-            .items_center()
-            .gap(px(9.))
-            .text_size(px(13.))
-            .child(
-                // Decorative: the name next to it already says what it is.
-                img(logo::path(logo::bar_size(window.scale_factor())))
-                    .size(px(logo::BAR_LOGICAL))
-                    .flex_none(),
-            )
-            .child(text::APP_TITLE),
+/// Every notice, one over the other. Empty if there are none.
+pub fn notices(list: &[Notice], language: Language, p: Palette) -> Option<Div> {
+    if list.is_empty() {
+        return None;
+    }
+    Some(
+        div().v_flex().gap(px(12.)).children(
+            list.iter()
+                .enumerate()
+                .map(|(index, n)| notice(n, language, p, index)),
+        ),
     )
+}
+
+/// A name with the places where it may be broken, for one with no spaces and too long for
+/// the line: after every `STRETCH` letters of a word longer than that.
+pub fn breakable_name(name: &str) -> String {
+    const STRETCH: usize = 14;
+    let mut out = String::with_capacity(name.len() + 8);
+    let mut run = 0;
+    for c in name.chars() {
+        if c.is_whitespace() {
+            run = 0;
+        } else {
+            if run == STRETCH {
+                out.push('\u{200B}');
+                run = 0;
+            }
+            run += 1;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The title bar: the logo and the name, and the controls of the window at the right. The
+/// close button asks the application first, as closing in any other way does: there may be
+/// something to publish.
+pub fn title_bar(window: &Window, app: WeakEntity<AppView>) -> impl IntoElement {
+    TitleBar::new()
+        .on_close_window(move |_, window, cx| {
+            let close = app
+                .update(cx, |this, cx| this.request_close(window, cx))
+                .unwrap_or(true);
+            if close {
+                window.remove_window();
+            }
+        })
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(9.))
+                .text_size(px(13.))
+                .child(
+                    // Decorative: the name next to it already says what it is.
+                    img(logo::path(logo::bar_size(window.scale_factor())))
+                        .size(px(logo::BAR_LOGICAL))
+                        .flex_none(),
+                )
+                .child(text::APP_TITLE),
+        )
 }

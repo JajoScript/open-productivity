@@ -83,6 +83,8 @@ pub struct Action {
     id: ElementId,
     kind: Kind,
     label: SharedString,
+    /// What a screen reader says when it is not what is drawn.
+    name: Option<SharedString>,
     icon: Option<IconName>,
     width: Option<Pixels>,
     disabled: bool,
@@ -95,11 +97,19 @@ impl Action {
             id: id.into(),
             kind,
             label: label.into(),
+            name: None,
             icon: None,
             width: None,
             disabled: false,
             on_press: None,
         }
+    }
+
+    /// A name for screen readers that says more than the label, as when several actions
+    /// have the same one.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -178,7 +188,7 @@ impl RenderOnce for Action {
         };
 
         Pressable::new(self.id)
-            .accessibility_label(self.label.clone())
+            .accessibility_label(self.name.unwrap_or_else(|| self.label.clone()))
             .track_focus(&handle)
             .disabled(self.disabled)
             .when_some(on_press, |this, on_press| {

@@ -5,7 +5,8 @@
 
 use open_productivity_core::{Language, Weekday};
 
-use crate::state::Cause;
+use crate::clock::Stamp;
+use crate::state::{Cause, ProblemKind};
 
 pub const APP_TITLE: &str = "Open Productivity";
 
@@ -258,6 +259,85 @@ pub fn weekday_short(l: Language, day: Weekday) -> &'static str {
     }
 }
 
+/// A moment of the past, or a plain word if there is no date.
+pub fn stamp(l: Language, when: Option<Stamp>) -> String {
+    when.map_or_else(
+        || pick(l, "una fecha desconocida", "an unknown date").into(),
+        |stamp| stamp.text(l),
+    )
+}
+
+pub fn opening(l: Language, name: &str) -> String {
+    match l {
+        Language::Es => format!("Abriendo «{name}»…"),
+        Language::En => format!("Opening “{name}”…"),
+    }
+}
+
+pub fn cancel(l: Language) -> &'static str {
+    pick(l, "Cancelar", "Cancel")
+}
+
+pub fn conflict_title(l: Language) -> &'static str {
+    pick(
+        l,
+        "Este workspace cambió en más de un equipo",
+        "This workspace changed on more than one computer",
+    )
+}
+
+pub fn conflict_body(l: Language) -> &'static str {
+    pick(
+        l,
+        "Los cambios no se combinan: elige la versión con la que quieres seguir. Las versiones que no elijas quedan guardadas como respaldo en este equipo.",
+        "Changes are not merged: choose the version you want to keep working with. The versions you do not choose are kept as a backup on this computer.",
+    )
+}
+
+pub fn conflict_versions(l: Language) -> &'static str {
+    pick(l, "Versiones", "Versions")
+}
+
+pub fn this_computer(l: Language) -> &'static str {
+    group_device(l)
+}
+
+pub fn last_change(l: Language, when: Option<Stamp>) -> String {
+    let when = stamp(l, when);
+    match l {
+        Language::Es => format!("Último cambio: {when}"),
+        Language::En => format!("Last change: {when}"),
+    }
+}
+
+pub fn use_version(l: Language) -> &'static str {
+    pick(l, "Usar esta versión", "Use this version")
+}
+
+/// What a screen reader says for the button of a version: it names the computer.
+pub fn use_version_of(l: Language, device: &str, local: bool) -> String {
+    let here = if local {
+        match l {
+            Language::Es => " (este equipo)",
+            Language::En => " (this computer)",
+        }
+    } else {
+        ""
+    };
+    match l {
+        Language::Es => format!("Usar esta versión de {device}{here}"),
+        Language::En => format!("Use this version from {device}{here}"),
+    }
+}
+
+pub fn resolving(l: Language) -> &'static str {
+    pick(
+        l,
+        "Cargando la versión elegida…",
+        "Loading the chosen version…",
+    )
+}
+
 /// The message for a notice. Rendered when drawn, so it follows the language.
 pub fn cause(l: Language, c: &Cause) -> String {
     let create = create_workspace(l);
@@ -346,6 +426,97 @@ pub fn cause(l: Language, c: &Cause) -> String {
             }
             Language::En => format!("Could not prepare this computer's database: {detail}"),
         },
+        Cause::DeviceUnavailable(detail) => match l {
+            Language::Es => format!(
+                "No se pudo preparar la base de datos de este equipo, así que no se pueden abrir workspaces: {detail}"
+            ),
+            Language::En => format!(
+                "Could not prepare this computer's database, so no workspace can be opened: {detail}"
+            ),
+        },
+        Cause::DatabaseOtherWorkspace => pick(
+            l,
+            "La base de datos que este equipo guardó para este workspace pertenece a otro workspace, así que no se abrió. No se modificó nada.",
+            "The database this computer kept for this workspace belongs to another workspace, so it was not opened. Nothing was changed.",
+        )
+        .into(),
+        Cause::WorkspaceUnavailable => pick(
+            l,
+            "La carpeta del workspace no está disponible: se movió, se desconectó o ahora es otro workspace. No se modificó nada.",
+            "The workspace folder is not available: it was moved, disconnected or is now another workspace. Nothing was changed.",
+        )
+        .into(),
+        Cause::StaleArrival => pick(
+            l,
+            "Los datos de este equipo cambiaron mientras se revisaban las copias. Abre el workspace de nuevo.",
+            "The data on this computer changed while the copies were being checked. Open the workspace again.",
+        )
+        .into(),
+        Cause::InvalidChoice => pick(
+            l,
+            "Esa versión no se puede elegir. Abre el workspace de nuevo.",
+            "That version cannot be chosen. Open the workspace again.",
+        )
+        .into(),
+        Cause::DamagedCopy => pick(
+            l,
+            "La copia que ibas a cargar cambió o se dañó mientras se cargaba, así que no se reemplazó nada. Abre el workspace de nuevo.",
+            "The copy about to be loaded changed or broke while it was being loaded, so nothing was replaced. Open the workspace again.",
+        )
+        .into(),
+        Cause::NotInWal => pick(
+            l,
+            "Se cargó la versión elegida, pero la base de datos de este equipo quedó en un estado inesperado. Cierra y abre la aplicación; tus datos anteriores están guardados como respaldo en este equipo.",
+            "The chosen version was loaded, but this computer's database ended up in an unexpected state. Close and open the application; your previous data is kept as a backup on this computer.",
+        )
+        .into(),
+        Cause::Loaded { device, when } => {
+            let when = stamp(l, *when);
+            match l {
+                Language::Es => format!("Se cargaron los cambios de {device}, del {when}."),
+                Language::En => format!("Loaded the changes from {device}, made on {when}."),
+            }
+        }
+        Cause::CopyProblem { kind, file } => match (l, kind) {
+            (Language::Es, ProblemKind::Damaged) => format!(
+                "La copia {file} está dañada o incompleta (puede que aún se esté sincronizando). Se ignoró y tus datos no cambiaron."
+            ),
+            (Language::En, ProblemKind::Damaged) => format!(
+                "The copy {file} is damaged or incomplete (it may still be syncing). It was ignored and your data did not change."
+            ),
+            (Language::Es, ProblemKind::NewerVersion) => format!(
+                "La copia {file} es de una versión más nueva de Open Productivity. Se ignoró; actualiza la aplicación para usarla."
+            ),
+            (Language::En, ProblemKind::NewerVersion) => format!(
+                "The copy {file} is from a newer version of Open Productivity. It was ignored; update the application to use it."
+            ),
+            (Language::Es, ProblemKind::Unreadable) => format!(
+                "No se pudo leer la copia {file}. Se ignoró y tus datos no cambiaron."
+            ),
+            (Language::En, ProblemKind::Unreadable) => format!(
+                "The copy {file} could not be read. It was ignored and your data did not change."
+            ),
+            (Language::Es, ProblemKind::OtherWorkspace) => format!(
+                "La copia {file} es de otro workspace. Se ignoró y tus datos no cambiaron."
+            ),
+            (Language::En, ProblemKind::OtherWorkspace) => format!(
+                "The copy {file} belongs to another workspace. It was ignored and your data did not change."
+            ),
+        },
+        Cause::CopyProblems { count } => match l {
+            Language::Es => format!(
+                "Se ignoraron {count} copias de la carpeta data/ porque están dañadas, son de una versión más nueva, son de otro workspace o no se pudieron leer. Tus datos no cambiaron."
+            ),
+            Language::En => format!(
+                "{count} copies in the data/ folder were ignored because they are damaged, from a newer version, from another workspace or could not be read. Your data did not change."
+            ),
+        },
+        Cause::PublishFailed => pick(
+            l,
+            "No se pudo actualizar la copia en la carpeta. Tus datos siguen en este equipo; se volverá a intentar con el próximo cambio.",
+            "Could not update the copy in the folder. Your data is still on this computer; it will be tried again with the next change.",
+        )
+        .into(),
         Cause::LastWorkspaceFailed { path, reason } => {
             let path = path.display().to_string();
             let reason = cause(l, reason);
@@ -455,6 +626,35 @@ mod tests {
             Cause::LastWorkspaceNotSaved("denied".into()),
             Cause::SettingNotSaved("denied".into()),
             Cause::FirstWeekdayNotSaved("denied".into()),
+            Cause::DeviceUnavailable("denied".into()),
+            Cause::DatabaseOtherWorkspace,
+            Cause::WorkspaceUnavailable,
+            Cause::StaleArrival,
+            Cause::InvalidChoice,
+            Cause::DamagedCopy,
+            Cause::NotInWal,
+            Cause::Loaded {
+                device: "Laptop".into(),
+                when: None,
+            },
+            Cause::CopyProblem {
+                kind: ProblemKind::Damaged,
+                file: "data/x.db".into(),
+            },
+            Cause::CopyProblem {
+                kind: ProblemKind::NewerVersion,
+                file: "data/x.db".into(),
+            },
+            Cause::CopyProblem {
+                kind: ProblemKind::Unreadable,
+                file: "data/x.db".into(),
+            },
+            Cause::CopyProblem {
+                kind: ProblemKind::OtherWorkspace,
+                file: "data/x.db".into(),
+            },
+            Cause::CopyProblems { count: 3 },
+            Cause::PublishFailed,
         ];
         for c in &causes {
             let es = cause(Language::Es, c);

@@ -13,7 +13,7 @@ use super::AppView;
 use super::controls::{Action, Kind};
 use super::layout;
 use super::panel::show;
-use super::parts::{grid_cell, label_text, notice, scrolling};
+use super::parts::{grid_cell, label_text, notices, scrolling};
 use crate::lettering::{self, Lettering};
 use crate::text;
 use crate::theme::{self, color};
@@ -191,9 +191,9 @@ impl AppView {
 
         // The notice and the typed path go in the empty cell next to the actions: nothing
         // above moves when they appear.
-        let notice = self.session.notice.as_ref().map(|n| notice(n, l, p));
+        let notices = notices(self.session.notices(), l, p);
         let field = self.manual.map(|create| self.path_entry(create, cx));
-        let has_side = notice.is_some() || field.is_some();
+        let has_side = notices.is_some() || field.is_some();
         let side = grid_cell(p)
             .id("welcome-side")
             .test_support()
@@ -210,7 +210,7 @@ impl AppView {
                     .v_flex()
                     .gap(px(16.))
                     .p(px(24.))
-                    .children(notice)
+                    .children(notices)
                     .children(field),
             );
         let bottom = div()

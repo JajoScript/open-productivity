@@ -617,9 +617,10 @@ fn an_action_answers_enter_and_space_and_the_pointer(cx: &mut TestAppContext) {
             .update(|window, _| assert!(window.find("create").visible(), "{key}"));
         // Open it again for the next round.
         app.view.update(app.cx, |v, cx| {
-            v.apply_choice(false, tmp.path().join("ws").join("Mine"));
+            v.apply_choice(false, tmp.path().join("ws").join("Mine"), cx);
             cx.notify();
         });
+        app.cx.run_until_parked();
     }
 }
 
@@ -801,10 +802,11 @@ fn the_welcome_fits_at_the_three_sizes_in_both_languages(cx: &mut TestAppContext
                 )
             });
             app.view.update(app.cx, |v, cx| {
-                v.apply_choice(false, tmp.path().to_path_buf());
+                v.apply_choice(false, tmp.path().to_path_buf(), cx);
                 v.picker_failed(true, "no portal");
                 cx.notify();
             });
+            app.cx.run_until_parked();
             app.frame();
             let after = app.cx.update(|win, _| {
                 (

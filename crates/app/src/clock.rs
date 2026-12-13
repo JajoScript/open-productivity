@@ -24,6 +24,45 @@ pub struct WeekDay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment(DateTime);
 
+/// When something happened, as it is written in a notice: the date and time, and whether
+/// the year goes with them (it does when it is not the current one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    moment: Moment,
+    year: bool,
+}
+
+impl Stamp {
+    /// `changed_at` is in milliseconds since the epoch. `None` if it is not a date.
+    pub fn new(changed_at: i64, now: &Moment) -> Option<Stamp> {
+        Self::in_zone(changed_at, now, &jiff::tz::TimeZone::system())
+    }
+
+    fn in_zone(changed_at: i64, now: &Moment, zone: &jiff::tz::TimeZone) -> Option<Stamp> {
+        let timestamp = jiff::Timestamp::from_millisecond(changed_at).ok()?;
+        let moment = Moment(zone.to_datetime(timestamp));
+        Some(Stamp {
+            year: moment.0.year() != now.0.year(),
+            moment,
+        })
+    }
+
+    /// "12 de diciembre a las 10:42", or "December 12 at 10:42"; the year follows the day
+    /// when it is not this one.
+    pub fn text(&self, l: Language) -> String {
+        let day = self.moment.0.day();
+        let month = text::month_name(l, self.moment.0.month() as u8);
+        let year = self.moment.0.year();
+        let time = self.moment.time_text();
+        match (l, self.year) {
+            (Language::Es, false) => format!("{day} de {month} a las {time}"),
+            (Language::Es, true) => format!("{day} de {month} de {year} a las {time}"),
+            (Language::En, false) => format!("{month} {day} at {time}"),
+            (Language::En, true) => format!("{month} {day}, {year} at {time}"),
+        }
+    }
+}
+
 impl Moment {
     /// The machine's clock, in its time zone.
     pub fn now() -> Moment {
@@ -129,6 +168,29 @@ mod tests {
 
     fn at(y: i16, mo: i8, d: i8, h: i8, mi: i8, s: i8) -> Moment {
         Moment::new(y, mo, d, h, mi, s).unwrap()
+    }
+
+    #[test]
+    fn a_stamp_is_written_in_the_local_zone_with_the_year_only_when_it_differs() {
+        use jiff::tz::TimeZone;
+        let now = at(2026, 12, 12, 10, 42, 0);
+        // 2026-12-10 23:30 UTC, which is the 11th at 02:30 in a zone three hours ahead.
+        let utc = 1_796_945_400_000;
+        let ahead = TimeZone::fixed(jiff::tz::Offset::constant(3));
+        let stamp = Stamp::in_zone(utc, &now, &TimeZone::UTC).unwrap();
+        assert_eq!(stamp.text(Language::Es), "10 de diciembre a las 23:30");
+        assert_eq!(stamp.text(Language::En), "December 10 at 23:30");
+        let stamp = Stamp::in_zone(utc, &now, &ahead).unwrap();
+        assert_eq!(stamp.text(Language::Es), "11 de diciembre a las 02:30");
+        // The year of another year is shown.
+        let later = at(2027, 1, 3, 9, 0, 0);
+        let stamp = Stamp::in_zone(utc, &later, &TimeZone::UTC).unwrap();
+        assert_eq!(
+            stamp.text(Language::Es),
+            "10 de diciembre de 2026 a las 23:30"
+        );
+        assert_eq!(stamp.text(Language::En), "December 10, 2026 at 23:30");
+        assert!(Stamp::in_zone(i64::MAX, &now, &TimeZone::UTC).is_none());
     }
 
     #[test]
