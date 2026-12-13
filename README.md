@@ -4,7 +4,7 @@ Aplicación de escritorio de productividad. Es local: funciona sin cuenta ni nub
 
 ## Estado
 
-En desarrollo. La versión 0.1 permite crear un workspace (una carpeta elegida por ti), abrirlo y recordarlo para la siguiente vez, y elegir idioma, tema y primer día de la semana. Todavía no tiene módulos de productividad.
+En desarrollo. La versión 0.1 permite crear un workspace (una carpeta elegida por ti), abrirlo, recordarlo para la siguiente vez, llevarlo a otro equipo, y elegir idioma, tema y primer día de la semana. Todavía no tiene módulos de productividad.
 
 ## Requisitos
 
@@ -59,7 +59,7 @@ Un workspace es una carpeta con:
 
 - `workspace.json`: identificador, nombre y versión del formato.
 - `notes/` y `attachments/`: carpetas para el contenido.
-- `data/`: reservada para los datos. Todavía está vacía.
+- `data/`: una copia completa de la base por cada equipo que usa el workspace.
 
 La base de datos activa **no** está en el workspace. Queda en la carpeta de datos local de la aplicación:
 
@@ -68,7 +68,9 @@ La base de datos activa **no** está en el workspace. Queda en la carpeta de dat
 
 Las preferencias de cada equipo (`preferences.json`) están en la carpeta de configuración local: `~/.config/open-productivity/` en Linux y `%LOCALAPPDATA%\open-productivity\` en Windows.
 
-> Aviso: como `data/` todavía está vacía y la base activa no está en el workspace, copiar la carpeta del workspace aún no respalda tu configuración ni tus datos.
+En `data/` la aplicación publica una copia completa de la base por cada equipo, unos segundos después de cada cambio y al cerrar. Para seguir en otro equipo, copia la carpeta o déjala en una sincronizada, y ábrela ahí. Si los dos equipos cambiaron algo por separado, la aplicación pregunta qué versión usar y guarda la otra como respaldo, en `backups/`, junto a la base activa.
+
+> Aviso: las copias no están cifradas. Quien tenga acceso a la carpeta puede leerlas.
 
 ## Selector de carpetas en Linux
 
