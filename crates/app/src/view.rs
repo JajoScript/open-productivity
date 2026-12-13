@@ -19,10 +19,10 @@ use gpui_kit::{
     WindowAppearance, actions, div,
 };
 
-use open_productivity_core::{Language, ThemePreference, Weekday};
+use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
 use crate::state::{Screen, Section, Session, parse_typed_path};
-use crate::{text, theme};
+use crate::{motion, text, theme};
 
 actions!(open_productivity, [ToggleSidebar, OpenSettings]);
 
@@ -51,6 +51,7 @@ impl AppView {
         let language = session.language();
         gpui_kit::component::set_locale(locale(language));
         theme::apply_theme(session.theme(), window.appearance(), cx);
+        motion::apply_motion(session.motion(), cx);
         let path_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(text::path_placeholder(language)));
         let subscription = cx.subscribe_in(&path_input, window, |this, _, event, window, cx| {
@@ -213,6 +214,14 @@ impl AppView {
     ) {
         self.session.set_theme(preference);
         theme::apply_theme(preference, window.appearance(), cx);
+        cx.notify();
+    }
+
+    // The settings screen of the next task calls it.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn set_motion(&mut self, preference: MotionPreference, cx: &mut Context<Self>) {
+        self.session.set_motion(preference);
+        motion::apply_motion(preference, cx);
         cx.notify();
     }
 
@@ -596,6 +605,32 @@ mod tests {
         })
         .unwrap();
         cx.update(|cx| assert_eq!(Theme::global(cx).mode, ThemeMode::Light));
+    }
+
+    #[gpui_kit::test]
+    fn the_motion_preference_applies_at_start_on_change_and_is_kept(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::default();
+        prefs.motion = MotionPreference::Still;
+        std::fs::create_dir_all(tmp.path().join("config")).unwrap();
+        prefs.save(&tmp.path().join("config")).unwrap();
+        let (_handle, view) = open_view(cx, dirs(&tmp));
+        // Already reduced before the first draw.
+        cx.update(|cx| assert!(cx.reduce_motion()));
+        cx.update(|cx| {
+            view.update(cx, |v, cx| v.set_motion(MotionPreference::System, cx));
+            assert_eq!(
+                Preferences::load(&tmp.path().join("config")).motion,
+                MotionPreference::System
+            );
+            view.update(cx, |v, cx| v.set_motion(MotionPreference::Still, cx));
+            assert!(cx.reduce_motion());
+            assert_eq!(view.read(cx).session.motion(), MotionPreference::Still);
+            assert_eq!(
+                Preferences::load(&tmp.path().join("config")).motion,
+                MotionPreference::Still
+            );
+        });
     }
 
     #[gpui_kit::test]

@@ -224,8 +224,6 @@ impl Session {
         self.prefs.sidebar_collapsed
     }
 
-    // The settings screen of the next task uses it.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn motion(&self) -> MotionPreference {
         self.prefs.motion
     }

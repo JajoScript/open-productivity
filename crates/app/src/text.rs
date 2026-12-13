@@ -144,6 +144,28 @@ pub fn theme_dark(l: Language) -> &'static str {
     pick(l, "Oscuro", "Dark")
 }
 
+// The settings screen of the next task shows it.
+#[cfg_attr(not(test), expect(dead_code))]
+pub fn motion_label(l: Language) -> &'static str {
+    pick(l, "Movimiento", "Motion")
+}
+
+// The settings screen of the next task shows it.
+#[cfg_attr(not(test), expect(dead_code))]
+pub fn motion_description(l: Language) -> &'static str {
+    pick(
+        l,
+        "«Detenido» deja quieto el campo de cuadrados. «Sistema» sigue lo que pida este equipo.",
+        "“Still” keeps the field of squares still. “System” follows what this computer asks for.",
+    )
+}
+
+// The settings screen of the next task shows it.
+#[cfg_attr(not(test), expect(dead_code))]
+pub fn motion_still(l: Language) -> &'static str {
+    pick(l, "Detenido", "Still")
+}
+
 pub fn first_day_label(l: Language) -> &'static str {
     pick(l, "Primer día de la semana", "First day of the week")
 }
@@ -351,6 +373,25 @@ pub fn cause(l: Language, c: &Cause) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn the_motion_option_is_written_in_both_languages() {
+        for (es, en) in [
+            (motion_label(Language::Es), motion_label(Language::En)),
+            (
+                motion_description(Language::Es),
+                motion_description(Language::En),
+            ),
+            (motion_still(Language::Es), motion_still(Language::En)),
+            (system_option(Language::Es), system_option(Language::En)),
+        ] {
+            assert!(!es.is_empty() && !en.is_empty());
+        }
+        assert_eq!(motion_label(Language::Es), "Movimiento");
+        assert_eq!(motion_still(Language::Es), "Detenido");
+        assert_eq!(motion_still(Language::En), "Still");
+        assert_eq!(system_option(Language::Es), "Sistema");
+    }
 
     #[test]
     fn every_weekday_has_distinct_names_in_both_languages() {

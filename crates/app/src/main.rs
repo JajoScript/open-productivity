@@ -17,6 +17,7 @@ mod fonts;
 // Used by the screens of the next task; until then only the tests use it.
 #[cfg_attr(not(test), expect(dead_code))]
 mod lettering;
+mod motion;
 mod state;
 mod text;
 mod theme;
