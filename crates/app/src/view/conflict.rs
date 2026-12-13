@@ -3,13 +3,17 @@
 //! The two screens that stand in for a workspace while it is not open yet: the wait while it
 //! is being opened and the choice between versions that cannot be told apart.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::{StyledExt as _, scroll::ScrollableElement as _};
+use gpui_kit::component::{
+    StyledExt as _,
+    scroll::{Scrollbar, ScrollbarAxis},
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, FontWeight, Role, TestSupportExt as _, Window, div, px,
-    relative,
+    AnyElement, App, Bounds, Context, FocusHandle, FontWeight, Pixels, Role, ScrollHandle,
+    Subscription, TestSupportExt as _, Window, canvas, div, point, px, relative,
 };
 
 use super::AppView;
@@ -21,8 +25,47 @@ use crate::state::Screen;
 use crate::text;
 use crate::theme::{self, color};
 
-/// The scroll area of the versions. Its id is also the key of its scroll position.
-const AREA: &str = "versions-area";
+/// What brings a version into view when the keyboard moves the focus to it: the list scrolls,
+/// and a button below its edge would otherwise be reached without being seen.
+struct Follow {
+    focus: FocusHandle,
+    /// Where the row was drawn, in the window.
+    row: Rc<Cell<Bounds<Pixels>>>,
+    _subscription: Subscription,
+}
+
+fn follow(
+    index: usize,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> (FocusHandle, Rc<Cell<Bounds<Pixels>>>) {
+    let scroll = scroll.clone();
+    let state = window.use_keyed_state(("version-follow", index), cx, move |window, cx| {
+        let focus = cx.focus_handle();
+        let row: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+        let subscription = {
+            let (scroll, row) = (scroll, row.clone());
+            window.on_focus_in(&focus, cx, move |window, _| {
+                let (view, row) = (scroll.bounds(), row.get());
+                let at = scroll.offset();
+                if row.top() < view.top() {
+                    scroll.set_offset(point(at.x, at.y + (view.top() - row.top())));
+                } else if row.bottom() > view.bottom() {
+                    scroll.set_offset(point(at.x, at.y - (row.bottom() - view.bottom())));
+                }
+                window.refresh();
+            })
+        };
+        Follow {
+            focus,
+            row,
+            _subscription: subscription,
+        }
+    });
+    let follow = state.read(cx);
+    (follow.focus.clone(), follow.row.clone())
+}
 
 impl AppView {
     /// The empty grid, and when the wait has gone on, what it is waiting for and a way out.
@@ -79,7 +122,7 @@ impl AppView {
         &self,
         w: f32,
         h: f32,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Screen::Conflict(screen) = &self.session.screen else {
@@ -121,10 +164,11 @@ impl AppView {
                     .child(text::conflict_body(l)),
             );
 
-        let area: ElementId = AREA.into();
+        let scroll = self.versions_scroll.clone();
         let rows = screen.versions.iter().enumerate().map(|(index, version)| {
             let stamp = Stamp::new(version.changed_at, &now);
             let device = version.device.name.clone();
+            let (focus, drawn) = follow(index, &scroll, window, cx);
             let press = {
                 let app = app.clone();
                 Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -135,6 +179,8 @@ impl AppView {
             div()
                 .id(("version", index))
                 .test_support()
+                .track_focus(&focus)
+                .relative()
                 .flex_none()
                 .h_flex()
                 .flex_wrap()
@@ -146,6 +192,11 @@ impl AppView {
                 .border_b_1()
                 .border_color(rule)
                 .bg(color(p.sheet))
+                .child(
+                    canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -162,6 +213,7 @@ impl AppView {
                                     div()
                                         .id(("version-name", index))
                                         .test_support()
+                                        .aria_label(device.clone())
                                         .min_w_0()
                                         .text_size(px(19.))
                                         .font_weight(FontWeight::BOLD)
@@ -173,6 +225,7 @@ impl AppView {
                                         div()
                                             .id(("version-here", index))
                                             .test_support()
+                                            .aria_label(text::this_computer(l))
                                             .px(px(8.))
                                             .py(px(2.))
                                             .border_1()
@@ -187,6 +240,7 @@ impl AppView {
                             div()
                                 .id(("version-when", index))
                                 .test_support()
+                                .aria_label(text::last_change(l, stamp))
                                 .text_size(px(14.))
                                 .text_color(color(p.ink_soft))
                                 .child(text::last_change(l, stamp)),
@@ -226,13 +280,22 @@ impl AppView {
             .role(Role::List)
             .aria_label(text::conflict_versions(l))
             .size_full()
+            .relative()
             .child(
                 div()
                     .id("versions-scroll")
                     .size_full()
-                    .overflow_y_scrollbar()
-                    .id(area)
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     .child(list),
+            )
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::new(&scroll)
+                        .id("versions-bar")
+                        .axis(ScrollbarAxis::Vertical)
+                        .viewport_from_layout(),
+                ),
             );
 
         let foot = div()

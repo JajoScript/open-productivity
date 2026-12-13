@@ -23,8 +23,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels, StyleRefinement,
-    Subscription, Task, Window, WindowAppearance, actions, div, px,
+    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels, Point, ScrollHandle,
+    StyleRefinement, Subscription, Task, Window, WindowAppearance, actions, div, px,
 };
 
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
@@ -74,6 +74,8 @@ pub struct AppView {
     /// on the next frame, which has the window.
     clear_path: bool,
     work: Work,
+    /// Where the list of versions of a conflict is scrolled to.
+    versions_scroll: ScrollHandle,
     /// The opening in the background. Dropping it throws its result away.
     open_task: Option<Task<()>>,
     reveal_task: Option<Task<()>>,
@@ -233,6 +235,7 @@ impl AppView {
             picking: false,
             clear_path: false,
             work,
+            versions_scroll: ScrollHandle::default(),
             open_task: None,
             reveal_task: None,
             publishing: PublishQueue::default(),
@@ -402,6 +405,10 @@ impl AppView {
 
     /// After a workspace was opened, or a conflict was resolved.
     fn entered(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.session.screen, Screen::Conflict(_)) {
+            // A conflict that is asked again starts at its first version.
+            self.versions_scroll.set_offset(Point::default());
+        }
         if matches!(self.session.screen, Screen::Workspace(_)) {
             if self.manual.take().is_some() {
                 self.clear_path = true;

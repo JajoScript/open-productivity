@@ -14,6 +14,8 @@ mod lettering;
 mod logo;
 mod motion;
 mod state;
+#[cfg(test)]
+mod testing;
 mod text;
 mod theme;
 mod view;

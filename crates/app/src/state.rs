@@ -487,7 +487,7 @@ impl Session {
         Session::with_device(dirs, system_locale, device)
     }
 
-    fn with_device(
+    pub(crate) fn with_device(
         dirs: Dirs,
         system_locale: Option<String>,
         device: Result<Device, String>,
@@ -811,6 +811,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{diverged, machine, open_on, publish, session_on};
     use open_productivity_core::Connection;
     use std::fs;
 
@@ -832,6 +833,12 @@ mod tests {
             _tmp: tmp,
             dirs,
             ws_parent,
+        }
+    }
+
+    impl Env {
+        fn base(&self) -> &Path {
+            self._tmp.path()
         }
     }
 
@@ -1374,47 +1381,6 @@ mod tests {
         assert_eq!(session.section, Section::Home);
     }
 
-    // -----------------------------------------------------------------------------------
-    // Two computers on one workspace: each has its own data folder and identity.
-
-    struct Machine {
-        dirs: Dirs,
-        device: Device,
-    }
-
-    fn machine(env: &Env, name: &str) -> Machine {
-        let dirs = Dirs {
-            data: env._tmp.path().join(format!("data-{name}")),
-            config: env._tmp.path().join(format!("config-{name}")),
-        };
-        let device = Device {
-            name: name.to_string(),
-            ..this_device(&dirs.data).unwrap()
-        };
-        Machine { dirs, device }
-    }
-
-    /// The application started on `machine`, with nothing open.
-    fn session_on(machine: &Machine) -> Session {
-        Session::with_device(
-            machine.dirs.clone(),
-            Some("es".into()),
-            Ok(machine.device.clone()),
-        )
-    }
-
-    fn open_on(machine: &Machine, root: &Path) -> Session {
-        let mut session = session_on(machine);
-        session.open(root);
-        session
-    }
-
-    /// What the application does after a change, once the wait is over.
-    fn publish(session: &mut Session) {
-        let job = session.take_publish_job().expect("something to publish");
-        job.run().unwrap();
-    }
-
     fn change_day(session: &mut Session, day: Weekday) {
         session.set_first_weekday(day);
         let failed = session
@@ -1439,26 +1405,10 @@ mod tests {
         }
     }
 
-    /// Both computers changed the workspace after A published it.
-    fn diverged(env: &Env) -> (Machine, Machine, PathBuf) {
-        let (a, b) = (machine(env, "a"), machine(env, "b"));
-        let root = env.ws_parent.join("Shared");
-        let mut at_a = session_on(&a);
-        at_a.create(&root);
-        change_day(&mut at_a, Weekday::Tuesday);
-        publish(&mut at_a);
-        let mut at_b = open_on(&b, &root);
-        change_day(&mut at_b, Weekday::Thursday);
-        change_day(&mut at_a, Weekday::Wednesday);
-        publish(&mut at_a);
-        publish(&mut at_b);
-        (a, b, root)
-    }
-
     #[test]
     fn a_new_computer_recovers_the_workspace_and_says_where_it_came_from() {
         let env = env();
-        let (a, b) = (machine(&env, "a"), machine(&env, "b"));
+        let (a, b) = (machine(env.base(), "a"), machine(env.base(), "b"));
         let root = env.ws_parent.join("Shared");
         let mut at_a = session_on(&a);
         at_a.create(&root);
@@ -1487,7 +1437,7 @@ mod tests {
     #[test]
     fn changes_go_and_come_back_and_a_computer_that_is_up_to_date_hears_nothing() {
         let env = env();
-        let (a, b) = (machine(&env, "a"), machine(&env, "b"));
+        let (a, b) = (machine(env.base(), "a"), machine(env.base(), "b"));
         let root = env.ws_parent.join("Shared");
         let mut at_a = session_on(&a);
         at_a.create(&root);
@@ -1512,7 +1462,7 @@ mod tests {
     #[test]
     fn what_was_not_published_is_published_when_the_workspace_is_opened_again() {
         let env = env();
-        let a = machine(&env, "a");
+        let a = machine(env.base(), "a");
         let root = env.ws_parent.join("w");
         let mut session = session_on(&a);
         session.create(&root);
@@ -1529,7 +1479,7 @@ mod tests {
     #[test]
     fn a_change_is_pending_once_and_only_if_it_changed_something() {
         let env = env();
-        let mut session = session_on(&machine(&env, "a"));
+        let mut session = session_on(&machine(env.base(), "a"));
         session.create(&env.ws_parent.join("w"));
         assert!(!session.is_dirty() && session.take_publish_job().is_none());
         session.set_first_weekday(Weekday::Sunday);
@@ -1550,7 +1500,7 @@ mod tests {
     #[test]
     fn two_computers_that_both_changed_are_asked_before_entering() {
         let env = env();
-        let (a, _b, root) = diverged(&env);
+        let (a, _b, root) = diverged(env.base());
         let at_a = open_on(&a, &root);
         assert!(matches!(at_a.screen, Screen::Conflict(_)));
         assert_eq!(versions_of(&at_a).len(), 2);
@@ -1562,9 +1512,9 @@ mod tests {
     #[test]
     fn the_workspace_is_remembered_only_once_a_version_is_chosen() {
         let env = env();
-        let (_a, _b, root) = diverged(&env);
+        let (_a, _b, root) = diverged(env.base());
         // A third computer, which never had it: it sees both versions and none is its own.
-        let c = machine(&env, "c");
+        let c = machine(env.base(), "c");
         let mut at_c = open_on(&c, &root);
         assert_eq!(versions_of(&at_c).len(), 2);
         assert!(versions_of(&at_c).iter().all(|v| !v.local));
@@ -1581,7 +1531,7 @@ mod tests {
     fn each_choice_enters_the_workspace_and_the_other_computer_gets_it_without_asking() {
         for choose_local in [true, false] {
             let env = env();
-            let (a, b, root) = diverged(&env);
+            let (a, b, root) = diverged(env.base());
             let mut at_a = open_on(&a, &root);
             let index = versions_of(&at_a)
                 .iter()
@@ -1616,7 +1566,7 @@ mod tests {
     #[test]
     fn cancelling_the_conflict_changes_nothing() {
         let env = env();
-        let (a, _b, root) = diverged(&env);
+        let (a, _b, root) = diverged(env.base());
         let mut at_a = open_on(&a, &root);
         let before = versions_of(&at_a).to_vec();
         at_a.cancel_conflict();
@@ -1635,7 +1585,7 @@ mod tests {
     #[test]
     fn a_version_can_be_chosen_once_and_only_among_those_shown() {
         let env = env();
-        let (a, _b, root) = diverged(&env);
+        let (a, _b, root) = diverged(env.base());
         let mut at_a = open_on(&a, &root);
         assert!(at_a.choose_version(2).is_none());
         let request = at_a.choose_version(0).expect("the first version");
@@ -1651,7 +1601,7 @@ mod tests {
     #[test]
     fn a_failure_loading_the_version_leaves_the_conflict_to_choose_again() {
         let env = env();
-        let (a, _b, root) = diverged(&env);
+        let (a, _b, root) = diverged(env.base());
         let mut at_a = open_on(&a, &root);
         let request = at_a.choose_version(0).unwrap();
         at_a.finish_resolve(
@@ -1688,7 +1638,7 @@ mod tests {
     #[test]
     fn a_damaged_copy_is_told_by_name_and_the_workspace_opens_anyway() {
         let env = env();
-        let a = machine(&env, "a");
+        let a = machine(env.base(), "a");
         let root = env.ws_parent.join("w");
         let mut first = session_on(&a);
         first.create(&root);
@@ -1705,7 +1655,7 @@ mod tests {
     #[test]
     fn several_copies_with_problems_are_one_sentence_and_show_with_the_loaded_notice() {
         let env = env();
-        let (a, b) = (machine(&env, "a"), machine(&env, "b"));
+        let (a, b) = (machine(env.base(), "a"), machine(env.base(), "b"));
         let root = env.ws_parent.join("w");
         let mut at_a = session_on(&a);
         at_a.create(&root);
@@ -1725,7 +1675,7 @@ mod tests {
     #[test]
     fn the_problems_of_the_copies_are_also_shown_with_the_conflict() {
         let env = env();
-        let (a, _b, root) = diverged(&env);
+        let (a, _b, root) = diverged(env.base());
         let file = write_bad_copy(&root, "x");
         let at_a = open_on(&a, &root);
         assert!(matches!(at_a.screen, Screen::Conflict(_)));
@@ -1771,7 +1721,7 @@ mod tests {
     fn the_result_of_an_opening_that_was_cancelled_or_replaced_is_dropped() {
         let env = env();
         let (a, b) = (env.ws_parent.join("a"), env.ws_parent.join("b"));
-        let mut session = session_on(&machine(&env, "m"));
+        let mut session = session_on(&machine(env.base(), "m"));
         let first = session.begin_create(&a).unwrap();
         session.reveal_opening(first.token);
         assert!(session.opening().unwrap().visible);
@@ -1798,7 +1748,7 @@ mod tests {
     fn a_failure_while_starting_says_it_was_the_last_workspace() {
         let env = env();
         let root = env.ws_parent.join("gone");
-        let a = machine(&env, "a");
+        let a = machine(env.base(), "a");
         let mut first = session_on(&a);
         first.create(&root);
         fs::remove_dir_all(&root).unwrap();
@@ -1814,7 +1764,7 @@ mod tests {
     #[test]
     fn a_failed_publication_is_told_and_a_later_one_that_works_clears_it() {
         let env = env();
-        let mut session = session_on(&machine(&env, "a"));
+        let mut session = session_on(&machine(env.base(), "a"));
         session.picker_failed();
         session.publish_failed();
         session.publish_failed();
