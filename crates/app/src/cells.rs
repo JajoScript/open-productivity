@@ -51,6 +51,42 @@ pub fn hole(size: f32) -> f32 {
     hole.min(size - 2.)
 }
 
+/// A square ready to paint at a given scale factor. Every value is a whole number of device
+/// pixels divided by the scale, so GPUI's own rounding leaves it untouched, and two squares
+/// of the same logical size always look the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Snapped {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    /// Thickness of the frame when the square has a hole; 0 for a solid square.
+    pub border: f32,
+}
+
+pub fn snap(cell: &Cell, scale: f32) -> Snapped {
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
+    let device = |logical: f32| (logical * scale).round();
+    let size = device(cell.size).max(1.);
+    let hole = hole(cell.size);
+    let mut border = 0.;
+    if hole > 0. && size >= 3. {
+        // At least one device pixel of hole must remain.
+        border = device((cell.size - hole) / 2.)
+            .max(1.)
+            .min(((size - 1.) / 2.).floor());
+    }
+    Snapped {
+        x: device(cell.x) / scale,
+        y: device(cell.y) / scale,
+        size: size / scale,
+        border: border / scale,
+    }
+}
+
 /// The squares of `field` in an area of `width` × `height` pixels at time `seconds`.
 /// Pure: the same arguments always give the same squares.
 pub fn cells(field: Field, width: f32, height: f32, seconds: f32) -> Vec<Cell> {
@@ -117,7 +153,11 @@ fn day(now: f32, width: f32, height: f32, t: f32) -> Vec<Cell> {
             },
         };
         let amp = relief(hour);
-        for j in 0..ny {
+        // Walking up from the base, a square is never bigger than the one below it, so every
+        // column is one piece and only its top edge ripples.
+        let mut cap = DAY_CELL - 1.;
+        let first = out.len();
+        for j in (0..ny).rev() {
             let (fi, fj) = (i as f32, j as f32);
             let n = 0.5
                 + 0.25
@@ -127,9 +167,11 @@ fn day(now: f32, width: f32, height: f32, t: f32) -> Vec<Cell> {
             let v = ((amp * (0.8 + 0.45 * n) - from_bottom) * 2.6 + 0.25 * n).clamp(0., 1.);
             let size = (v * (DAY_CELL - 1.5)).round().min(DAY_CELL - 1.);
             // Where there is no relief a dot remains, so the axis stays readable.
-            let size = if size < 2. { 1. } else { size };
+            let size = if size < 2. { 1. } else { size }.min(cap);
+            cap = size;
             out.push(square(i, j, DAY_CELL, size, (0., 0.), tone));
         }
+        out[first..].reverse();
     }
     out
 }
@@ -355,6 +397,80 @@ mod tests {
             assert_eq!(a, cells(field, 600., 300., 1.));
             assert_ne!(a, cells(field, 600., 300., 4.));
         }
+    }
+
+    #[test]
+    fn day_columns_never_grow_going_up() {
+        for height in [215., 760.] {
+            for t in [0., 0.7, 2., 9.1, 33.] {
+                for now in [0., 7.2, 11.5, 23.5, 24.] {
+                    let cells = cells(Field::Day { now }, W, height, t);
+                    for pair in cells.windows(2) {
+                        // Cells come column by column, top to bottom.
+                        if pair[0].x == pair[1].x
+                            || (pair[0].x / DAY_CELL).floor() == (pair[1].x / DAY_CELL).floor()
+                        {
+                            assert!(pair[0].size <= pair[1].size, "{pair:?} at t={t} h={height}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn snapped_squares_sit_on_device_pixels_and_look_alike() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut seen: std::collections::HashMap<u32, (f32, f32)> = Default::default();
+            for c in cells(Field::Day { now: 11.5 }, W, 760., 2.)
+                .into_iter()
+                .chain(cells(Field::Ring, 518., 518., 2.))
+            {
+                let s = snap(&c, scale);
+                let whole = |v: f32| ((v * scale).round() - v * scale).abs() < 1e-3;
+                assert!(
+                    whole(s.x) && whole(s.y) && whole(s.size) && whole(s.border),
+                    "{s:?} @{scale}"
+                );
+                if s.border > 0. {
+                    assert!(
+                        s.size - 2. * s.border >= 1. / scale - 1e-4,
+                        "{s:?} @{scale}"
+                    );
+                }
+                // The same logical size always gives the same size and frame.
+                let look = (s.size, s.border);
+                assert_eq!(
+                    *seen.entry(c.size as u32).or_insert(look),
+                    look,
+                    "{c:?} @{scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn snap_at_scale_one_keeps_the_logical_frame() {
+        let c = Cell {
+            x: 3.,
+            y: 4.,
+            size: 10.,
+            tone: Tone::Next,
+        };
+        assert_eq!(
+            snap(&c, 1.),
+            Snapped {
+                x: 3.,
+                y: 4.,
+                size: 10.,
+                border: 3.
+            }
+        );
+        let dot = Cell { size: 1., ..c };
+        assert_eq!(snap(&dot, 1.).border, 0.);
+        // Nonsense scales fall back to 1.
+        assert_eq!(snap(&c, 0.), snap(&c, 1.));
+        assert_eq!(snap(&c, f32::NAN), snap(&c, 1.));
     }
 
     #[test]
