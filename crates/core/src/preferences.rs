@@ -52,10 +52,22 @@ impl MotionPreference {
     pub const ALL: [MotionPreference; 2] = [MotionPreference::System, MotionPreference::Still];
 }
 
+/// How many workspaces the list of recent ones keeps.
+pub const MAX_RECENT_WORKSPACES: usize = 5;
+
+/// A workspace that was opened before, as the welcome screen lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentWorkspace {
+    pub name: String,
+    pub path: PathBuf,
+}
+
 /// Per-machine preferences stored in `preferences.json`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preferences {
     pub last_workspace: Option<PathBuf>,
+    /// The most recent first, without repeated paths, at most `MAX_RECENT_WORKSPACES`.
+    recent_workspaces: Vec<RecentWorkspace>,
     /// `None` means use the system language.
     pub language: Option<Language>,
     pub theme: ThemePreference,
@@ -65,7 +77,53 @@ pub struct Preferences {
     unknown: Map<String, Value>,
 }
 
+/// The entries of the list that can be read, the first of each path, up to the maximum. One
+/// that is damaged is dropped without touching the others.
+fn read_recent(value: Option<Value>) -> Vec<RecentWorkspace> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    let mut list: Vec<RecentWorkspace> = Vec::new();
+    for item in items {
+        let Ok(entry) = serde_json::from_value::<RecentWorkspace>(item) else {
+            continue;
+        };
+        if !list.iter().any(|known| known.path == entry.path) {
+            list.push(entry);
+        }
+    }
+    list.truncate(MAX_RECENT_WORKSPACES);
+    list
+}
+
 impl Preferences {
+    pub fn recent_workspaces(&self) -> &[RecentWorkspace] {
+        &self.recent_workspaces
+    }
+
+    /// Puts the workspace first, with the name it has now. `true` if the list changed.
+    pub fn remember_recent(&mut self, name: &str, path: &Path) -> bool {
+        let entry = RecentWorkspace {
+            name: name.to_owned(),
+            path: path.to_path_buf(),
+        };
+        if self.recent_workspaces.first() == Some(&entry) {
+            return false;
+        }
+        self.recent_workspaces
+            .retain(|known| known.path != entry.path);
+        self.recent_workspaces.insert(0, entry);
+        self.recent_workspaces.truncate(MAX_RECENT_WORKSPACES);
+        true
+    }
+
+    /// Takes the path off the list. The folder is not touched. `true` if it was there.
+    pub fn forget_recent(&mut self, path: &Path) -> bool {
+        let before = self.recent_workspaces.len();
+        self.recent_workspaces.retain(|known| known.path != path);
+        self.recent_workspaces.len() != before
+    }
+
     /// A missing or unreadable file yields defaults. A value that is not recognized falls back
     /// to the default of its own key only. The file is not touched until `save`.
     pub fn load(config_dir: &Path) -> Preferences {
@@ -81,6 +139,7 @@ impl Preferences {
         }
         Preferences {
             last_workspace: take(&mut map, "last_workspace"),
+            recent_workspaces: read_recent(map.remove("recent_workspaces")),
             language: take(&mut map, "language"),
             theme: take(&mut map, "theme").unwrap_or_default(),
             sidebar_collapsed: take(&mut map, "sidebar_collapsed").unwrap_or_default(),
@@ -100,6 +159,10 @@ impl Preferences {
         if let Some(language) = self.language {
             put("language", serde_json::to_value(language)?);
         }
+        put(
+            "recent_workspaces",
+            serde_json::to_value(&self.recent_workspaces)?,
+        );
         put("theme", serde_json::to_value(self.theme)?);
         put("sidebar_collapsed", Value::Bool(self.sidebar_collapsed));
         put("motion", serde_json::to_value(self.motion)?);
@@ -271,6 +334,145 @@ mod tests {
             );
             assert_eq!(prefs.sidebar_collapsed, check != 2);
         }
+    }
+
+    fn recent(prefs: &Preferences) -> Vec<(&str, &str)> {
+        prefs
+            .recent_workspaces()
+            .iter()
+            .map(|r| (r.name.as_str(), r.path.to_str().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn a_file_without_the_list_has_none_and_keeps_the_last_workspace() {
+        let prefs = load_str(r#"{"last_workspace": "/a"}"#);
+        assert!(prefs.recent_workspaces().is_empty());
+        assert_eq!(prefs.last_workspace, Some(PathBuf::from("/a")));
+    }
+
+    #[test]
+    fn the_most_recent_is_first_and_a_repeated_path_moves_up_with_its_new_name() {
+        let mut prefs = Preferences::default();
+        assert!(prefs.remember_recent("A", Path::new("/a")));
+        assert!(prefs.remember_recent("B", Path::new("/b")));
+        assert!(prefs.remember_recent("C", Path::new("/c")));
+        assert_eq!(recent(&prefs), [("C", "/c"), ("B", "/b"), ("A", "/a")]);
+        assert!(prefs.remember_recent("A2", Path::new("/a")));
+        assert_eq!(recent(&prefs), [("A2", "/a"), ("C", "/c"), ("B", "/b")]);
+    }
+
+    #[test]
+    fn remembering_what_is_already_first_changes_nothing() {
+        let mut prefs = Preferences::default();
+        prefs.remember_recent("A", Path::new("/a"));
+        assert!(!prefs.remember_recent("A", Path::new("/a")));
+        assert_eq!(recent(&prefs), [("A", "/a")]);
+    }
+
+    #[test]
+    fn only_five_are_kept_and_the_oldest_goes() {
+        let mut prefs = Preferences::default();
+        for n in 0..8 {
+            prefs.remember_recent(&format!("W{n}"), Path::new(&format!("/w{n}")));
+        }
+        let names: Vec<_> = prefs.recent_workspaces().iter().map(|r| &r.name).collect();
+        assert_eq!(names, ["W7", "W6", "W5", "W4", "W3"]);
+    }
+
+    #[test]
+    fn forgetting_takes_only_that_entry_off() {
+        let mut prefs = Preferences::default();
+        prefs.remember_recent("A", Path::new("/a"));
+        prefs.remember_recent("B", Path::new("/b"));
+        assert!(prefs.forget_recent(Path::new("/a")));
+        assert!(!prefs.forget_recent(Path::new("/a")));
+        assert_eq!(recent(&prefs), [("B", "/b")]);
+    }
+
+    #[test]
+    fn the_list_survives_a_save_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::default();
+        prefs.remember_recent("A", Path::new("/a"));
+        prefs.remember_recent("B", Path::new("/b"));
+        prefs.save(dir.path()).unwrap();
+        let saved: Value =
+            serde_json::from_slice(&fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(saved["recent_workspaces"][0]["name"], "B");
+        assert_eq!(saved["recent_workspaces"][1]["path"], "/a");
+        assert_eq!(Preferences::load(dir.path()), prefs);
+    }
+
+    #[test]
+    fn a_file_with_repeated_paths_or_too_many_entries_is_read_in_its_own_order() {
+        let prefs = load_str(
+            r#"{"recent_workspaces": [
+                {"name": "A", "path": "/a"}, {"name": "B", "path": "/b"},
+                {"name": "A again", "path": "/a"}, {"name": "C", "path": "/c"},
+                {"name": "D", "path": "/d"}, {"name": "E", "path": "/e"},
+                {"name": "F", "path": "/f"}, {"name": "G", "path": "/g"}]}"#,
+        );
+        assert_eq!(
+            recent(&prefs),
+            [
+                ("A", "/a"),
+                ("B", "/b"),
+                ("C", "/c"),
+                ("D", "/d"),
+                ("E", "/e")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_damaged_entry_is_dropped_and_the_rest_of_the_file_is_kept() {
+        let prefs = load_str(
+            r#"{"last_workspace": "/a", "theme": "dark", "future": 1,
+                "recent_workspaces": [
+                {"name": "A", "path": "/a"}, 7, {"name": "no path"},
+                {"name": 3, "path": "/x"}, {"path": "/no-name"}, null,
+                {"name": "B", "path": "/b"}]}"#,
+        );
+        assert_eq!(recent(&prefs), [("A", "/a"), ("B", "/b")]);
+        assert_eq!(prefs.last_workspace, Some(PathBuf::from("/a")));
+        assert_eq!(prefs.theme, ThemePreference::Dark);
+        assert_eq!(prefs.unknown["future"], 1);
+    }
+
+    #[test]
+    fn a_list_that_is_not_a_list_gives_none_and_the_rest_is_kept() {
+        for bad in [r#""x""#, "4", "null", r#"{"name": "A", "path": "/a"}"#] {
+            let prefs = load_str(&format!(
+                r#"{{"theme": "light", "recent_workspaces": {bad}}}"#
+            ));
+            assert!(prefs.recent_workspaces().is_empty(), "{bad}");
+            assert_eq!(prefs.theme, ThemePreference::Light, "{bad}");
+        }
+    }
+
+    #[test]
+    fn unknown_keys_survive_a_save_that_changes_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE_NAME),
+            r#"{"future": {"x": [1]}, "recent_workspaces": [{"name": "A", "path": "/a"}]}"#,
+        )
+        .unwrap();
+        let mut prefs = Preferences::load(dir.path());
+        prefs.remember_recent("B", Path::new("/b"));
+        prefs.save(dir.path()).unwrap();
+        let saved: Value =
+            serde_json::from_slice(&fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(saved["future"]["x"][0], 1);
+        assert_eq!(saved["recent_workspaces"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_entry_with_extra_keys_is_still_read() {
+        let prefs =
+            load_str(r#"{"recent_workspaces": [{"name": "A", "path": "/a", "pinned": true}]}"#);
+        assert_eq!(recent(&prefs), [("A", "/a")]);
     }
 
     #[test]
