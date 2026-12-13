@@ -39,6 +39,19 @@ impl ThemePreference {
     ];
 }
 
+/// Whether the interface may animate. `System` follows the operating system.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MotionPreference {
+    #[default]
+    System,
+    Still,
+}
+
+impl MotionPreference {
+    pub const ALL: [MotionPreference; 2] = [MotionPreference::System, MotionPreference::Still];
+}
+
 /// Per-machine preferences stored in `preferences.json`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preferences {
@@ -47,6 +60,7 @@ pub struct Preferences {
     pub language: Option<Language>,
     pub theme: ThemePreference,
     pub sidebar_collapsed: bool,
+    pub motion: MotionPreference,
     // Keys written by a newer version are kept so saving does not erase them.
     unknown: Map<String, Value>,
 }
@@ -70,6 +84,7 @@ impl Preferences {
             language: take(&mut map, "language"),
             theme: take(&mut map, "theme").unwrap_or_default(),
             sidebar_collapsed: take(&mut map, "sidebar_collapsed").unwrap_or_default(),
+            motion: take(&mut map, "motion").unwrap_or_default(),
             unknown: map,
         }
     }
@@ -87,6 +102,7 @@ impl Preferences {
         }
         put("theme", serde_json::to_value(self.theme)?);
         put("sidebar_collapsed", Value::Bool(self.sidebar_collapsed));
+        put("motion", serde_json::to_value(self.motion)?);
         let json = serde_json::to_vec_pretty(&map)?;
         write_atomic(&config_dir.join(FILE_NAME), &json)
     }
@@ -154,16 +170,19 @@ mod tests {
     fn every_preference_round_trips() {
         for language in Language::ALL {
             for theme in ThemePreference::ALL {
-                let dir = tempfile::tempdir().unwrap();
-                let prefs = Preferences {
-                    last_workspace: Some(PathBuf::from("/w")),
-                    language: Some(language),
-                    theme,
-                    sidebar_collapsed: true,
-                    ..Default::default()
-                };
-                prefs.save(dir.path()).unwrap();
-                assert_eq!(Preferences::load(dir.path()), prefs);
+                for motion in MotionPreference::ALL {
+                    let dir = tempfile::tempdir().unwrap();
+                    let prefs = Preferences {
+                        last_workspace: Some(PathBuf::from("/w")),
+                        language: Some(language),
+                        theme,
+                        sidebar_collapsed: true,
+                        motion,
+                        ..Default::default()
+                    };
+                    prefs.save(dir.path()).unwrap();
+                    assert_eq!(Preferences::load(dir.path()), prefs);
+                }
             }
         }
     }
@@ -174,6 +193,47 @@ mod tests {
         assert_eq!(prefs.language, None);
         assert_eq!(prefs.theme, ThemePreference::System);
         assert!(!prefs.sidebar_collapsed);
+        assert_eq!(prefs.motion, MotionPreference::System);
+    }
+
+    #[test]
+    fn motion_is_saved_with_its_contract_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = Preferences {
+            motion: MotionPreference::Still,
+            ..Default::default()
+        };
+        prefs.save(dir.path()).unwrap();
+        let saved: Value =
+            serde_json::from_slice(&fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(saved["motion"], "still");
+        assert_eq!(
+            load_str(r#"{"motion": "system"}"#).motion,
+            MotionPreference::System
+        );
+    }
+
+    #[test]
+    fn unknown_motion_uses_the_default_and_keeps_the_rest() {
+        let prefs = load_str(
+            r#"{"last_workspace": "/a", "language": "en", "theme": "dark", "sidebar_collapsed": true, "motion": "wild"}"#,
+        );
+        assert_eq!(prefs.motion, MotionPreference::System);
+        assert_eq!(prefs.last_workspace, Some(PathBuf::from("/a")));
+        assert_eq!(prefs.language, Some(Language::En));
+        assert_eq!(prefs.theme, ThemePreference::Dark);
+        assert!(prefs.sidebar_collapsed);
+        assert_eq!(
+            load_str(r#"{"motion": 4}"#).motion,
+            MotionPreference::System
+        );
+    }
+
+    #[test]
+    fn a_file_with_still_motion_keeps_it_when_another_key_is_bad() {
+        let prefs = load_str(r#"{"motion": "still", "theme": 3}"#);
+        assert_eq!(prefs.motion, MotionPreference::Still);
+        assert_eq!(prefs.theme, ThemePreference::System);
     }
 
     #[test]

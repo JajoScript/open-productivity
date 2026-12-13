@@ -9,7 +9,7 @@ mod week;
 mod workspace;
 
 pub use database::{DatabaseError, get_setting, open_database, set_setting};
-pub use preferences::{Language, Preferences, ThemePreference};
+pub use preferences::{Language, MotionPreference, Preferences, ThemePreference};
 pub use rusqlite::Connection;
 pub use week::{Weekday, first_weekday, set_first_weekday};
 pub use workspace::{Workspace, WorkspaceError};
