@@ -11,10 +11,10 @@ const DAY_START: f32 = 6.;
 const DAY_END: f32 = 24.;
 const DAY_CELL: f32 = 12.;
 /// Columns of both Python drawings; the cell is as wide as the area allows for them.
-const PYTHON_COLUMNS: usize = 51;
+pub const PYTHON_COLUMNS: usize = 51;
 /// Rows of the drawings, counting the empty one the text files leave out at the end, so the
 /// face sits where it was approved.
-const PYTHON_ROWS: usize = 44;
+pub const PYTHON_ROWS: usize = 44;
 /// Where the drawings come from, in a 256 px picture of the face that the light is written
 /// for: the pitch of the squares and the centre of the box around the face.
 const PICTURE_PITCH: f32 = 3.64;
@@ -268,7 +268,9 @@ fn python(dark: bool, width: f32, height: f32, t: f32) -> Vec<Cell> {
     if !(width.is_finite() && height.is_finite()) {
         return Vec::new();
     }
-    let cell = (width.min(height) / PYTHON_COLUMNS as f32).floor();
+    let cell = (width / PYTHON_COLUMNS as f32)
+        .min(height / PYTHON_ROWS as f32)
+        .floor();
     if cell < 1. {
         return Vec::new();
     }
@@ -285,7 +287,7 @@ fn python(dark: bool, width: f32, height: f32, t: f32) -> Vec<Cell> {
             let (nx, ny, nz) = spot.normal;
             let light = (nx * cos * 0.75 + ny * sin * 0.75 + nz * 0.45).clamp(0., 1.);
             let v = match (spot.mark, dark) {
-                (Mark::Level(n), true) => (0.5 + 0.6 * light) * n as f32 / 9.,
+                (Mark::Level(n), true) => (0.62 + 0.45 * light) * n as f32 / 9.,
                 (Mark::Level(n), false) => n as f32 / 9.,
                 (Mark::Skin, _) => 0.40 - 0.36 * light,
             };
@@ -430,8 +432,10 @@ mod tests {
     const DARK: Field = Field::Python { dark: true };
     const LIGHT: Field = Field::Python { dark: false };
 
-    fn python_cell(side: f32) -> f32 {
-        (side / PYTHON_COLUMNS as f32).floor()
+    fn python_cell(width: f32, height: f32) -> f32 {
+        (width / PYTHON_COLUMNS as f32)
+            .min(height / PYTHON_ROWS as f32)
+            .floor()
     }
 
     #[test]
@@ -491,7 +495,7 @@ mod tests {
             let right = cells.iter().map(|c| c.x + c.size).fold(f32::MIN, f32::max);
             // The face is centred in the area to within a cell.
             assert!(
-                (left + right - 900.).abs() <= 2. * python_cell(518.),
+                (left + right - 900.).abs() <= 2. * python_cell(900., 518.),
                 "{left} {right}"
             );
         }
@@ -501,14 +505,14 @@ mod tests {
     fn python_below_one_pixel_per_column_gives_nothing() {
         for field in [DARK, LIGHT] {
             assert!(cells(field, 50.9, 900., 1.).is_empty());
-            assert!(cells(field, 900., 50.9, 1.).is_empty());
+            assert!(cells(field, 900., 43.9, 1.).is_empty());
         }
     }
 
     #[test]
     fn the_light_moves_the_skin_and_leaves_the_lines_of_light_alone() {
         const SIDE: f32 = 518.;
-        let cell = python_cell(SIDE);
+        let cell = python_cell(SIDE, SIDE);
         let offset = (
             ((SIDE - cell * PYTHON_COLUMNS as f32) / 2.).floor(),
             ((SIDE - cell * PYTHON_ROWS as f32) / 2.).floor(),
@@ -555,7 +559,7 @@ mod tests {
             ] {
                 let cell = match field {
                     Field::Day { .. } => DAY_CELL,
-                    Field::Python { .. } => python_cell(f32::min(w, h)),
+                    Field::Python { .. } => python_cell(w, h),
                 };
                 for t in [0., 1.3, 40.] {
                     for c in cells(field, w, h, t) {

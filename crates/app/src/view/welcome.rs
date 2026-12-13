@@ -104,7 +104,8 @@ impl AppView {
             .role(Role::Image)
             .aria_label(text::python_label(l))
             .flex_none()
-            .size(px(lay.face))
+            .w(px(lay.face))
+            .h(px(lay.face_h))
             .child(self.field.clone());
         let logo = show(
             &self.logo,

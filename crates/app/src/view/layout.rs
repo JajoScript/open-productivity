@@ -6,6 +6,7 @@
 //! The rule is the same everywhere: the lettering, the clock and the fields shrink first,
 //! then cells stack, and what still does not fit scrolls. The screens never clip.
 
+use crate::cells::{PYTHON_COLUMNS, PYTHON_ROWS};
 use crate::lettering::{self, CLOCK, LOGO, WORDMARK};
 
 /// The title bar of the window.
@@ -53,6 +54,9 @@ fn body_lines(width: f32, body_px: f32) -> f32 {
     (100. / per_line).ceil().max(2.)
 }
 
+/// Height of the face for each pixel of its width.
+const FACE_RATIO: f32 = PYTHON_ROWS as f32 / PYTHON_COLUMNS as f32;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Welcome {
     /// Logotype and face one over the other instead of side by side.
@@ -66,8 +70,9 @@ pub struct Welcome {
     pub top_h: f32,
     /// Height of the cell with the face.
     pub face_cell_h: f32,
-    /// Side of the face.
+    /// Size of the face, which is wider than tall.
     pub face: f32,
+    pub face_h: f32,
     pub logo_h: f32,
     pub wordmark_h: f32,
     pub body_px: f32,
@@ -118,16 +123,18 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
     let face = if stacked {
         (w - 48.).min(300.)
     } else {
-        (top_h - 48.).min(face_cell_w - 48.)
+        ((top_h - 48.) / FACE_RATIO).min(face_cell_w - 48.)
     }
     .max(120.);
+    let face_h = face * FACE_RATIO;
     Welcome {
         stacked,
         left_w,
         face_cell_w,
         top_h,
-        face_cell_h: if stacked { face + 48. } else { top_h },
+        face_cell_h: if stacked { face_h + 48. } else { top_h },
         face,
+        face_h,
         logo_h: (wordmark_h * LOGO_PER_WORDMARK).round(),
         wordmark_h,
         body_px,
@@ -247,7 +254,9 @@ mod tests {
         assert!(!w.stacked);
         assert_eq!((w.left_w, w.top_h, w.body_px), (640., 540., 22.));
         assert_eq!((w.wordmark_h, w.logo_h), (92., 200.));
-        assert!(w.face <= 518. && w.face > 480., "{}", w.face);
+        // Ten pixels for each of the squares, as it was approved.
+        assert_eq!((w.face / PYTHON_COLUMNS as f32).floor(), 10.);
+        assert!(w.face <= w.face_cell_w - 48. && w.face_h <= w.top_h - 48.);
 
         let h = home(996., 726.);
         assert!(!h.stacked);
