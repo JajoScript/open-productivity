@@ -14,7 +14,13 @@ use open_productivity_core::MotionPreference;
 /// after this call.
 pub fn apply_motion(preference: MotionPreference, cx: &mut App) {
     let preference = match preference {
-        MotionPreference::System => ReduceMotionPreference::System,
+        MotionPreference::System => {
+            // Where the system does not say what it wants (WSL has no portal to ask), going
+            // back to it keeps the flag as it is, which would leave `Still` on for good. A
+            // known answer of the system replaces this one right below.
+            cx.set_reduce_motion(false);
+            ReduceMotionPreference::System
+        }
         MotionPreference::Still => ReduceMotionPreference::Reduce,
     };
     set_reduce_motion_preference(preference, cx);
@@ -46,9 +52,7 @@ mod tests {
             apply_motion(MotionPreference::Still, cx);
             assert!(cx.reduce_motion());
             apply_motion(MotionPreference::System, cx);
-            // With no system reading in tests, the flag is kept; but it is no longer pinned,
-            // so a flag set directly is respected again.
-            cx.set_reduce_motion(false);
+            // Nothing is known of the system in tests, as in WSL: it moves again.
             assert!(!cx.reduce_motion());
             apply_motion(MotionPreference::Still, cx);
             assert!(cx.reduce_motion());

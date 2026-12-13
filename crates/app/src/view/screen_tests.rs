@@ -430,13 +430,15 @@ fn the_motion_option_stops_the_field_and_system_lets_it_go_on(cx: &mut TestAppCo
     // Back to "System": the field goes on from where it was.
     app.open_settings();
     app.click("motion-system");
-    // With no system to ask in a test, say what it would: moving is allowed.
-    app.cx.update(|_, cx| cx.set_reduce_motion(false));
     app.click("nav-home");
     app.frame();
     assert!(app.is_moving());
     app.pass(Duration::from_secs(1));
     assert!(app.seconds() > frozen + 0.5);
+
+    // And it still stops when the window is left.
+    app.cx.deactivate_window();
+    assert!(!app.is_moving(), "moving in a window that is not in use");
 }
 
 #[gpui_kit::test]
