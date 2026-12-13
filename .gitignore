@@ -1,5 +1,14 @@
 # ---- IA
 .claude/
+.agents/
+.impeccable/
+.orchestrate/
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+skills-lock.json
+/DESIGN.md
+/PRODUCT.md
 
 
 # ---- Environment
