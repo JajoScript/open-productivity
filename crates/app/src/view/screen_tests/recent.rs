@@ -123,8 +123,8 @@ fn listed(app: &mut Started) -> Vec<String> {
     app.view.read_with(app.cx, |v, _| {
         v.session
             .recent_workspaces()
-            .into_iter()
-            .map(|r| r.name)
+            .iter()
+            .map(|r| r.name.clone())
             .collect()
     })
 }

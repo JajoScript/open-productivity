@@ -378,7 +378,7 @@ impl AppView {
     /// Takes row `index` off the list of recent ones; the folder is not touched. The focus
     /// goes to the row that takes its place, or the one before, or "Create workspace".
     pub fn forget_recent(&mut self, index: usize, cx: &mut Context<Self>) {
-        let recent = self.session.recent_workspaces();
+        let recent = self.session.recent_workspaces().to_vec();
         let Some(entry) = recent.get(index) else {
             return;
         };

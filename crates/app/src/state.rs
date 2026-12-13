@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
     ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Device, Language,
-    MotionPreference, Preferences, ThemePreference, Version, Weekday, Workspace, WorkspaceError,
-    first_weekday, set_first_weekday, this_device,
+    MotionPreference, Preferences, RecentWorkspace, ThemePreference, Version, Weekday, Workspace,
+    WorkspaceError, first_weekday, set_first_weekday, this_device,
 };
 
 use crate::clock::{Moment, Stamp};
@@ -286,13 +286,6 @@ pub enum OpenKind {
     Last,
 }
 
-/// A workspace that was opened before, as the welcome screen lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Recent {
-    pub name: String,
-    pub path: PathBuf,
-}
-
 /// A workspace being opened in the background.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opening {
@@ -430,15 +423,8 @@ impl Session {
 
     /// The workspaces opened before, the latest first. Nobody checks that the folders are
     /// still there: a network or cloud drive may take long to answer.
-    pub fn recent_workspaces(&self) -> Vec<Recent> {
-        self.prefs
-            .recent_workspaces()
-            .iter()
-            .map(|r| Recent {
-                name: r.name.clone(),
-                path: r.path.clone(),
-            })
-            .collect()
+    pub fn recent_workspaces(&self) -> &[RecentWorkspace] {
+        self.prefs.recent_workspaces()
     }
 
     /// Takes the workspace off the list. Its folder is not touched.
@@ -1110,8 +1096,8 @@ mod tests {
     fn recent(session: &Session) -> Vec<(String, PathBuf)> {
         session
             .recent_workspaces()
-            .into_iter()
-            .map(|r| (r.name, r.path))
+            .iter()
+            .map(|r| (r.name.clone(), r.path.clone()))
             .collect()
     }
 

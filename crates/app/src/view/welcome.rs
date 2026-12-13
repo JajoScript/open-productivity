@@ -282,7 +282,7 @@ impl AppView {
         let l = self.session.language();
         let p = theme::palette(cx);
         let rule = color(p.rule);
-        let rows = recent.into_iter().enumerate().map(|(index, entry)| {
+        let rows = recent.iter().enumerate().map(|(index, entry)| {
             let path = entry.path.display().to_string();
             let (open, forget) = (cx.weak_entity(), cx.weak_entity());
             let focus = focus_to
