@@ -58,11 +58,19 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    /// A new, empty folder `<parent>/<unique name>`.
+    /// A new, empty folder `<parent>/<unique name>`. The name is short: Windows paths are
+    /// limited to 260 characters, and the copies inside already have long names.
     pub fn create(parent: &Path) -> io::Result<Scratch> {
-        let path = parent.join(uuid::Uuid::now_v7().to_string());
-        fs::create_dir_all(&path)?;
-        Ok(Scratch { path })
+        fs::create_dir_all(parent)?;
+        loop {
+            let name = format!("{:08x}", uuid::Uuid::now_v7().as_u128() as u32);
+            let path = parent.join(name);
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Scratch { path }),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     pub fn path(&self) -> &Path {

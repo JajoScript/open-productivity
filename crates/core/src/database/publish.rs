@@ -62,7 +62,7 @@ fn publish_from(
     ws: &Workspace,
     device: &Device,
 ) -> Result<(), DatabaseError> {
-    let copy = scratch.join(format!("{}.db", device.id));
+    let copy = scratch.join("copy.db");
     snapshot(local, &copy)?;
     review_copy(&copy, ws).map_err(|failure| match failure {
         ReviewFailure::Damaged(detail) => DatabaseError::DamagedCopy(detail),
