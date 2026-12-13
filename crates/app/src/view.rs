@@ -304,6 +304,7 @@ impl AppView {
 
     /// What changed is published first: the next workspace may be opened at once.
     fn leave_workspace(&mut self, cx: &mut Context<Self>) {
+        self.publishing.retry_failed();
         self.publish_now(cx);
         self.session.leave();
         cx.notify();
@@ -525,7 +526,7 @@ impl AppView {
     }
 
     fn publish_finished(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
-        self.publishing.finished();
+        self.publishing.finished(result.is_ok());
         match result {
             Ok(()) => self.session.publish_succeeded(),
             Err(detail) => {
@@ -537,13 +538,14 @@ impl AppView {
         self.pump_publish(cx);
     }
 
-    /// The window was asked to close. `true` if it can, now. With something to publish it
-    /// waits for it, at most `CLOSE_WAIT`, and closes by itself: what is left is found
-    /// the next time the workspace is opened.
+    /// The window was asked to close. `true` if it can, now. With something to publish (or
+    /// that failed earlier: one more attempt) it waits for it, at most `CLOSE_WAIT`, and
+    /// closes by itself: what is left is found the next time the workspace is opened.
     pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.closing.is_some() {
             return false;
         }
+        self.publishing.retry_failed();
         self.publish_now(cx);
         if self.publishing.is_idle() {
             return true;

@@ -484,6 +484,88 @@ fn a_folder_that_does_not_answer_does_not_hold_the_window_past_five_seconds(
     assert!(!publication_file(&root));
 }
 
+#[gpui_kit::test]
+fn a_publication_that_failed_is_tried_once_more_when_the_workspace_is_left(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dirs, root) = workspace_on(&tmp, "Mine");
+    let spy = Spy::default();
+    spy.fail.store(true, SeqCst);
+    let mut app = launch(cx, dirs, "es", &spy, BIG);
+    app.change_day(Weekday::Sunday);
+    app.pass(SECOND * 4);
+    assert_eq!(spy.started().len(), 1);
+    assert!(!publication_file(&root));
+
+    // The folder answers again, and nothing changed since: leaving still tries.
+    spy.fail.store(false, SeqCst);
+    app.click("change");
+    app.pass(SECOND);
+    assert_eq!(spy.started().len(), 2);
+    assert!(publication_file(&root));
+    assert!(app.on_welcome());
+}
+
+#[gpui_kit::test]
+fn a_publication_that_failed_is_tried_once_more_when_closing(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dirs, root) = workspace_on(&tmp, "Mine");
+    let spy = Spy::default();
+    spy.fail.store(true, SeqCst);
+    let mut app = launch(cx, dirs, "es", &spy, BIG);
+    app.change_day(Weekday::Sunday);
+    app.pass(SECOND * 4);
+    assert_eq!(spy.started().len(), 1);
+
+    spy.fail.store(false, SeqCst);
+    Spy::set(&spy.publish_ms, SECOND * 2);
+    assert!(!app.request_close(), "waits for the new attempt");
+    assert_eq!(spy.started().len(), 2);
+    app.wait(SECOND * 3);
+    assert_eq!(app.windows_open(), 0);
+    assert!(publication_file(&root));
+}
+
+#[gpui_kit::test]
+fn the_second_attempt_is_the_last_and_closing_waits_at_most_five_seconds(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dirs, _root) = workspace_on(&tmp, "Mine");
+    let spy = Spy::default();
+    spy.fail.store(true, SeqCst);
+    let mut app = launch(cx, dirs, "es", &spy, BIG);
+    app.change_day(Weekday::Sunday);
+    app.pass(SECOND * 4);
+    // Leaving tries again and fails again.
+    app.click("change");
+    app.pass(SECOND);
+    assert_eq!(spy.started().len(), 2);
+    // Closing does not try a third time.
+    assert!(app.request_close());
+    assert_eq!(spy.started().len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_second_attempt_that_does_not_answer_holds_the_window_five_seconds_at_most(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dirs, _root) = workspace_on(&tmp, "Mine");
+    let spy = Spy::default();
+    spy.fail.store(true, SeqCst);
+    let mut app = launch(cx, dirs, "es", &spy, BIG);
+    app.change_day(Weekday::Sunday);
+    app.pass(SECOND * 4);
+    spy.fail.store(false, SeqCst);
+    spy.only_wait.store(true, SeqCst);
+    Spy::set(&spy.publish_ms, SECOND * 3600);
+    assert!(!app.request_close());
+    app.wait(Duration::from_millis(4_900));
+    assert_eq!(app.windows_open(), 1);
+    app.wait(Duration::from_millis(300));
+    assert_eq!(app.windows_open(), 0);
+}
+
 // ---------------------------------------------------------------------------------------
 // Opening
 

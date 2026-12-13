@@ -45,7 +45,15 @@ fn publications_at_the_same_time_never_leave_an_empty_or_damaged_copy() {
     let (data, ws, device) = (a.data.clone(), a.ws.clone(), a.device.clone());
     let published = a.published();
     let stop = AtomicBool::new(false);
+    // Also on a failure, or the reader would keep the scope from ending.
+    struct Stop<'a>(&'a AtomicBool);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
     thread::scope(|scope| {
+        let _stop = Stop(&stop);
         // Whoever looks at the folder meanwhile (another computer) never sees half a copy.
         scope.spawn(|| {
             while !stop.load(Ordering::Relaxed) {
@@ -69,7 +77,6 @@ fn publications_at_the_same_time_never_leave_an_empty_or_damaged_copy() {
             let state = review_copy(&published, &ws).ok().unwrap();
             assert_eq!(state, a.db.state().unwrap());
         }
-        stop.store(true, Ordering::Relaxed);
     });
     let names: Vec<_> = fs::read_dir(a.ws.root.join("data")).unwrap().collect();
     assert_eq!(names.len(), 1, "no temporary file is left");

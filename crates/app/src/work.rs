@@ -173,40 +173,73 @@ impl PublishJob {
 /// application, in the order they were asked for: an old one must not end after a new one.
 /// Two requests for the same workspace that are still waiting are one, since the copy is
 /// made when its turn comes.
+///
+/// A publication that failed is kept to be tried once more when the workspace is left or the
+/// window closes (`retry_failed`), unless a newer one for that workspace was asked for.
 #[derive(Default)]
 pub struct PublishQueue {
-    running: bool,
-    waiting: VecDeque<PublishJob>,
+    running: Option<Running>,
+    waiting: VecDeque<Running>,
+    failed: Vec<PublishJob>,
+}
+
+/// A publication, and whether it is the second attempt.
+struct Running {
+    job: PublishJob,
+    retry: bool,
 }
 
 impl PublishQueue {
     pub fn request(&mut self, job: PublishJob) {
+        // What failed will be published again by this one.
+        self.failed.retain(|f| f.workspace.id != job.workspace.id);
         if self
             .waiting
             .iter()
-            .any(|waiting| waiting.workspace.id == job.workspace.id)
+            .any(|waiting| waiting.job.workspace.id == job.workspace.id)
         {
             return;
         }
-        self.waiting.push_back(job);
+        self.waiting.push_back(Running { job, retry: false });
     }
 
     /// The next job to start, if none is running.
     pub fn next(&mut self) -> Option<PublishJob> {
-        if self.running {
+        if self.running.is_some() {
             return None;
         }
-        let job = self.waiting.pop_front()?;
-        self.running = true;
+        let next = self.waiting.pop_front()?;
+        let job = next.job.clone();
+        self.running = Some(next);
         Some(job)
     }
 
-    pub fn finished(&mut self) {
-        self.running = false;
+    /// The running one ended, well or not. A second attempt that fails is not kept.
+    pub fn finished(&mut self, succeeded: bool) {
+        if let Some(Running { job, retry: false }) = self.running.take()
+            && !succeeded
+        {
+            self.failed.retain(|f| f.workspace.id != job.workspace.id);
+            self.failed.push(job);
+        }
+    }
+
+    /// Asks for one more attempt of every publication that failed.
+    pub fn retry_failed(&mut self) {
+        for job in std::mem::take(&mut self.failed) {
+            let queued = self
+                .waiting
+                .iter()
+                .chain(&self.running)
+                .any(|other| other.job.workspace.id == job.workspace.id);
+            if !queued {
+                self.waiting.push_back(Running { job, retry: true });
+            }
+        }
     }
 
     pub fn is_idle(&self) -> bool {
-        !self.running && self.waiting.is_empty()
+        self.running.is_none() && self.waiting.is_empty()
     }
 }
 
@@ -548,10 +581,10 @@ mod tests {
         // One is running: the next waits.
         assert!(queue.next().is_none());
         assert!(!queue.is_idle());
-        queue.finished();
+        queue.finished(true);
         assert_eq!(queue.next().unwrap().workspace.id, b.workspace.id);
         assert!(queue.next().is_none());
-        queue.finished();
+        queue.finished(true);
         assert!(queue.is_idle());
     }
 
@@ -565,10 +598,55 @@ mod tests {
         queue.request(a.clone());
         queue.request(a.clone());
         assert!(queue.next().is_none());
-        queue.finished();
+        queue.finished(true);
         assert!(queue.next().is_some());
-        queue.finished();
+        queue.finished(true);
         assert!(queue.next().is_none());
         assert!(queue.is_idle());
+    }
+
+    #[test]
+    fn a_failed_publication_is_tried_once_more_and_only_once() {
+        let mut queue = PublishQueue::default();
+        let (_tmp, a) = job_for("a");
+        queue.retry_failed();
+        assert!(queue.is_idle(), "nothing failed, nothing to try");
+
+        queue.request(a.clone());
+        assert!(queue.next().is_some());
+        queue.finished(false);
+        assert!(queue.is_idle());
+        queue.retry_failed();
+        assert!(!queue.is_idle());
+        assert_eq!(queue.next().unwrap().workspace.id, a.workspace.id);
+        // The second attempt fails too: it is not kept for a third.
+        queue.finished(false);
+        queue.retry_failed();
+        assert!(queue.is_idle());
+    }
+
+    #[test]
+    fn a_success_or_a_newer_request_makes_the_failure_no_longer_pending() {
+        let mut queue = PublishQueue::default();
+        let (_tmp, a) = job_for("a");
+        queue.request(a.clone());
+        queue.next().unwrap();
+        queue.finished(false);
+        // A newer request for the workspace takes its place, and succeeds.
+        queue.request(a.clone());
+        queue.next().unwrap();
+        queue.finished(true);
+        queue.retry_failed();
+        assert!(queue.is_idle());
+
+        // A request that is waiting already is the retry: one publication, not two.
+        queue.request(a.clone());
+        queue.next().unwrap();
+        queue.finished(false);
+        queue.retry_failed();
+        queue.request(a.clone());
+        assert!(queue.next().is_some());
+        queue.finished(true);
+        assert!(queue.next().is_none());
     }
 }
