@@ -9,8 +9,10 @@ const DAY_START: f32 = 6.;
 const DAY_END: f32 = 24.;
 const DAY_CELL: f32 = 12.;
 const RING_CELL: f32 = 14.;
-/// Smallest square that gets a hole.
+/// Smallest square, in device pixels, that may get a hole.
 const MIN_HOLE_SIZE: f32 = 5.;
+/// Thinnest frame a square with a hole may have, in device pixels.
+const MIN_FRAME: f32 = 2.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Field {
@@ -38,17 +40,26 @@ pub struct Cell {
     pub tone: Tone,
 }
 
-/// Side of the hole drawn in the middle of a square, or 0 when it has none. Its parity
-/// matches the square's, so the surrounding frame has the same thickness on every side.
+/// Side of the hole in a square of `size` device pixels, or 0 when it is solid. Its parity
+/// matches the square's, so the frame has the same thickness on every side.
+///
+/// A frame thinner than 2 pixels reads as a faint outline, lighter than the smaller solid
+/// squares next to it, so those squares are solid. The hole is also kept small enough that
+/// the ink never goes down as the square grows: `size² - hole² >= (size - 1)²`.
 pub fn hole(size: f32) -> f32 {
     if size < MIN_HOLE_SIZE {
         return 0.;
     }
-    let mut hole = (size * 0.3).round().max(2.);
+    let widest = (size - 2. * MIN_FRAME).min((2. * size - 1.).sqrt().floor());
+    let mut hole = (size * 0.3).round().max(1.).min(widest);
     if (size - hole) % 2. != 0. {
-        hole += 1.;
+        hole = if hole + 1. <= widest {
+            hole + 1.
+        } else {
+            hole - 1.
+        };
     }
-    hole.min(size - 2.)
+    if hole >= 1. { hole } else { 0. }
 }
 
 /// A square ready to paint at a given scale factor. Every value is a whole number of device
@@ -71,14 +82,8 @@ pub fn snap(cell: &Cell, scale: f32) -> Snapped {
     };
     let device = |logical: f32| (logical * scale).round();
     let size = device(cell.size).max(1.);
-    let hole = hole(cell.size);
-    let mut border = 0.;
-    if hole > 0. && size >= 3. {
-        // At least one device pixel of hole must remain.
-        border = device((cell.size - hole) / 2.)
-            .max(1.)
-            .min(((size - 1.) / 2.).floor());
-    }
+    let hole = hole(size);
+    let border = if hole > 0. { (size - hole) / 2. } else { 0. };
     Snapped {
         x: device(cell.x) / scale,
         y: device(cell.y) / scale,
@@ -474,17 +479,77 @@ mod tests {
     }
 
     #[test]
-    fn holes_start_at_five_pixels_and_fit_the_frame() {
+    fn holes_start_at_five_pixels_and_leave_a_frame_of_two() {
         for size in 1..=4 {
             assert_eq!(hole(size as f32), 0.);
         }
-        for size in 5..=13 {
+        for size in 5..=64 {
             let size = size as f32;
             let hole = hole(size);
-            assert!(hole >= 2. && hole <= size - 2., "{size} -> {hole}");
-            assert_eq!((size - hole) % 2., 0., "{size} -> {hole}");
+            if hole > 0. {
+                assert!(
+                    hole <= size - 4.,
+                    "{size} -> {hole}: the frame is under 2 px"
+                );
+                assert_eq!((size - hole) % 2., 0., "{size} -> {hole}");
+            }
         }
-        assert_eq!(hole(5.), 3.);
+        assert_eq!(hole(5.), 1.);
         assert_eq!(hole(10.), 4.);
+        assert_eq!(hole(12.), 4.);
+    }
+
+    fn painted(s: &Snapped, scale: f32) -> f32 {
+        let (size, border) = (s.size * scale, s.border * scale);
+        let inner = if border > 0. { size - 2. * border } else { 0. };
+        size * size - inner * inner
+    }
+
+    #[test]
+    fn ink_never_goes_down_as_the_square_grows() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut last = 0.;
+            for size in 1..=16 {
+                let c = Cell {
+                    x: 0.,
+                    y: 0.,
+                    size: size as f32,
+                    tone: Tone::Next,
+                };
+                let s = snap(&c, scale);
+                let ink = painted(&s, scale);
+                assert!(
+                    ink >= last - 1e-3,
+                    "size {size} @{scale}: {ink} after {last} ({s:?})"
+                );
+                last = ink;
+            }
+        }
+        // And for every size in device pixels, which is what the rule is made of.
+        let mut last = 0.;
+        for size in 1..=200 {
+            let size = size as f32;
+            let ink = size * size - hole(size).powi(2);
+            assert!(ink >= last, "{size}: {ink} after {last}");
+            last = ink;
+        }
+    }
+
+    #[test]
+    fn a_frame_is_never_thinner_than_two_device_pixels() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            for size in 1..=16 {
+                let c = Cell {
+                    x: 0.,
+                    y: 0.,
+                    size: size as f32,
+                    tone: Tone::Next,
+                };
+                let s = snap(&c, scale);
+                if s.border > 0. {
+                    assert!(s.border * scale >= 2. - 1e-3, "{size} @{scale}: {s:?}");
+                }
+            }
+        }
     }
 }
