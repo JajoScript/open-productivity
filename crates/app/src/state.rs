@@ -286,6 +286,13 @@ pub enum OpenKind {
     Last,
 }
 
+/// A workspace that was opened before, as the welcome screen lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recent {
+    pub name: String,
+    pub path: PathBuf,
+}
+
 /// A workspace being opened in the background.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opening {
@@ -418,6 +425,26 @@ impl Session {
             Err(e) => {
                 self.show(Notice::warning(Cause::FirstWeekdayNotSaved(e.to_string())));
             }
+        }
+    }
+
+    /// The workspaces opened before, the latest first. Nobody checks that the folders are
+    /// still there: a network or cloud drive may take long to answer.
+    pub fn recent_workspaces(&self) -> Vec<Recent> {
+        self.prefs
+            .recent_workspaces()
+            .iter()
+            .map(|r| Recent {
+                name: r.name.clone(),
+                path: r.path.clone(),
+            })
+            .collect()
+    }
+
+    /// Takes the workspace off the list. Its folder is not touched.
+    pub fn forget_recent(&mut self, path: &Path) {
+        if self.prefs.forget_recent(path) {
+            self.save_prefs();
         }
     }
 
@@ -625,6 +652,7 @@ impl Session {
             problems,
             publish,
         } = ready;
+        let remembered = self.prefs.remember_recent(&workspace.name, &opening.root);
         self.database = Some(database);
         self.screen = Screen::Workspace(workspace);
         self.section = Section::Home;
@@ -642,6 +670,9 @@ impl Session {
             if let Err(e) = self.prefs.save(&self.dirs.config) {
                 self.show(Notice::warning(Cause::LastWorkspaceNotSaved(e.to_string())));
             }
+        } else if remembered {
+            // Reopening the last one only writes when the list had to change.
+            self.save_prefs();
         }
     }
 
@@ -1074,6 +1105,183 @@ mod tests {
             Preferences::load(&env.dirs.config).last_workspace,
             Some(root)
         );
+    }
+
+    fn recent(session: &Session) -> Vec<(String, PathBuf)> {
+        session
+            .recent_workspaces()
+            .into_iter()
+            .map(|r| (r.name, r.path))
+            .collect()
+    }
+
+    fn saved_recent(env: &Env) -> Vec<(String, PathBuf)> {
+        Preferences::load(&env.dirs.config)
+            .recent_workspaces()
+            .iter()
+            .map(|r| (r.name.clone(), r.path.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn what_is_created_or_opened_goes_first_in_the_list_with_its_name_and_path() {
+        let env = env();
+        let (a, b) = (env.ws_parent.join("A"), env.ws_parent.join("B"));
+        let mut session = Session::start(env.dirs.clone(), None);
+        assert!(recent(&session).is_empty());
+        session.create(&a);
+        session.create(&b);
+        let expected = vec![("B".to_string(), b.clone()), ("A".to_string(), a.clone())];
+        assert_eq!(recent(&session), expected);
+        assert_eq!(saved_recent(&env), expected);
+        session.open(&a);
+        assert_eq!(
+            recent(&session),
+            vec![("A".to_string(), a), ("B".to_string(), b)]
+        );
+    }
+
+    #[test]
+    fn only_the_five_latest_are_kept() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        for n in 0..7 {
+            session.create(&env.ws_parent.join(format!("W{n}")));
+        }
+        let names: Vec<_> = recent(&session).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["W6", "W5", "W4", "W3", "W2"]);
+        assert_eq!(saved_recent(&env).len(), 5);
+    }
+
+    #[test]
+    fn a_workspace_that_failed_to_open_or_create_is_not_listed() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.open(&env.ws_parent.join("missing"));
+        let plain = env.ws_parent.join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        session.open(&plain);
+        assert!(recent(&session).is_empty());
+        assert!(saved_recent(&env).is_empty());
+    }
+
+    #[test]
+    fn a_failed_open_leaves_the_list_as_it_was_and_the_row_stays_when_the_folder_is_gone() {
+        let env = env();
+        let (a, b) = (env.ws_parent.join("A"), env.ws_parent.join("B"));
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.create(&a);
+        session.create(&b);
+        session.leave();
+        fs::remove_dir_all(&a).unwrap();
+        // The list is not checked against the disk when it is shown.
+        assert_eq!(recent(&session).len(), 2);
+        session.open(&a);
+        assert!(matches!(session.screen, Screen::Welcome));
+        assert!(error_text(&session).contains(&a.display().to_string()));
+        assert_eq!(recent(&session).len(), 2);
+        assert_eq!(saved_recent(&env).len(), 2);
+    }
+
+    #[test]
+    fn taking_one_off_the_list_saves_it_and_leaves_the_folder_alone() {
+        let env = env();
+        let (a, b) = (env.ws_parent.join("A"), env.ws_parent.join("B"));
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.create(&a);
+        session.create(&b);
+        session.leave();
+        session.forget_recent(&a);
+        assert_eq!(recent(&session), vec![("B".to_string(), b)]);
+        assert_eq!(saved_recent(&env).len(), 1);
+        assert!(a.join("workspace.json").exists());
+        // What is not there changes nothing.
+        session.forget_recent(&a);
+        assert_eq!(recent(&session).len(), 1);
+        assert!(session.notice().is_none());
+        // It can be opened and listed again.
+        session.open(&a);
+        assert_eq!(recent(&session).len(), 2);
+    }
+
+    #[test]
+    fn a_file_from_before_the_list_shows_the_last_workspace_once_it_is_open() {
+        let env = env();
+        let root = env.ws_parent.join("Old");
+        Session::start(env.dirs.clone(), None).create(&root);
+        // The file as an earlier version wrote it: no list.
+        fs::write(
+            env.dirs.config.join("preferences.json"),
+            format!(r#"{{"last_workspace": {:?}}}"#, root.display().to_string()),
+        )
+        .unwrap();
+        let session = Session::new(env.dirs.clone(), None);
+        assert!(recent(&session).is_empty());
+        let mut session = Session::start(env.dirs.clone(), None);
+        assert_eq!(open_name(&session), Some("Old"));
+        assert_eq!(recent(&session), vec![("Old".to_string(), root.clone())]);
+        assert_eq!(saved_recent(&env), vec![("Old".to_string(), root)]);
+        session.leave();
+        assert_eq!(recent(&session).len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_entry_in_the_file_does_not_cost_the_rest() {
+        let env = env();
+        let root = env.ws_parent.join("Good");
+        Session::start(env.dirs.clone(), None).create(&root);
+        let file = env.dirs.config.join("preferences.json");
+        let path = root.display().to_string();
+        fs::write(
+            &file,
+            format!(
+                r#"{{"future": true, "recent_workspaces": [{{"name": 5}}, {{"name": "Good", "path": {path:?}}}]}}"#
+            ),
+        )
+        .unwrap();
+
+        let mut session = Session::new(env.dirs.clone(), None);
+        assert_eq!(recent(&session), vec![("Good".to_string(), root)]);
+        session.set_theme(ThemePreference::Dark);
+        let after = fs::read_to_string(&file).unwrap();
+        assert!(after.contains(r#""future": true"#), "{after}");
+        assert!(
+            after.contains("Good") && !after.contains(r#""name": 5"#),
+            "{after}"
+        );
+    }
+
+    #[test]
+    fn a_workspace_waiting_for_a_choice_is_listed_only_once_a_version_is_chosen() {
+        let env = env();
+        let (_a, _b, root) = diverged(env.base());
+        // A computer that never had it is asked about both versions.
+        let mut at_a = session_on(&machine(env.base(), "c"));
+        at_a.open(&root);
+        assert!(matches!(at_a.screen, Screen::Conflict(_)));
+        assert!(recent(&at_a).is_empty());
+        at_a.cancel_conflict();
+        assert!(recent(&at_a).is_empty());
+        at_a.open(&root);
+        at_a.choose(0);
+        assert_eq!(recent(&at_a).len(), 1);
+        assert_eq!(recent(&at_a)[0].1, root);
+    }
+
+    #[test]
+    fn a_failure_saving_the_list_applies_the_change_and_warns() {
+        let env = env();
+        let a = env.ws_parent.join("A");
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.create(&a);
+        session.leave();
+        fs::remove_dir_all(&env.dirs.config).unwrap();
+        fs::write(&env.dirs.config, "in the way").unwrap();
+        session.forget_recent(&a);
+        assert!(recent(&session).is_empty());
+        let notice = session.notice().expect("a warning");
+        assert_eq!(notice.kind, NoticeKind::Warning);
+        assert!(notice.text(Language::Es).contains("no se pudo guardar"));
     }
 
     #[test]
