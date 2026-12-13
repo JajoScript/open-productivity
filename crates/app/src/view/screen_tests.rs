@@ -945,3 +945,181 @@ fn the_settings_grid_fills_what_the_rows_leave(cx: &mut TestAppContext) {
         assert!((f32::from(grid.bottom()) - 1800.).abs() < 1., "{grid:?}");
     });
 }
+
+// ---------------------------------------------------------------------------------------
+// Corrections after using the application on Windows
+
+/// What a screen reader is given, as the platform sees it.
+fn a11y_tree(app: &mut Started) -> String {
+    app.cx
+        .update(|window, _| window.debug_a11y_tree_json().unwrap_or_default())
+}
+
+fn assert_in_tree(tree: &str, names: &[&str], what: &str) {
+    for name in names {
+        assert!(
+            tree.contains(name),
+            "{what}: the tree lacks {name:?}\n{tree}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_finds_every_panel_however_much_the_field_moves(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = start(cx, &tmp, "es", Some("Mine"), window_size_of(BIG));
+    app.cx.simulate_accessibility_activation();
+    app.cx.run_until_parked();
+    for _ in 0..6 {
+        app.pass(Duration::from_millis(84));
+    }
+    let l = Language::Es;
+    assert_in_tree(
+        &a11y_tree(&mut app),
+        &[
+            text::nav_home(l),
+            text::nav_settings(l),
+            text::sidebar_collapse(l),
+            "10:42",
+        ],
+        "Home",
+    );
+
+    app.click("change");
+    app.cx.simulate_accessibility_activation();
+    for _ in 0..6 {
+        app.pass(Duration::from_millis(84));
+    }
+    assert_in_tree(
+        &a11y_tree(&mut app),
+        &[text::welcome_title(l), text::ring_label(l)],
+        "welcome",
+    );
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_that_arrives_with_the_motion_stopped_finds_everything(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut prefs = open_productivity_core::Preferences::default();
+    prefs.motion = MotionPreference::Still;
+    std::fs::create_dir_all(tmp.path().join("config")).unwrap();
+    prefs.save(&tmp.path().join("config")).unwrap();
+    let mut app = start(cx, &tmp, "en-US", Some("Mine"), window_size_of(BIG));
+    assert!(!app.is_moving());
+    app.cx.simulate_accessibility_activation();
+    app.cx.run_until_parked();
+    app.frame();
+    let l = Language::En;
+    assert_in_tree(
+        &a11y_tree(&mut app),
+        &[
+            text::nav_home(l),
+            text::nav_settings(l),
+            text::sidebar_collapse(l),
+            "10:42",
+        ],
+        "Home, still",
+    );
+}
+
+#[gpui_kit::test]
+fn the_workspace_cell_starts_under_the_top_row_and_the_grid_fills_the_rest(
+    cx: &mut TestAppContext,
+) {
+    for window in [BIG, MEDIUM, SMALL] {
+        for collapsed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut app = start(cx, &tmp, "es", Some("Mine"), window_size_of(window));
+            app.view
+                .update(app.cx, |v, cx| v.set_sidebar_collapsed(collapsed, cx));
+            app.frame();
+            let (w, h) = layout::content(window.0, window.1, collapsed);
+            let lay = layout::home(w, h);
+            let what = format!("{window:?} collapsed={collapsed}");
+            app.cx.update(|win, _| {
+                let info = win.find("workspace").bounds();
+                let grid = win.find("home-grid").bounds();
+                let left = f32::from(info.left());
+                let top_row_bottom = layout::TITLE_BAR + lay.top_h + 1.;
+                // Right under the line of the top row, from the sidebar to the cell's width.
+                assert!(
+                    (f32::from(info.top()) - top_row_bottom).abs() < 1.,
+                    "{what}: {info:?} vs {top_row_bottom}"
+                );
+                assert!((left - layout::nav_width(collapsed)).abs() < 1., "{what}");
+                match lay.info_w {
+                    Some(width) => {
+                        assert!((f32::from(info.size.width) - width).abs() < 1., "{what}");
+                        // The grid is beside it, to the right edge, as tall as the cell.
+                        assert!((f32::from(grid.left()) - f32::from(info.right())).abs() < 1.);
+                        assert!((f32::from(grid.top()) - f32::from(info.top())).abs() < 1.);
+                        assert!((f32::from(grid.bottom()) - f32::from(info.bottom())).abs() < 1.);
+                    }
+                    None => {
+                        assert!((f32::from(grid.top()) - f32::from(info.bottom())).abs() < 1.);
+                        assert!((f32::from(grid.left()) - left).abs() < 1., "{what}");
+                    }
+                }
+                assert!(
+                    (f32::from(grid.right()) - window.0).abs() < 1.,
+                    "{what}: {grid:?}"
+                );
+                // Where nothing scrolls, the cells go down to the bottom edge.
+                if window.1 >= 600. {
+                    assert!(
+                        (f32::from(grid.bottom()) - window.1).abs() < 1.,
+                        "{what}: {grid:?}"
+                    );
+                    assert!(
+                        (f32::from(info.bottom()) - window.1).abs() < 1. || lay.info_w.is_none(),
+                        "{what}: {info:?}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn both_welcome_actions_show_whole_in_the_small_windows(cx: &mut TestAppContext) {
+    for locale in ["es", "en-US"] {
+        for window in [MEDIUM, SMALL, BIG] {
+            let tmp = tempfile::tempdir().unwrap();
+            let app = start(cx, &tmp, locale, None, window_size_of(window));
+            app.cx.update(|win, _| {
+                let create = win.find("create").bounds();
+                let open = win.find("open").bounds();
+                let what = format!("{locale} {window:?}");
+                for b in [create, open] {
+                    assert!(
+                        b.left() >= px(0.) && b.right() <= px(window.0),
+                        "{what}: {b:?}"
+                    );
+                    assert!(
+                        b.top() >= px(0.) && b.bottom() <= px(window.1),
+                        "{what}: {b:?}"
+                    );
+                    assert!(b.size.width >= px(200.), "{what}: {b:?}");
+                }
+                assert!(!overlaps(create, open), "{what}");
+                if window != BIG {
+                    // Side by side where they fit.
+                    assert!(
+                        (f32::from(create.top()) - f32::from(open.top())).abs() < 1.,
+                        "{what}"
+                    );
+                }
+                // The logotype and the sentence keep inside what is over the actions.
+                let body = win.find("welcome-body").bounds();
+                assert!(
+                    body.bottom() <= create.top(),
+                    "{what}: {body:?} over {create:?}"
+                );
+                assert!(
+                    win.find("logo").bounds().top() >= px(layout::TITLE_BAR),
+                    "{what}"
+                );
+            });
+        }
+    }
+}

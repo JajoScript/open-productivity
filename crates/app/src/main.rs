@@ -6,6 +6,7 @@
     windows_subsystem = "windows"
 )]
 
+mod assets;
 mod cells;
 mod clock;
 mod fonts;
@@ -32,7 +33,7 @@ fn main() {
     };
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             view::bind_keys(cx);

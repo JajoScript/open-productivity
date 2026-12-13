@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, StyleRefinement, WeakEntity, Window};
+use gpui_kit::{AnyElement, App, Context, Entity, StyleRefinement, WeakEntity, Window, div};
 
 use super::AppView;
 
@@ -45,7 +45,6 @@ impl<P: PartialEq + 'static> Panel<P> {
 
     /// How many times the panel was built. Shared, so a test can read it from outside.
     #[cfg(test)]
-    #[cfg(test)]
     pub fn render_counter(&self) -> Rc<Cell<u64>> {
         self.renders.clone()
     }
@@ -59,6 +58,20 @@ impl<P: 'static> Render for Panel<P> {
 }
 
 /// The panel in its place. `style` gives it its size.
-pub fn show<P: 'static>(panel: &Entity<Panel<P>>, style: StyleRefinement) -> impl IntoElement {
-    panel.clone().cached(style)
+///
+/// With a screen reader connected the panel is not cached: a cached view is replayed
+/// without the nodes it gave the accessibility tree, and the sidebar, the logotype and the
+/// clock would vanish from it. The size is the same either way.
+pub fn show<P: 'static>(
+    panel: &Entity<Panel<P>>,
+    style: StyleRefinement,
+    window: &Window,
+) -> AnyElement {
+    if window.is_a11y_active() {
+        let mut frame = div();
+        *frame.style() = style;
+        frame.child(panel.clone()).into_any_element()
+    } else {
+        panel.clone().cached(style).into_any_element()
+    }
 }

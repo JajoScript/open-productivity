@@ -147,6 +147,8 @@ impl AppView {
                     logo_h: 0.,
                     wordmark_h: 0.,
                     body_px: 0.,
+                    pad_top: 0.,
+                    pad_bottom: 0.,
                 },
                 view.clone(),
                 welcome::build_logo,
@@ -437,6 +439,8 @@ impl Render for AppView {
                             logo_h: lay.logo_h,
                             wordmark_h: lay.wordmark_h,
                             body_px: lay.body_px,
+                            pad_top: lay.pad_top,
+                            pad_bottom: lay.pad_bottom,
                         },
                         cx,
                     )
@@ -445,6 +449,7 @@ impl Render for AppView {
                 parts::fill_space(self.welcome_screen(
                     window_w,
                     (window_h - layout::TITLE_BAR).max(0.),
+                    window,
                     cx,
                 ))
                 .into_any_element()
@@ -480,7 +485,7 @@ impl Render for AppView {
                                 cx,
                             )
                         });
-                        self.home_screen(w, h, &name, &root, cx)
+                        self.home_screen(w, h, &name, &root, window, cx)
                     }
                     Section::Settings => {
                         self.drive_field(None, window, cx);
@@ -508,6 +513,7 @@ impl Render for AppView {
                             .w(px(layout::nav_width(collapsed)))
                             .h_full()
                             .flex_none(),
+                        window,
                     ))
                     .child(
                         div()

@@ -25,6 +25,8 @@ pub struct LogoProps {
     pub logo_h: f32,
     pub wordmark_h: f32,
     pub body_px: f32,
+    pub pad_top: f32,
+    pub pad_bottom: f32,
 }
 
 pub fn build_logo(
@@ -40,8 +42,8 @@ pub fn build_logo(
         .size_full()
         .v_flex()
         .justify_between()
-        .pt(px(56.))
-        .pb(px(40.))
+        .pt(px(props.pad_top))
+        .pb(px(props.pad_bottom))
         .pl(px(48.))
         .pr(px(24.))
         .child(
@@ -53,20 +55,20 @@ pub fn build_logo(
                 .aria_label(text::welcome_title(l))
                 .v_flex()
                 .gap(px((props.wordmark_h * 34. / 92.).round()))
-                .children(Lettering::new(
+                .child(div().id("logo-open").children(Lettering::new(
                     "open",
                     lettering::LOGO,
                     px(props.logo_h),
                     ink,
                     "open",
-                ))
-                .children(Lettering::new(
+                )))
+                .child(div().id("logo-wordmark").children(Lettering::new(
                     "productivity",
                     lettering::WORDMARK,
                     px(props.wordmark_h),
                     ink,
                     "productivity",
-                )),
+                ))),
         )
         .child(
             div()
@@ -83,12 +85,18 @@ pub fn build_logo(
 
 impl AppView {
     /// `w` × `h` is the area under the title bar.
-    pub(super) fn welcome_screen(&self, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn welcome_screen(
+        &self,
+        w: f32,
+        h: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let l = self.session.language();
         let p = theme::palette(cx);
         let rule = color(p.rule);
         let lay = layout::welcome(w, h);
-        let actions_h = if h >= 600. { 186. } else { 150. };
+        let actions_h = lay.actions_h;
 
         let ring = div()
             .id("ring")
@@ -104,6 +112,7 @@ impl AppView {
                 .w(px(lay.left_w))
                 .h(px(lay.top_h))
                 .flex_none(),
+            window,
         );
         let ring_cell = div()
             .flex_none()
@@ -155,11 +164,15 @@ impl AppView {
             .gap(px(14.))
             .px(px(48.))
             .pt(px((actions_h - ACTION_HEIGHT) / 2.))
-            .pb(px(24.))
+            .pb(px(if lay.compact {
+                (actions_h - ACTION_HEIGHT) / 2.
+            } else {
+                24.
+            }))
             .min_h(px(actions_h))
             .bg(color(p.sheet))
             .map(|this| {
-                if lay.stacked {
+                if lay.stacked || lay.compact {
                     this.w_full()
                 } else {
                     this.w(px(lay.left_w))
@@ -183,13 +196,16 @@ impl AppView {
         // above moves when they appear.
         let notice = self.session.notice.as_ref().map(|n| notice(n, l, p));
         let field = self.manual.map(|create| self.path_entry(create, cx));
+        let has_side = notice.is_some() || field.is_some();
         let side = grid_cell(p)
             .id("welcome-side")
             .test_support()
             .flex_1()
             .min_w_0()
-            .when(lay.stacked, |this| this.border_t_1().min_h(px(96.)))
-            .when(!lay.stacked, |this| this.border_l_1())
+            .when(lay.stacked || lay.compact, |this| {
+                this.border_t_1().min_h(px(96.))
+            })
+            .when(!(lay.stacked || lay.compact), |this| this.border_l_1())
             .border_color(rule)
             .child(
                 div()
@@ -203,7 +219,7 @@ impl AppView {
         let bottom = div()
             .flex_1()
             .map(|this| {
-                if lay.stacked {
+                if lay.stacked || lay.compact {
                     this.v_flex()
                 } else {
                     this.h_flex()
@@ -211,7 +227,9 @@ impl AppView {
             })
             .items_stretch()
             .child(actions)
-            .child(side);
+            // A low window has no room beside the actions: the cell comes below them, and
+            // only when it has something to show.
+            .when(has_side || !lay.compact, |this| this.child(side));
 
         scrolling(
             "welcome",

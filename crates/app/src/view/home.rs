@@ -127,6 +127,7 @@ impl AppView {
         h: f32,
         name: &str,
         root: &std::path::Path,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let l = self.session.language();
@@ -140,6 +141,7 @@ impl AppView {
                 .w(px(lay.clock_w))
                 .h(px(lay.clock_cell_h))
                 .flex_none(),
+            window,
         );
         let field = div()
             .id("day-field")
@@ -156,6 +158,7 @@ impl AppView {
                 .w(px(lay.field_w))
                 .h(px(AXIS_HEIGHT + 1.))
                 .flex_none(),
+            window,
         );
         let top = div()
             .flex_none()
@@ -218,14 +221,23 @@ impl AppView {
                     },
                 ),
             ));
-        let rest = grid_cell(p).flex_1().min_w_0().min_h(px(24.));
-        let below = div().flex_1().map(|this| {
-            if lay.info_w.is_some() {
-                this.h_flex().child(info).child(rest)
-            } else {
-                this.v_flex().child(info).child(rest)
-            }
-        });
+        let rest = grid_cell(p)
+            .id("home-grid")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(24.));
+        let below = div()
+            .flex_1()
+            .map(|this| {
+                if lay.info_w.is_some() {
+                    this.h_flex().child(info).child(rest)
+                } else {
+                    this.v_flex().child(info).child(rest)
+                }
+            })
+            // After `h_flex`, which centers.
+            .items_stretch();
 
         scrolling("home", div().v_flex().min_h_full().child(top).child(below)).into_any_element()
     }

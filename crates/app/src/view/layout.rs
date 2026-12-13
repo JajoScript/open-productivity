@@ -71,13 +71,34 @@ pub struct Welcome {
     pub logo_h: f32,
     pub wordmark_h: f32,
     pub body_px: f32,
+    /// Low window: the two actions go side by side across the whole width, in a shorter
+    /// row, so they are seen without scrolling.
+    pub compact: bool,
+    /// Height of the row with the actions.
+    pub actions_h: f32,
+    /// Room over and under the logotype cell's content.
+    pub pad_top: f32,
+    pub pad_bottom: f32,
 }
 
 /// `w` × `h` is the area under the title bar.
 pub fn welcome(w: f32, h: f32) -> Welcome {
     let stacked = w < 720.;
-    let actions_h = if h >= 600. { 186. } else { 150. };
-    let top_h = (h - actions_h).max(330.);
+    let compact = !stacked && h < 640.;
+    let actions_h = if compact {
+        94.
+    } else if h >= 600. {
+        186.
+    } else {
+        150.
+    };
+    // The line under the top row takes a pixel of the compact window's height.
+    let top_h = if compact {
+        (h - actions_h - 1.).max(200.)
+    } else {
+        (h - actions_h).max(330.)
+    };
+    let (pad_top, pad_bottom) = if compact { (28., 24.) } else { (56., 40.) };
     let left_w = if stacked { w } else { (w * 0.5333).round() };
     let ring_cell_w = if stacked { w } else { w - left_w };
     let body_px = if w >= 1000. { 22. } else { 18. };
@@ -86,7 +107,7 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
     // for the sentence at its widest translation.
     let avail_w = (left_w - 72.).max(0.);
     let text_h = body_lines(avail_w, body_px) * body_px * 1.32;
-    let avail_h = (top_h - 96. - text_h - 24.).max(0.);
+    let avail_h = (top_h - pad_top - pad_bottom - text_h - 24.).max(0.);
     let widest = (logo_ratio() * LOGO_PER_WORDMARK).max(wordmark_ratio());
     let tall = LOGO_PER_WORDMARK + WORDMARK_GAP + 1.;
     let wordmark_h = (avail_w / widest)
@@ -110,6 +131,10 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
         logo_h: (wordmark_h * LOGO_PER_WORDMARK).round(),
         wordmark_h,
         body_px,
+        compact,
+        actions_h,
+        pad_top,
+        pad_bottom,
     }
 }
 

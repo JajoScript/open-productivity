@@ -132,7 +132,7 @@ pub fn build(
                     NavItem::new(
                         "nav-home",
                         text::nav_home(l),
-                        IconName::LayoutDashboard,
+                        gpui_kit::assets::IconName::House,
                         props.section == Section::Home,
                         collapsed,
                     )

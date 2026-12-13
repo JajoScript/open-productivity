@@ -191,8 +191,11 @@ impl RenderOnce for Action {
             .px(px(20.))
             .gap(px(12.))
             .justify_between()
-            .border_1()
-            .border_color(colors.border)
+            // The primary action has no border: one in the color of the fill would outline
+            // the corner that is cut away.
+            .when(self.kind != Kind::Primary || self.disabled, |this| {
+                this.border_1().border_color(colors.border)
+            })
             .bg(colors.fill)
             .text_color(colors.text)
             .text_size(px(16.))
@@ -372,7 +375,7 @@ pub fn segmented(
 pub struct NavItem {
     id: ElementId,
     label: SharedString,
-    icon: IconName,
+    icon: Icon,
     active: bool,
     collapsed: bool,
     on_press: Option<OnPress>,
@@ -382,14 +385,14 @@ impl NavItem {
     pub fn new(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
-        icon: IconName,
+        icon: impl Into<Icon>,
         active: bool,
         collapsed: bool,
     ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
-            icon,
+            icon: icon.into(),
             active,
             collapsed,
             on_press: None,
@@ -442,7 +445,7 @@ impl RenderOnce for NavItem {
                         .hover(|style| style.bg(hover))
                 }
             })
-            .child(Icon::new(self.icon).size(px(18.)).flex_none())
+            .child(self.icon.size(px(18.)).flex_none())
             .when(!collapsed, |this| {
                 this.child(div().min_w_0().overflow_hidden().child(self.label))
             })
