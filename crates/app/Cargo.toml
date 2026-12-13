@@ -25,3 +25,7 @@ unsafe_code = "forbid"
 [[example]]
 name = "drag_and_drop"
 test = true
+
+[[example]]
+name = "cell_field"
+test = true
