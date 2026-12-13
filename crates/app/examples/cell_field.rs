@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Cell field example, to look at it and to measure what it costs. Run it with
-//! `cargo run --release -p open-productivity-app --example cell_field -- [day|ring] [--still] [--dark] [--fps N]`.
+//! `cargo run --release -p open-productivity-app --example cell_field -- [day|ring] [--still] [--dark] [--fps N] [--fill]`.
 //! Closing the window ends the program and prints how many frames the field painted.
 
 #![cfg_attr(
@@ -39,6 +39,8 @@ struct Options {
     still: bool,
     dark: bool,
     fps: f32,
+    /// Fill the free space instead of the size of the design.
+    fill: bool,
 }
 
 impl Options {
@@ -48,6 +50,7 @@ impl Options {
             still: false,
             dark: false,
             fps: DEFAULT_FPS,
+            fill: false,
         };
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -56,6 +59,7 @@ impl Options {
                 "ring" => options.field = Field::Ring,
                 "--still" => options.still = true,
                 "--dark" => options.dark = true,
+                "--fill" => options.fill = true,
                 "--fps" => match args.next().and_then(|n| n.parse::<f32>().ok()) {
                     Some(fps) if fps > 0. => options.fps = fps,
                     _ => usage("--fps needs a number above 0"),
@@ -69,7 +73,7 @@ impl Options {
 
 fn usage(problem: &str) -> ! {
     eprintln!("cell field: {problem}");
-    eprintln!("usage: cell_field [day|ring] [--still] [--dark] [--fps N]");
+    eprintln!("usage: cell_field [day|ring] [--still] [--dark] [--fps N] [--fill]");
     std::process::exit(2);
 }
 
@@ -133,6 +137,8 @@ struct Example {
     content: Entity<Content>,
     field: Entity<CellField>,
     paper: Hsla,
+    /// Size of the field, or `None` to fill the free space.
+    field_size: Option<(f32, f32)>,
 }
 
 impl Render for Example {
@@ -146,7 +152,10 @@ impl Render for Example {
                     .clone()
                     .cached(StyleRefinement::default().w(px(420.)).h_full()),
             )
-            .child(div().flex_1().h_full().child(self.field.clone()))
+            .child(match self.field_size {
+                Some((w, h)) => div().w(px(w)).h(px(h)).child(self.field.clone()),
+                None => div().flex_1().h_full().child(self.field.clone()),
+            })
     }
 }
 
@@ -200,8 +209,14 @@ fn main() {
                 let palette = Palette::new(options.dark);
                 gpui_kit::open_window(window, cx, move |window, cx| {
                     let field = cx.new(|cx| {
-                        CellField::new(options.field, palette.tones, options.still, window, cx)
-                            .with_fps(options.fps)
+                        CellField::new(
+                            options.field,
+                            palette.tones,
+                            options.still,
+                            options.fps,
+                            window,
+                            cx,
+                        )
                     });
                     painted.set(Some(field.read(cx).paint_counter()));
                     let content = cx.new(|_| Content {
@@ -212,6 +227,10 @@ fn main() {
                         content,
                         field,
                         paper: palette.paper,
+                        field_size: (!options.fill).then_some(match options.field {
+                            Field::Day { .. } => (696., 215.),
+                            Field::Ring => (518., 518.),
+                        }),
                     })
                 })
                 .detach_and_log_err(cx);
@@ -235,7 +254,9 @@ mod tests {
         let renders: Rc<Counter<u32>> = Rc::default();
         let mut painted = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let field = cx.new(|cx| CellField::new(Field::Ring, palette.tones, false, window, cx));
+            let field = cx.new(|cx| {
+                CellField::new(Field::Ring, palette.tones, false, DEFAULT_FPS, window, cx)
+            });
             painted = Some(field.read(cx).paint_counter());
             let content = cx.new(|_| Content {
                 ink: palette.ink,
@@ -246,6 +267,7 @@ mod tests {
                     content,
                     field,
                     paper: palette.paper,
+                    field_size: Some((518., 518.)),
                 }),
                 window,
                 cx,

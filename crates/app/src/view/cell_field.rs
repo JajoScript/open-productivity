@@ -11,7 +11,7 @@ use gpui_kit::{
     Subscription, Task, Window, canvas, point, px, quad, size,
 };
 
-use crate::cells::{Cell, Field, Tone, cells, hole};
+use crate::cells::{Cell, Field, Tone, cells, snap};
 
 /// Frames per second unless asked otherwise.
 pub const DEFAULT_FPS: f32 = 12.;
@@ -53,6 +53,8 @@ pub struct CellField {
     /// The running timer. Present only while the field moves: no timer, no redraws.
     ticker: Option<Task<()>>,
     painted: Rc<Counter<u64>>,
+    #[cfg(test)]
+    ticks: u32,
     _activation: Subscription,
 }
 
@@ -61,31 +63,32 @@ impl CellField {
         field: Field,
         tones: Tones,
         still: bool,
+        fps: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let fps = if fps.is_finite() && fps > 0. {
+            fps
+        } else {
+            DEFAULT_FPS
+        };
         let mut this = Self {
             field,
             tones,
-            interval: Duration::from_secs_f32(1. / DEFAULT_FPS),
+            // Set before `sync` starts the timer with it.
+            interval: Duration::from_secs_f32(1. / fps),
             still,
             seconds: STILL_SECONDS,
             last_tick: None,
             ticker: None,
             painted: Rc::default(),
+            #[cfg(test)]
+            ticks: 0,
             _activation: cx
                 .observe_window_activation(window, |this, window, cx| this.sync(window, cx)),
         };
         this.sync(window, cx);
         this
-    }
-
-    /// Sets the frame rate. Takes effect the next time the field starts moving.
-    pub fn with_fps(mut self, fps: f32) -> Self {
-        if fps.is_finite() && fps > 0. {
-            self.interval = Duration::from_secs_f32(1. / fps);
-        }
-        self
     }
 
     pub fn set_still(&mut self, still: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -165,6 +168,10 @@ impl CellField {
             .min(MAX_STEP);
         self.last_tick = Some(now);
         self.seconds += elapsed.as_secs_f32();
+        #[cfg(test)]
+        {
+            self.ticks += 1;
+        }
         cx.notify();
         true
     }
@@ -176,12 +183,14 @@ impl CellField {
 }
 
 fn paint_cell(origin: Bounds<Pixels>, cell: &Cell, color: Hsla, window: &mut Window) {
+    // GPUI rounds each edge and each border to device pixels on its own, which at a scale like
+    // 125 % gives neighbouring squares different holes. Hand it values that need no rounding.
+    let snapped = snap(cell, window.scale_factor());
     let bounds = Bounds {
-        origin: origin.origin + point(px(cell.x), px(cell.y)),
-        size: size(px(cell.size), px(cell.size)),
+        origin: origin.origin + point(px(snapped.x), px(snapped.y)),
+        size: size(px(snapped.size), px(snapped.size)),
     };
-    let hole = hole(cell.size);
-    if hole == 0. {
+    if snapped.border == 0. {
         window.paint_quad(quad(
             bounds,
             px(0.),
@@ -199,7 +208,7 @@ fn paint_cell(origin: Bounds<Pixels>, cell: &Cell, color: Hsla, window: &mut Win
             bounds,
             px(0.),
             Hsla::transparent_black(),
-            px((cell.size - hole) / 2.),
+            px(snapped.border),
             color,
             BorderStyle::Solid,
         ));
@@ -242,10 +251,18 @@ mod tests {
 
     /// A window with a field in it, active, and one frame drawn.
     fn open(still: bool, cx: &mut TestAppContext) -> (Entity<CellField>, &mut VisualTestContext) {
+        open_at(still, DEFAULT_FPS, cx)
+    }
+
+    fn open_at(
+        still: bool,
+        fps: f32,
+        cx: &mut TestAppContext,
+    ) -> (Entity<CellField>, &mut VisualTestContext) {
         cx.update(gpui_kit::init);
         let mut field = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| CellField::new(Field::Ring, tones(), still, window, cx));
+            let view = cx.new(|cx| CellField::new(Field::Ring, tones(), still, fps, window, cx));
             field = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -278,6 +295,21 @@ mod tests {
         run(cx, Duration::from_secs(1));
         let after = seconds(&field, cx);
         assert!((after - before - 1.).abs() < 0.2, "{before} -> {after}");
+    }
+
+    /// How many ticks the field runs over `time`.
+    fn ticks_in(fps: f32, time: Duration, cx: &mut TestAppContext) -> u32 {
+        let (field, cx) = open_at(false, fps, cx);
+        run(cx, time);
+        field.read_with(cx, |f, _| f.ticks)
+    }
+
+    #[gpui_kit::test]
+    fn the_frame_rate_is_the_one_asked_for(cx: &mut TestAppContext) {
+        let fast = ticks_in(24., Duration::from_secs(2), cx);
+        let slow = ticks_in(6., Duration::from_secs(2), cx);
+        assert!((44..=52).contains(&fast), "{fast}");
+        assert!((10..=14).contains(&slow), "{slow}");
     }
 
     #[gpui_kit::test]
