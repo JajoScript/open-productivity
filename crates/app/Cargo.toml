@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 dirs = "6"
 gpui-kit = "=0.13.0"
+jiff = "1"
 open-productivity-core = { path = "../core" }
 sys-locale = "0.3"
 

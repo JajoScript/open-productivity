@@ -9,6 +9,9 @@
 // Used by the screens of the next task; until then only the tests use it.
 #[cfg_attr(not(test), expect(dead_code))]
 mod cells;
+// Used by Home in the next task; until then only the tests use it.
+#[cfg_attr(not(test), expect(dead_code))]
+mod clock;
 #[expect(dead_code)]
 mod fonts;
 mod state;

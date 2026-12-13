@@ -172,6 +172,40 @@ pub fn weekday_name(l: Language, day: Weekday) -> &'static str {
     }
 }
 
+/// `month` is 1 to 12. Lowercase, as it is written inside a sentence.
+pub fn month_name(l: Language, month: u8) -> &'static str {
+    const ES: [&str; 12] = [
+        "enero",
+        "febrero",
+        "marzo",
+        "abril",
+        "mayo",
+        "junio",
+        "julio",
+        "agosto",
+        "septiembre",
+        "octubre",
+        "noviembre",
+        "diciembre",
+    ];
+    const EN: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let index = usize::from(month.clamp(1, 12)) - 1;
+    pick(l, ES[index], EN[index])
+}
+
 pub fn weekday_short(l: Language, day: Weekday) -> &'static str {
     match day {
         Weekday::Monday => pick(l, "lun", "Mon"),
