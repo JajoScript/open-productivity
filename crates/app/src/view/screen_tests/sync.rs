@@ -360,7 +360,9 @@ fn closing_without_anything_pending_closes_at_once(cx: &mut TestAppContext) {
 }
 
 /// The button in the title bar does not go through the window's own request to close, so
-/// it has to ask the same thing.
+/// it has to ask the same thing. Only on Linux: on Windows the button is the system's, and
+/// closing goes through the window's own request, which `simulate_close` stands for.
+#[cfg(target_os = "linux")]
 fn use_the_close_button(app: &mut Started) {
     let window = app.cx.update(|win, _| win.window_handle());
     app.cx.simulate_window_decorations_change(
@@ -373,6 +375,7 @@ fn use_the_close_button(app: &mut Started) {
     app.click("close");
 }
 
+#[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn the_close_button_of_the_title_bar_waits_for_the_publication_too(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
@@ -417,6 +420,7 @@ fn the_window_system_asking_to_close_is_answered_at_once_with_nothing_pending(
     assert!(app.cx.simulate_close());
 }
 
+#[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn the_close_button_closes_at_once_with_nothing_pending(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
