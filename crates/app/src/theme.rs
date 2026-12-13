@@ -67,8 +67,6 @@ impl Palette {
 
 /// The palette of the theme that is active now: what the colors that `Theme` does not
 /// have (`sheet`, `rule`, `rule_faint`, `past`, `signal`) are read from.
-// The screens of the next task read their colors through it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn palette(cx: &App) -> Palette {
     Palette::of(Theme::global(cx).mode)
 }

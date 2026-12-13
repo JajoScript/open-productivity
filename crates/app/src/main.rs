@@ -6,16 +6,9 @@
     windows_subsystem = "windows"
 )]
 
-// Used by the screens of the next task; until then only the tests use it.
-#[cfg_attr(not(test), expect(dead_code))]
 mod cells;
-// Used by Home in the next task; until then only the tests use it.
-#[cfg_attr(not(test), expect(dead_code))]
 mod clock;
-#[expect(dead_code)]
 mod fonts;
-// Used by the screens of the next task; until then only the tests use it.
-#[cfg_attr(not(test), expect(dead_code))]
 mod lettering;
 mod motion;
 mod state;
@@ -59,7 +52,7 @@ fn main() {
             }
             options.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(1100.), px(720.)),
+                size(px(1200.), px(760.)),
                 cx,
             )));
             options.window_min_size = Some(size(px(720.), px(480.)));

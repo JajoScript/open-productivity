@@ -1,87 +1,257 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use gpui_kit::component::{
-    ActiveTheme as _, StyledExt as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    input::Input,
-};
+use gpui_kit::StyleRefinement;
+use gpui_kit::component::{IconName, StyledExt as _, input::Input};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, TestSupportExt as _, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, Role, TestSupportExt as _, WeakEntity, Window, div, px, relative,
+};
 
 use open_productivity_core::Language;
 
 use super::AppView;
-use crate::state::{Notice, NoticeKind};
+use super::controls::{ACTION_HEIGHT, Action, Kind};
+use super::layout;
+use super::panel::show;
+use super::parts::{grid_cell, label_text, notice, scrolling};
+use crate::lettering::{self, Lettering};
 use crate::text;
+use crate::theme::{self, color};
 
-pub(super) fn notice(notice: &Notice, language: Language) -> impl IntoElement {
-    let message = notice.text(language);
-    let alert = match notice.kind {
-        NoticeKind::Error => Alert::error("alert", message.clone()),
-        NoticeKind::Warning => Alert::warning("alert", message.clone()),
-    };
+/// The cell with the logotype and the sentence under it.
+#[derive(Clone, PartialEq)]
+pub struct LogoProps {
+    pub language: Language,
+    pub logo_h: f32,
+    pub wordmark_h: f32,
+    pub body_px: f32,
+}
+
+pub fn build_logo(
+    props: &LogoProps,
+    _: &WeakEntity<AppView>,
+    _: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme::palette(cx);
+    let ink = color(p.ink);
+    let l = props.language;
     div()
-        .id("notice")
-        .test_support()
-        .aria_label(message)
-        .w(px(520.))
-        .max_w_full()
-        .child(alert)
+        .size_full()
+        .v_flex()
+        .justify_between()
+        .pt(px(56.))
+        .pb(px(40.))
+        .pl(px(48.))
+        .pr(px(24.))
+        .child(
+            // The title of the screen is the name of the logotype: the letters are drawings.
+            div()
+                .id("logo")
+                .test_support()
+                .role(Role::Heading)
+                .aria_label(text::welcome_title(l))
+                .v_flex()
+                .gap(px((props.wordmark_h * 34. / 92.).round()))
+                .children(Lettering::new(
+                    "open",
+                    lettering::LOGO,
+                    px(props.logo_h),
+                    ink,
+                    "open",
+                ))
+                .children(Lettering::new(
+                    "productivity",
+                    lettering::WORDMARK,
+                    px(props.wordmark_h),
+                    ink,
+                    "productivity",
+                )),
+        )
+        .child(
+            div()
+                .id("welcome-body")
+                .test_support()
+                .max_w(px(500.))
+                .text_size(px(props.body_px))
+                .line_height(relative(1.32))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .child(text::welcome_body(l)),
+        )
+        .into_any_element()
 }
 
 impl AppView {
-    pub(super) fn welcome(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
+    /// `w` × `h` is the area under the title bar.
+    pub(super) fn welcome_screen(&self, w: f32, h: f32, cx: &mut Context<Self>) -> AnyElement {
         let l = self.session.language();
+        let p = theme::palette(cx);
+        let rule = color(p.rule);
+        let lay = layout::welcome(w, h);
+        let actions_h = if h >= 600. { 186. } else { 150. };
+
+        let ring = div()
+            .id("ring")
+            .test_support()
+            .role(Role::Image)
+            .aria_label(text::ring_label(l))
+            .flex_none()
+            .size(px(lay.ring))
+            .child(self.field.clone());
+        let logo = show(
+            &self.logo,
+            StyleRefinement::default()
+                .w(px(lay.left_w))
+                .h(px(lay.top_h))
+                .flex_none(),
+        );
+        let ring_cell = div()
+            .flex_none()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .h(px(lay.ring_cell_h))
+            .map(|this| {
+                if lay.stacked {
+                    this.w_full().border_t_1()
+                } else {
+                    this.w(px(lay.ring_cell_w)).border_l_1()
+                }
+            })
+            .border_color(rule)
+            .child(ring);
+        let top = div()
+            .flex_none()
+            .border_b_1()
+            .border_color(rule)
+            .map(|this| {
+                if lay.stacked {
+                    this.v_flex()
+                } else {
+                    this.h_flex()
+                }
+            })
+            .child(logo)
+            .child(ring_cell);
+
+        let app = cx.weak_entity();
+        let choose = move |create: bool| {
+            let app = app.clone();
+            move |window: &mut Window, cx: &mut App| {
+                app.update(cx, |this, cx| this.choose_folder(create, window, cx))
+                    .ok();
+            }
+        };
+        let actions = div()
+            .id("welcome-actions")
+            .test_support()
+            .flex_none()
+            .h_flex()
+            .flex_wrap()
+            // Top-aligned, with the room above that centers a single row: the cell next
+            // to this one may grow and the buttons must stay where they are.
+            .items_start()
+            .content_start()
+            .gap(px(14.))
+            .px(px(48.))
+            .pt(px((actions_h - ACTION_HEIGHT) / 2.))
+            .pb(px(24.))
+            .min_h(px(actions_h))
+            .bg(color(p.sheet))
+            .map(|this| {
+                if lay.stacked {
+                    this.w_full()
+                } else {
+                    this.w(px(lay.left_w))
+                }
+            })
+            .child(
+                Action::new("create", Kind::Primary, text::create_workspace(l))
+                    .icon(IconName::Plus)
+                    .width(px(264.))
+                    .disabled(self.picking)
+                    .on_press(choose(true)),
+            )
+            .child(
+                Action::new("open", Kind::Secondary, text::open_workspace(l))
+                    .width(px(264.))
+                    .disabled(self.picking)
+                    .on_press(choose(false)),
+            );
+
+        // The notice and the typed path go in the empty cell next to the actions: nothing
+        // above moves when they appear.
+        let notice = self.session.notice.as_ref().map(|n| notice(n, l, p));
+        let field = self.manual.map(|create| self.path_entry(create, cx));
+        let side = grid_cell(p)
+            .id("welcome-side")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .when(lay.stacked, |this| this.border_t_1().min_h(px(96.)))
+            .when(!lay.stacked, |this| this.border_l_1())
+            .border_color(rule)
+            .child(
+                div()
+                    .relative()
+                    .v_flex()
+                    .gap(px(16.))
+                    .p(px(24.))
+                    .children(notice)
+                    .children(field),
+            );
+        let bottom = div()
+            .flex_1()
+            .map(|this| {
+                if lay.stacked {
+                    this.v_flex()
+                } else {
+                    this.h_flex()
+                }
+            })
+            .items_stretch()
+            .child(actions)
+            .child(side);
+
+        scrolling(
+            "welcome",
+            div().v_flex().min_h_full().child(top).child(bottom),
+        )
+        .into_any_element()
+    }
+
+    /// The field where a path is typed, with its label and its button.
+    fn path_entry(&self, create: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = self.session.language();
+        let p = theme::palette(cx);
+        let label = if create {
+            text::create_workspace(l)
+        } else {
+            text::open_workspace(l)
+        };
+        let app = cx.weak_entity();
         div()
             .v_flex()
-            .gap_4()
-            .items_center()
-            .child(
-                div()
-                    .text_2xl()
-                    .font_semibold()
-                    .child(text::welcome_title(l)),
-            )
-            .child(
-                div()
-                    .max_w(px(520.))
-                    .text_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(text::welcome_body(l)),
-            )
+            .gap(px(8.))
+            .child(label_text(p).child(text::path_placeholder(l)))
             .child(
                 div()
                     .h_flex()
-                    .gap_3()
+                    .items_center()
+                    .gap(px(12.))
                     .child(
-                        Button::new("create")
-                            .primary()
-                            .label(text::create_workspace(l))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.choose_folder(true, window, cx)
-                            })),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .bg(color(p.sheet))
+                            .child(Input::new(&self.path_input).id("path").h(px(54.))),
                     )
-                    .child(Button::new("open").label(text::open_workspace(l)).on_click(
-                        cx.listener(|this, _, window, cx| this.choose_folder(false, window, cx)),
+                    .child(Action::new("path-submit", Kind::Secondary, label).on_press(
+                        move |window, cx| {
+                            app.update(cx, |this, cx| this.submit_typed(window, cx))
+                                .ok();
+                        },
                     )),
             )
-            .children(self.manual.map(|create| {
-                let label = if create {
-                    text::create_workspace(l)
-                } else {
-                    text::open_workspace(l)
-                };
-                div()
-                    .h_flex()
-                    .gap_3()
-                    .w(px(520.))
-                    .child(Input::new(&self.path_input).id("path").flex_1())
-                    .child(
-                        Button::new("path-submit").primary().label(label).on_click(
-                            cx.listener(|this, _, window, cx| this.submit_typed(window, cx)),
-                        ),
-                    )
-            }))
     }
 }

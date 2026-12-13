@@ -1,28 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#[expect(dead_code, reason = "the screens that use it arrive in the next task")]
 mod cell_field;
+mod controls;
+mod home;
+mod layout;
+mod panel;
+mod parts;
 mod settings;
 mod sidebar;
 mod welcome;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::component::{
-    ActiveTheme as _, StyledExt as _, TitleBar,
-    button::Button,
+    ActiveTheme as _, StyledExt as _,
     input::{InputEvent, InputState},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, Subscription, Window,
-    WindowAppearance, actions, div,
+    App, Context, Entity, FocusHandle, KeyBinding, PathPromptOptions, StyleRefinement,
+    Subscription, Task, Window, WindowAppearance, actions, div, px,
 };
 
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
+use self::cell_field::{CellField, DEFAULT_FPS, Tones};
+use self::panel::{Panel, show};
+use crate::cells::Field;
+use crate::clock::Moment;
 use crate::state::{Screen, Section, Session, parse_typed_path};
-use crate::{motion, text, theme};
+use crate::theme::{self, color};
+use crate::{motion, text};
 
 actions!(open_productivity, [ToggleSidebar, OpenSettings]);
 
@@ -34,6 +43,9 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Where the time comes from. The application reads the machine's clock; tests give their own.
+type TimeSource = Rc<dyn Fn() -> Moment>;
+
 pub struct AppView {
     pub session: Session,
     /// Set once the picker failed: the typed-path field is shown and this is its action
@@ -41,13 +53,35 @@ pub struct AppView {
     manual: Option<bool>,
     path_input: Entity<InputState>,
     focus_pending: bool,
+    /// The system dialog for choosing a folder is open: a second one must not open.
+    picking: bool,
     toggle_focus: FocusHandle,
+    /// The time the clock shows. It changes when the minute does, and only then.
+    moment: Moment,
+    time: TimeSource,
+    /// The one field in motion of the window: a ring on the welcome, the day on Home.
+    field: Entity<CellField>,
+    sidebar: Entity<Panel<sidebar::SidebarProps>>,
+    clock: Entity<Panel<home::ClockProps>>,
+    axis: Entity<Panel<home::AxisProps>>,
+    logo: Entity<Panel<welcome::LogoProps>>,
     _subscription: Subscription,
     _appearance: Subscription,
+    _activation: Subscription,
+    _clock: Task<()>,
 }
 
 impl AppView {
     pub fn new(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_time(session, Rc::new(Moment::now), window, cx)
+    }
+
+    pub fn with_time(
+        session: Session,
+        time: TimeSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let language = session.language();
         gpui_kit::component::set_locale(locale(language));
         theme::apply_theme(session.theme(), window.appearance(), cx);
@@ -62,6 +96,8 @@ impl AppView {
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.system_appearance_changed(window.appearance(), cx);
         });
+        // Back on the window after the computer slept: the clock may be minutes behind.
+        let activation = cx.observe_window_activation(window, |this, _, cx| this.refresh_clock(cx));
         // App-level handlers, so they run whichever control has the focus (or none).
         let view = cx.weak_entity();
         App::on_action(cx, {
@@ -70,18 +106,83 @@ impl AppView {
                 view.update(cx, |this, cx| this.toggle_sidebar(cx)).ok();
             }
         });
-        App::on_action(cx, move |_: &OpenSettings, cx| {
-            view.update(cx, |this, cx| this.go_to(Section::Settings, cx))
-                .ok();
+        App::on_action(cx, {
+            let view = view.clone();
+            move |_: &OpenSettings, cx| {
+                view.update(cx, |this, cx| this.go_to(Section::Settings, cx))
+                    .ok();
+            }
         });
+
+        let moment = time();
+        let toggle_focus = cx.focus_handle();
+        let tones = tones(cx);
+        let still = false;
+        let field = cx.new(|cx| CellField::new(Field::Ring, tones, still, DEFAULT_FPS, window, cx));
+        let sidebar = cx.new(|_| {
+            Panel::new(
+                sidebar_props(&session, "", &toggle_focus),
+                view.clone(),
+                sidebar::build,
+            )
+        });
+        let clock = cx.new(|_| {
+            Panel::new(
+                clock_props(language, &moment, layout::home(0., 0.)),
+                view.clone(),
+                home::build_clock,
+            )
+        });
+        let axis = cx.new(|_| {
+            Panel::new(
+                home::AxisProps { field_w: 0. },
+                view.clone(),
+                home::build_axis,
+            )
+        });
+        let logo = cx.new(|_| {
+            Panel::new(
+                welcome::LogoProps {
+                    language,
+                    logo_h: 0.,
+                    wordmark_h: 0.,
+                    body_px: 0.,
+                },
+                view.clone(),
+                welcome::build_logo,
+            )
+        });
+        let ticker = cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(wait) = this.read_with(cx, |this, _| (this.time)().until_next_minute())
+                else {
+                    break;
+                };
+                cx.background_executor().timer(wait).await;
+                if this.update(cx, |this, cx| this.refresh_clock(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+
         Self {
             session,
             manual: None,
             path_input,
             focus_pending: false,
-            toggle_focus: cx.focus_handle(),
+            picking: false,
+            toggle_focus,
+            moment,
+            time,
+            field,
+            sidebar,
+            clock,
+            axis,
+            logo,
             _subscription: subscription,
             _appearance: appearance,
+            _activation: activation,
+            _clock: ticker,
         }
     }
 
@@ -89,6 +190,15 @@ impl AppView {
     fn system_appearance_changed(&mut self, appearance: WindowAppearance, cx: &mut Context<Self>) {
         if self.session.theme() == ThemePreference::System {
             theme::apply_theme(ThemePreference::System, appearance, cx);
+        }
+    }
+
+    /// Reads the time again. Only a change of minute (or day) redraws anything.
+    fn refresh_clock(&mut self, cx: &mut Context<Self>) {
+        let now = (self.time)();
+        if now.minute() != self.moment.minute() {
+            self.moment = now;
+            cx.notify();
         }
     }
 
@@ -109,6 +219,11 @@ impl AppView {
             let collapsed = !self.session.sidebar_collapsed();
             self.set_sidebar_collapsed(collapsed, cx);
         }
+    }
+
+    fn leave_workspace(&mut self, cx: &mut Context<Self>) {
+        self.session.leave();
+        cx.notify();
     }
 
     fn set_first_weekday(&mut self, day: Weekday, cx: &mut Context<Self>) {
@@ -138,6 +253,11 @@ impl AppView {
     }
 
     fn choose_folder(&mut self, create: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking {
+            return;
+        }
+        self.picking = true;
+        cx.notify();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -147,6 +267,8 @@ impl AppView {
         cx.spawn_in(window, async move |this, cx| {
             let result = picked.await;
             this.update(cx, |this, cx| {
+                this.picking = false;
+                cx.notify();
                 match result {
                     // Cancelled: nothing changes.
                     Ok(Ok(None)) => return,
@@ -181,12 +303,74 @@ impl AppView {
             self.manual = None;
         }
     }
+
+    /// The field takes what the screen shows (or stops when it shows none) and the colors of
+    /// the theme. Cheap when nothing changed: it runs on every frame.
+    fn drive_field(&mut self, shown: Option<Field>, window: &mut Window, cx: &mut Context<Self>) {
+        let tones = tones(cx);
+        self.field.update(cx, |field, cx| {
+            field.set_tones(tones, cx);
+            if let Some(shown) = shown {
+                field.set_field(shown, cx);
+            }
+            field.set_still(shown.is_none(), window, cx);
+        });
+    }
 }
 
 fn locale(language: Language) -> &'static str {
     match language {
         Language::Es => "es",
         Language::En => "en",
+    }
+}
+
+/// Past is grey, now is the one orange, what comes is ink.
+fn tones(cx: &App) -> Tones {
+    let p = theme::palette(cx);
+    Tones {
+        past: color(p.past),
+        now: color(p.signal),
+        next: color(p.ink),
+    }
+}
+
+fn sidebar_props(session: &Session, name: &str, toggle: &FocusHandle) -> sidebar::SidebarProps {
+    sidebar::SidebarProps {
+        language: session.language(),
+        name: name.to_string(),
+        collapsed: session.sidebar_collapsed(),
+        section: session.section,
+        toggle: toggle.clone(),
+    }
+}
+
+fn clock_props(language: Language, moment: &Moment, lay: layout::Home) -> home::ClockProps {
+    let (weekday, date) = moment.date_parts(language);
+    home::ClockProps {
+        language,
+        time: moment.time_text(),
+        weekday,
+        date,
+        date_label: moment.date_text(language),
+        clock_h: lay.clock_h,
+        stacked: lay.stacked,
+    }
+}
+
+fn settings_props(
+    session: &Session,
+    moment: &Moment,
+    lay: layout::Settings,
+) -> settings::SettingsProps {
+    settings::SettingsProps {
+        language: session.language(),
+        saved_language: session.saved_language(),
+        theme: session.theme(),
+        motion: session.motion(),
+        first: session.first_weekday(),
+        week: moment.week(session.first_weekday()),
+        layout: lay,
     }
 }
 
@@ -217,8 +401,8 @@ impl AppView {
         cx.notify();
     }
 
-    // The settings screen of the next task calls it.
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// The field notices on the next frame: `notify` draws one, and `drive_field` starts or
+    /// stops the timer from what GPUI says about reduced motion.
     pub fn set_motion(&mut self, preference: MotionPreference, cx: &mut Context<Self>) {
         self.session.set_motion(preference);
         motion::apply_motion(preference, cx);
@@ -239,57 +423,92 @@ impl Render for AppView {
                 .update(cx, |input, cx| input.focus(window, cx));
         }
         let l = self.session.language();
-        let notice = self.session.notice.as_ref().map(|n| welcome::notice(n, l));
+        let p = theme::palette(cx);
+        let viewport = window.viewport_size();
+        let (window_w, window_h) = (f32::from(viewport.width), f32::from(viewport.height));
 
         let body = match &self.session.screen {
-            Screen::Welcome => div()
-                .flex_1()
-                .v_flex()
-                .items_center()
-                .justify_center()
-                .gap_6()
-                .p_6()
-                .children(notice)
-                .child(self.welcome(cx))
-                .into_any_element(),
+            Screen::Welcome => {
+                let lay = layout::welcome(window_w, (window_h - layout::TITLE_BAR).max(0.));
+                self.logo.update(cx, |logo, cx| {
+                    logo.set(
+                        welcome::LogoProps {
+                            language: l,
+                            logo_h: lay.logo_h,
+                            wordmark_h: lay.wordmark_h,
+                            body_px: lay.body_px,
+                        },
+                        cx,
+                    )
+                });
+                self.drive_field(Some(Field::Ring), window, cx);
+                parts::fill_space(self.welcome_screen(
+                    window_w,
+                    (window_h - layout::TITLE_BAR).max(0.),
+                    cx,
+                ))
+                .into_any_element()
+            }
             Screen::Workspace(ws) => {
                 let (name, root) = (ws.name.clone(), ws.root.clone());
-                let content = match self.session.section {
-                    Section::Home => div()
-                        .id("home")
-                        .flex_1()
-                        .v_flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_4()
-                        .p_6()
-                        .child(div().text_2xl().font_semibold().child(name.clone()))
-                        .child(div().text_color(cx.theme().muted_foreground).child(format!(
-                            "{}: {}",
-                            text::path_label(l),
-                            root.display()
-                        )))
-                        .child(
-                            Button::new("change")
-                                .label(text::change_workspace(l))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.session.leave();
-                                    cx.notify();
-                                })),
-                        )
-                        .into_any_element(),
-                    Section::Settings => div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.settings(cx))
-                        .into_any_element(),
+                let collapsed = self.session.sidebar_collapsed();
+                let section = self.session.section;
+                let (w, h) = layout::content(window_w, window_h, collapsed);
+                let moment = self.moment;
+
+                let props = sidebar_props(&self.session, &name, &self.toggle_focus);
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.set(props, cx));
+
+                let content = match section {
+                    Section::Home => {
+                        let lay = layout::home(w, h);
+                        self.drive_field(
+                            Some(Field::Day {
+                                now: moment.decimal_hour(),
+                            }),
+                            window,
+                            cx,
+                        );
+                        self.clock
+                            .update(cx, |clock, cx| clock.set(clock_props(l, &moment, lay), cx));
+                        self.axis.update(cx, |axis, cx| {
+                            axis.set(
+                                home::AxisProps {
+                                    field_w: lay.field_w,
+                                },
+                                cx,
+                            )
+                        });
+                        self.home_screen(w, h, &name, &root, cx)
+                    }
+                    Section::Settings => {
+                        self.drive_field(None, window, cx);
+                        // Nothing moves here, so the screen needs no cache.
+                        let props = settings_props(&self.session, &moment, layout::settings(w));
+                        settings::build(&props, &cx.weak_entity(), window, cx)
+                    }
                 };
-                let sidebar = self.sidebar(&name, window, cx);
+                let notice = self.session.notice.as_ref().map(|n| {
+                    div()
+                        .flex_none()
+                        .px(px(28.))
+                        .py(px(14.))
+                        .border_b_1()
+                        .border_color(color(p.rule))
+                        .child(parts::notice(n, l, p))
+                });
                 div()
                     .flex_1()
                     .min_h_0()
                     .h_flex()
-                    .child(sidebar)
+                    .child(show(
+                        &self.sidebar,
+                        StyleRefinement::default()
+                            .w(px(layout::nav_width(collapsed)))
+                            .h_full()
+                            .flex_none(),
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -297,10 +516,8 @@ impl Render for AppView {
                             .min_h_0()
                             .h_full()
                             .v_flex()
-                            .children(
-                                notice.map(|n| div().h_flex().justify_center().p_4().child(n)),
-                            )
-                            .child(content),
+                            .children(notice)
+                            .child(parts::fill_space(content)),
                     )
                     .into_any_element()
             }
@@ -311,7 +528,7 @@ impl Render for AppView {
             .v_flex()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(TitleBar::new().child(text::APP_TITLE))
+            .child(parts::title_bar(cx))
             .child(body)
     }
 }
@@ -734,9 +951,31 @@ mod nav_tests {
         window.try_find("settings").is_some()
     }
 
+    /// Scrolls Settings until `id` is on screen: with three rows in the first group the last
+    /// group starts below the fold of a 720 px window.
+    fn reveal(window: &mut Window, id: impl Into<ElementId> + Clone, cx: &mut App) {
+        for _ in 0..12 {
+            if window.find(id.clone()).visible() {
+                return;
+            }
+            window.scroll(
+                "settings",
+                ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                cx,
+            );
+        }
+        panic!("could not bring the control into view");
+    }
+
+    /// The abbreviation of each day of the sample ("lun", without the number that follows).
     fn week_labels(window: &Window) -> Vec<String> {
         (0..7_usize)
-            .map(|i| window.find(("week-day", i)).label().unwrap().to_string())
+            .map(|i| {
+                let label = window.find(("week-day", i)).label().unwrap().to_string();
+                label
+                    .rsplit_once(' ')
+                    .map_or(label.clone(), |(name, _)| name.into())
+            })
             .collect()
     }
 
@@ -920,11 +1159,13 @@ mod nav_tests {
                 week_labels(window),
                 ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
             );
+            reveal(window, ("first-day", 6_usize), cx);
             window.click(("first-day", 6_usize), cx);
             assert_eq!(
                 week_labels(window),
                 ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"]
             );
+            reveal(window, ("first-day", 2_usize), cx);
             window.click(("first-day", 2_usize), cx);
             assert_eq!(
                 week_labels(window),
@@ -962,6 +1203,7 @@ mod nav_tests {
         let other = tmp.path().join("ws").join("Other");
         cx.update_window(handle.into(), |_, window, cx| {
             window.press("ctrl-,", cx);
+            reveal(window, ("first-day", 6_usize), cx);
             window.click(("first-day", 6_usize), cx);
             click_label(window, "Inicio", cx);
             window.click("change", cx);
@@ -1014,9 +1256,8 @@ mod nav_tests {
         let (handle, view) = open_in_workspace(cx, &tmp);
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            // First stop: the main menu; second: Configuración.
-            window.press("tab", cx);
-            window.press("tab", cx);
+            // The toggle comes first, then the sections in order.
+            tab_to(window, "nav-settings", cx);
             window.press("enter", cx);
             assert!(settings_open(window));
             assert_eq!(window.find_by_label("Configuración").selected(), Some(true));
@@ -1113,3 +1354,6 @@ mod nav_tests {
         .unwrap();
     }
 }
+
+#[cfg(test)]
+mod screen_tests;

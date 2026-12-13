@@ -1,0 +1,523 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The controls of the design, drawn here because the library's cannot: a primary action with
+//! a cut corner, borders of ink, and a focus line 2 px thick set 2 px away from the control.
+//!
+//! All of them stand on `gpui_kit::base::Button`, which already does what a control must:
+//! role and accessible name, Enter and Space, the focus handle and the tab stop, and the
+//! action a screen reader invokes. What is added is only how it looks.
+
+use std::rc::Rc;
+
+use gpui_kit::accesskit::Toggled;
+use gpui_kit::base::Button as Pressable;
+use gpui_kit::component::{Icon, IconName, StyledExt as _, tooltip::Tooltip};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Div, ElementId, FocusHandle, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString,
+    Stateful, TestSupportExt as _, Window, canvas, div, point, px,
+};
+
+use crate::theme::{self, Palette, color};
+
+/// What a control does when it is pressed, by pointer, by Enter or Space, or by a screen reader.
+pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Height of an action and the cut of the primary one.
+pub const ACTION_HEIGHT: f32 = 54.;
+const CUT: f32 = 14.;
+/// Height of a segment of a segmented control.
+pub const SEGMENT_HEIGHT: f32 = 44.;
+pub const NAV_ITEM_HEIGHT: f32 = 42.;
+
+/// The focus handle of a control. It lives as long as the control keeps its id.
+fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone()
+}
+
+/// The line is drawn only when the keyboard put the focus there, as a click would not need it.
+fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
+    handle.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// Where the focus line goes.
+#[derive(Clone, Copy)]
+enum Line {
+    /// 2 px thick, with 2 px of space between it and the edge of the control.
+    Outside(Hsla),
+    /// For a control that touches its neighbours: inside it, 2 px from the edge.
+    Inside(Hsla),
+}
+
+fn focus_line(line: Line) -> impl IntoElement {
+    let (color, inset) = match line {
+        Line::Outside(color) => (color, -4.),
+        Line::Inside(color) => (color, 2.),
+    };
+    div()
+        .id("focus-line")
+        .test_support()
+        .absolute()
+        .top(px(inset))
+        .left(px(inset))
+        .right(px(inset))
+        .bottom(px(inset))
+        .border_2()
+        .border_color(color)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Signal fill and a cut corner. One per screen.
+    Primary,
+    /// A border of ink and nothing else.
+    Secondary,
+}
+
+/// A wide block with its text at the left and, if it has one, an icon at the right.
+#[derive(IntoElement)]
+pub struct Action {
+    id: ElementId,
+    kind: Kind,
+    label: SharedString,
+    icon: Option<IconName>,
+    width: Option<Pixels>,
+    disabled: bool,
+    on_press: Option<OnPress>,
+}
+
+impl Action {
+    pub fn new(id: impl Into<ElementId>, kind: Kind, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            label: label.into(),
+            icon: None,
+            width: None,
+            disabled: false,
+            on_press: None,
+        }
+    }
+
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+/// Colors of an action in each of its states.
+struct ActionColors {
+    fill: Hsla,
+    hover: Hsla,
+    pressed: Hsla,
+    text: Hsla,
+    border: Hsla,
+}
+
+fn action_colors(kind: Kind, disabled: bool, p: Palette) -> ActionColors {
+    let transparent = Hsla::transparent_black();
+    match (kind, disabled) {
+        // No signal fill when it cannot be pressed.
+        (_, true) => ActionColors {
+            fill: transparent,
+            hover: transparent,
+            pressed: transparent,
+            text: color(p.ink_soft),
+            border: color(p.rule),
+        },
+        (Kind::Primary, false) => ActionColors {
+            fill: color(p.signal),
+            hover: color(p.signal_hover),
+            pressed: color(p.signal_active),
+            text: color(p.on_signal),
+            border: transparent,
+        },
+        (Kind::Secondary, false) => ActionColors {
+            fill: transparent,
+            hover: color(p.rule_faint),
+            pressed: color(p.rule),
+            text: color(p.ink),
+            border: color(p.ink),
+        },
+    }
+}
+
+impl RenderOnce for Action {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let colors = action_colors(self.kind, self.disabled, p);
+        let handle = focus_handle(&self.id, window, cx);
+        let focused = focus_visible(&handle, window);
+        let cut = self.kind == Kind::Primary && !self.disabled;
+        // The corner is hidden with the color of the cell the action sits in.
+        let cover = color(p.sheet);
+        let (hover, pressed) = (colors.hover, colors.pressed);
+        let on_press = self.on_press;
+        let weight = if self.kind == Kind::Primary {
+            FontWeight::BOLD
+        } else {
+            FontWeight::SEMIBOLD
+        };
+
+        Pressable::new(self.id)
+            .accessibility_label(self.label.clone())
+            .track_focus(&handle)
+            .disabled(self.disabled)
+            .when_some(on_press, |this, on_press| {
+                this.on_click(move |_, window, cx| on_press(window, cx))
+            })
+            .relative()
+            .flex_none()
+            .h(px(ACTION_HEIGHT))
+            .when_some(self.width, |this, width| this.w(width))
+            .px(px(20.))
+            .gap(px(12.))
+            .justify_between()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.fill)
+            .text_color(colors.text)
+            .text_size(px(16.))
+            .font_weight(weight)
+            .when(!self.disabled, |this| {
+                this.cursor_pointer()
+                    .hover(|style| style.bg(hover))
+                    .active(|style| style.bg(pressed))
+            })
+            .child(div().min_w_0().child(self.label))
+            .when_some(self.icon, |this, icon| {
+                this.child(Icon::new(icon).size(px(20.)).flex_none())
+            })
+            .when(cut, |this| this.child(corner(cover)))
+            .when(focused, |this| {
+                this.child(focus_line(Line::Outside(color(p.ink))))
+            })
+    }
+}
+
+/// A triangle in the color of the cell, over the bottom-right corner: the cut.
+fn corner(cover: Hsla) -> impl IntoElement {
+    div().absolute().right_0().bottom_0().size(px(CUT)).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let mut path = PathBuilder::fill();
+                path.move_to(point(bounds.origin.x, bounds.bottom()));
+                path.line_to(point(bounds.right(), bounds.origin.y));
+                path.line_to(point(bounds.right(), bounds.bottom()));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, cover);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// One option of a segmented control. Joined to its neighbours by a border of ink; the
+/// chosen one is inverted.
+#[derive(IntoElement)]
+pub struct Segment {
+    id: ElementId,
+    /// What a screen reader says.
+    name: SharedString,
+    /// What is drawn.
+    shown: SharedString,
+    chosen: bool,
+    first: bool,
+    /// The options of the group in order, with this one's place, when the arrow keys move
+    /// the focus between them and only the chosen one is a tab stop.
+    arrows: Option<(Rc<[ElementId]>, usize)>,
+    on_press: Option<OnPress>,
+}
+
+impl Segment {
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        shown: impl Into<SharedString>,
+        chosen: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            shown: shown.into(),
+            chosen,
+            first: false,
+            arrows: None,
+            on_press: None,
+        }
+    }
+
+    pub fn first(mut self, first: bool) -> Self {
+        self.first = first;
+        self
+    }
+
+    pub fn arrows(mut self, group: Rc<[ElementId]>, index: usize) -> Self {
+        self.arrows = Some((group, index));
+        self
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for Segment {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let handle = focus_handle(&self.id, window, cx);
+        let focused = focus_visible(&handle, window);
+        let (ink, paper) = (color(p.ink), color(p.paper));
+        let hover = color(p.rule_faint);
+        let chosen = self.chosen;
+        let on_press = self.on_press;
+        // Moving with the arrows needs the handle of the neighbour.
+        let neighbours: Option<(FocusHandle, FocusHandle)> =
+            self.arrows.as_ref().map(|(group, index)| {
+                let mut at = |i: usize| focus_handle(&group[i], window, cx);
+                let count = group.len();
+                (at((index + count - 1) % count), at((index + 1) % count))
+            });
+        let roving = neighbours.is_some();
+
+        Pressable::new(self.id)
+            .accessibility_label(self.name)
+            .role(Role::RadioButton)
+            .aria_toggled(if chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .track_focus(&handle)
+            .tab_stop(!roving || chosen)
+            .when_some(on_press, |this, on_press| {
+                this.on_click(move |_, window, cx| on_press(window, cx))
+            })
+            .when_some(neighbours, |this, (previous, next)| {
+                this.on_key_down(move |event, window, cx| {
+                    let target = match event.keystroke.key.as_str() {
+                        "left" | "up" => &previous,
+                        "right" | "down" => &next,
+                        _ => return,
+                    };
+                    target.focus(window, cx);
+                    cx.stop_propagation();
+                })
+            })
+            .relative()
+            .h(px(SEGMENT_HEIGHT))
+            .flex_1()
+            .min_w_0()
+            .px(px(8.))
+            .cursor_pointer()
+            .text_size(px(15.))
+            .when(!self.first, |this| this.border_l_1().border_color(ink))
+            .map(|this| {
+                if chosen {
+                    this.bg(ink)
+                        .text_color(paper)
+                        .font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    this.text_color(ink)
+                        .font_weight(FontWeight::MEDIUM)
+                        .hover(|style| style.bg(hover))
+                }
+            })
+            .child(div().min_w_0().child(self.shown))
+            .when(focused, |this| {
+                this.child(focus_line(Line::Inside(if chosen { paper } else { ink })))
+            })
+    }
+}
+
+/// The frame of a row of segments: a border of ink around them.
+pub fn segmented(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::RadioGroup)
+        .aria_label(name)
+        .h_flex()
+        .border_1()
+        .border_color(color(theme::palette(cx).ink))
+}
+
+/// An item of the sidebar: icon and name, inverted when it is the current section.
+#[derive(IntoElement)]
+pub struct NavItem {
+    id: ElementId,
+    label: SharedString,
+    icon: IconName,
+    active: bool,
+    collapsed: bool,
+    on_press: Option<OnPress>,
+}
+
+impl NavItem {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        icon: IconName,
+        active: bool,
+        collapsed: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon,
+            active,
+            collapsed,
+            on_press: None,
+        }
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for NavItem {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let handle = focus_handle(&self.id, window, cx);
+        let focused = focus_visible(&handle, window);
+        let (ink, paper) = (color(p.ink), color(p.paper));
+        let hover = color(p.rule_faint);
+        let active = self.active;
+        let collapsed = self.collapsed;
+        let on_press = self.on_press;
+        let label = self.label.clone();
+
+        Pressable::new(self.id)
+            .accessibility_label(self.label.clone())
+            .role(Role::TreeItem)
+            .aria_selected(active)
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| {
+                this.on_click(move |_, window, cx| on_press(window, cx))
+            })
+            .relative()
+            .w_full()
+            .h(px(NAV_ITEM_HEIGHT))
+            .flex_none()
+            .gap(px(12.))
+            .when(collapsed, |this| this.justify_center())
+            .when(!collapsed, |this| this.px(px(18.)).justify_start())
+            .cursor_pointer()
+            .text_size(px(14.))
+            .map(|this| {
+                if active {
+                    this.bg(ink)
+                        .text_color(paper)
+                        .font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    this.text_color(ink)
+                        .font_weight(FontWeight::MEDIUM)
+                        .hover(|style| style.bg(hover))
+                }
+            })
+            .child(Icon::new(self.icon).size(px(18.)).flex_none())
+            .when(!collapsed, |this| {
+                this.child(div().min_w_0().overflow_hidden().child(self.label))
+            })
+            // Collapsed, the name appears next to the icon under the cursor.
+            .when(collapsed, |this| {
+                this.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            })
+            .when(focused, |this| {
+                this.child(focus_line(Line::Inside(if active { paper } else { ink })))
+            })
+    }
+}
+
+/// A square button with only an icon. Its name is for screen readers.
+#[derive(IntoElement)]
+pub struct IconButton {
+    id: ElementId,
+    name: SharedString,
+    icon: IconName,
+    focus: Option<FocusHandle>,
+    on_press: Option<OnPress>,
+}
+
+impl IconButton {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, icon: IconName) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            icon,
+            focus: None,
+            on_press: None,
+        }
+    }
+
+    /// A handle that outlives the button, for one that moves in the tree and must not lose
+    /// the focus when it does.
+    pub fn focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for IconButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let handle = match self.focus {
+            Some(handle) => handle,
+            None => focus_handle(&self.id, window, cx),
+        };
+        let focused = focus_visible(&handle, window);
+        let ink = color(p.ink);
+        let (hover, pressed) = (color(p.rule_faint), color(p.rule));
+        let on_press = self.on_press;
+        let name = self.name.clone();
+
+        Pressable::new(self.id)
+            .accessibility_label(self.name)
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| {
+                this.on_click(move |_, window, cx| on_press(window, cx))
+            })
+            .relative()
+            .flex_none()
+            .size(px(32.))
+            .cursor_pointer()
+            .text_color(ink)
+            .hover(|style| style.bg(hover))
+            .active(|style| style.bg(pressed))
+            .child(Icon::new(self.icon).size(px(18.)))
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
+    }
+}

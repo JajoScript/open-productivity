@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Sizes and thresholds of the screens, as plain functions of the window. Nothing here
+//! touches a window, so every threshold is tested with numbers.
+//!
+//! The rule is the same everywhere: the lettering, the clock and the fields shrink first,
+//! then cells stack, and what still does not fit scrolls. The screens never clip.
+
+use crate::lettering::{self, CLOCK, LOGO, WORDMARK};
+
+/// The title bar of the window.
+pub const TITLE_BAR: f32 = 34.;
+pub const NAV_WIDTH: f32 = 204.;
+pub const NAV_COLLAPSED: f32 = 56.;
+/// The row of hour labels under the day field.
+pub const AXIS_HEIGHT: f32 = 30.;
+/// The "open" of the logotype is this much taller than "productivity".
+const LOGO_PER_WORDMARK: f32 = 200. / 92.;
+/// Space between the two words, in units of the wordmark height.
+const WORDMARK_GAP: f32 = 34. / 92.;
+
+pub fn nav_width(collapsed: bool) -> f32 {
+    if collapsed { NAV_COLLAPSED } else { NAV_WIDTH }
+}
+
+/// The area the screens of a workspace get: what is right of the sidebar and below the title bar.
+pub fn content(window_w: f32, window_h: f32, collapsed: bool) -> (f32, f32) {
+    (
+        (window_w - nav_width(collapsed)).max(0.),
+        (window_h - TITLE_BAR).max(0.),
+    )
+}
+
+fn ratio(text: &str, metrics: lettering::Metrics) -> f32 {
+    lettering::layout(text, metrics).map_or(1., |shape| shape.width / shape.height)
+}
+
+/// Width over height of the lettering, which does not depend on its size.
+fn logo_ratio() -> f32 {
+    ratio("open", LOGO)
+}
+fn wordmark_ratio() -> f32 {
+    ratio("productivity", WORDMARK)
+}
+fn clock_ratio() -> f32 {
+    ratio("10:42", CLOCK)
+}
+
+/// Lines the sentence under the logotype takes, counted for the longer of its two
+/// translations (about 100 characters) and letters 0.55 em wide, a little wider than Archivo.
+fn body_lines(width: f32, body_px: f32) -> f32 {
+    let per_line = (width.min(500.) / (body_px * 0.55)).floor().max(1.);
+    (100. / per_line).ceil().max(2.)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Welcome {
+    /// Logotype and ring one over the other instead of side by side.
+    pub stacked: bool,
+    /// Width of the cell with the logotype and of the one with the actions.
+    pub left_w: f32,
+    /// Width of the cell with the ring.
+    pub ring_cell_w: f32,
+    /// Height of the cell with the logotype. Fixed, because the cell is a cached view and a
+    /// cached view needs a size known before it is drawn; the text gets room for four lines.
+    pub top_h: f32,
+    /// Height of the cell with the ring.
+    pub ring_cell_h: f32,
+    /// Side of the ring.
+    pub ring: f32,
+    pub logo_h: f32,
+    pub wordmark_h: f32,
+    pub body_px: f32,
+}
+
+/// `w` × `h` is the area under the title bar.
+pub fn welcome(w: f32, h: f32) -> Welcome {
+    let stacked = w < 720.;
+    let actions_h = if h >= 600. { 186. } else { 150. };
+    let top_h = (h - actions_h).max(330.);
+    let left_w = if stacked { w } else { (w * 0.5333).round() };
+    let ring_cell_w = if stacked { w } else { w - left_w };
+    let body_px = if w >= 1000. { 22. } else { 18. };
+
+    // The logotype keeps 48 px before it, 24 after, 56 above and 40 below, and leaves room
+    // for the sentence at its widest translation.
+    let avail_w = (left_w - 72.).max(0.);
+    let text_h = body_lines(avail_w, body_px) * body_px * 1.32;
+    let avail_h = (top_h - 96. - text_h - 24.).max(0.);
+    let widest = (logo_ratio() * LOGO_PER_WORDMARK).max(wordmark_ratio());
+    let tall = LOGO_PER_WORDMARK + WORDMARK_GAP + 1.;
+    let wordmark_h = (avail_w / widest)
+        .min(avail_h / tall)
+        .clamp(28., 92.)
+        .round();
+
+    let ring = if stacked {
+        (w - 48.).min(300.)
+    } else {
+        (top_h - 48.).min(ring_cell_w - 48.)
+    }
+    .max(120.);
+    Welcome {
+        stacked,
+        left_w,
+        ring_cell_w,
+        top_h,
+        ring_cell_h: if stacked { ring + 48. } else { top_h },
+        ring,
+        logo_h: (wordmark_h * LOGO_PER_WORDMARK).round(),
+        wordmark_h,
+        body_px,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Home {
+    /// Clock over the field, instead of beside it.
+    pub stacked: bool,
+    /// Width of the clock cell; the whole width when stacked.
+    pub clock_w: f32,
+    /// Height of the digits.
+    pub clock_h: f32,
+    /// Height of the clock cell.
+    pub clock_cell_h: f32,
+    /// Height of the top row, the axis included.
+    pub top_h: f32,
+    pub field_w: f32,
+    pub field_h: f32,
+    /// Width of the workspace cell, or `None` when it takes the whole row.
+    pub info_w: Option<f32>,
+}
+
+/// `w` × `h` is the area right of the sidebar.
+pub fn home(w: f32, h: f32) -> Home {
+    let stacked = w < 480.;
+    let info_w = (w >= 700.).then_some(540.);
+    if stacked {
+        let clock_h = ((w - 49.) / clock_ratio()).clamp(28., 64.).floor();
+        let field_h = 150.;
+        return Home {
+            stacked,
+            clock_w: w,
+            clock_h,
+            clock_cell_h: 26. + clock_h + 20.,
+            top_h: 26. + clock_h + 20. + 1. + field_h + AXIS_HEIGHT + 1. + 1.,
+            field_w: w,
+            field_h,
+            info_w,
+        };
+    }
+    let clock_w = (w * 0.301).clamp(216., 300.).round();
+    // One pixel less than the room: the cell's own border takes it.
+    let clock_h = ((clock_w - 49.) / clock_ratio()).min(92.).floor();
+    let top_h = if h >= 620. {
+        246.
+    } else {
+        (h * 0.36).clamp(190., 246.).round()
+    };
+    Home {
+        stacked,
+        clock_w,
+        clock_h,
+        clock_cell_h: top_h,
+        top_h,
+        field_w: (w - clock_w - 1.).max(0.),
+        field_h: top_h - AXIS_HEIGHT - 1.,
+        info_w,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    /// The title and note of a group over its rows, instead of beside them.
+    pub stacked_groups: bool,
+    /// A control under its label, instead of at the right.
+    pub stacked_rows: bool,
+    /// Width of the cell with the group's title.
+    pub group_w: f32,
+}
+
+/// `w` is the width right of the sidebar.
+pub fn settings(w: f32) -> Settings {
+    let stacked_groups = w < 760.;
+    let group_w = 250.;
+    let rows_w = if stacked_groups { w } else { w - group_w };
+    Settings {
+        stacked_groups,
+        stacked_rows: rows_w < 700.,
+        group_w,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sizes the application has to work at, as window sizes, and the sidebar states.
+    const WINDOWS: [(f32, f32); 3] = [(1200., 760.), (800., 600.), (720., 480.)];
+
+    fn areas() -> Vec<(f32, f32)> {
+        WINDOWS
+            .iter()
+            .flat_map(|(w, h)| {
+                [false, true]
+                    .into_iter()
+                    .map(move |collapsed| content(*w, *h, collapsed))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_content_is_what_the_title_bar_and_the_sidebar_leave() {
+        assert_eq!(content(1200., 760., false), (996., 726.));
+        assert_eq!(content(1200., 760., true), (1144., 726.));
+        assert_eq!(content(100., 20., false), (0., 0.));
+    }
+
+    #[test]
+    fn at_the_approved_size_the_numbers_are_the_ones_of_the_drawing() {
+        let w = welcome(1200., 726.);
+        assert!(!w.stacked);
+        assert_eq!((w.left_w, w.top_h, w.body_px), (640., 540., 22.));
+        assert_eq!((w.wordmark_h, w.logo_h), (92., 200.));
+        assert!(w.ring <= 518. && w.ring > 480., "{}", w.ring);
+
+        let h = home(996., 726.);
+        assert!(!h.stacked);
+        assert_eq!((h.clock_w, h.top_h), (300., 246.));
+        // Every digit is as wide as the widest, so the clock is a little wider than the drawing's.
+        assert_eq!(h.clock_h, ((300. - 49.) / clock_ratio()).floor());
+        assert!((h.field_w - 695.).abs() <= 1., "{}", h.field_w);
+        assert_eq!(h.field_h, 215.);
+        assert_eq!(h.info_w, Some(540.));
+
+        let s = settings(996.);
+        assert!(!s.stacked_groups && !s.stacked_rows);
+    }
+
+    #[test]
+    fn the_lettering_shrinks_with_the_window_and_never_overflows_its_cell() {
+        for w in [1200., 1000., 900., 800., 720., 640.] {
+            let welcome = welcome(w, 566.);
+            let avail = welcome.left_w - 72.;
+            let logo_w = welcome.logo_h * logo_ratio();
+            let word_w = welcome.wordmark_h * wordmark_ratio();
+            // Allowed to touch the floor of 28 only when nothing smaller exists.
+            if welcome.wordmark_h > 28. {
+                assert!(
+                    logo_w <= avail + 1. && word_w <= avail + 1.,
+                    "{w}: {logo_w} {word_w} {avail}"
+                );
+            }
+            // Smaller text (below 1000) leaves more room, so it is not monotonic; it stays
+            // within the sizes of the design.
+            assert!((28.0..=92.).contains(&welcome.wordmark_h), "{w}");
+            assert!(welcome.ring >= 120.);
+        }
+    }
+
+    #[test]
+    fn the_welcome_stacks_only_below_720() {
+        assert!(!welcome(720., 446.).stacked);
+        assert!(welcome(719., 446.).stacked);
+        let narrow = welcome(600., 600.);
+        assert_eq!((narrow.left_w, narrow.ring_cell_w), (600., 600.));
+        assert!(narrow.ring <= 300.);
+    }
+
+    #[test]
+    fn at_every_size_the_clock_and_the_field_share_the_row_without_overflow() {
+        for (w, h) in areas() {
+            let home = home(w, h);
+            if home.stacked {
+                assert_eq!(home.clock_w, w);
+                assert_eq!(home.field_w, w);
+            } else {
+                assert!(home.clock_w + 1. + home.field_w <= w + 0.5, "{w}");
+                assert!(home.field_w >= 280., "{w}: {}", home.field_w);
+            }
+            // The digits fit their cell with its 24 px of padding on both sides.
+            assert!(
+                home.clock_h * clock_ratio() <= home.clock_w - 48. + 1.,
+                "{w}"
+            );
+            assert!(home.clock_h >= 28.);
+            assert!(home.field_h >= 100., "{w}x{h}: {}", home.field_h);
+        }
+    }
+
+    #[test]
+    fn home_stacks_below_480_wide() {
+        assert!(!home(480., 446.).stacked);
+        let stacked = home(479., 446.);
+        assert!(stacked.stacked);
+        assert_eq!(stacked.clock_w, 479.);
+        assert!(stacked.top_h > stacked.field_h);
+        assert_eq!(home(699., 600.).info_w, None);
+        assert_eq!(home(700., 600.).info_w, Some(540.));
+    }
+
+    #[test]
+    fn the_top_row_shortens_with_the_window_but_not_below_what_the_clock_needs() {
+        let tall = home(996., 726.);
+        let low = home(516., 446.);
+        assert!(low.top_h < tall.top_h);
+        // Padding, digits, gap and the two lines of the date.
+        assert!(low.top_h >= 26. + low.clock_h + 12. + 50. + 20., "{low:?}");
+        assert_eq!(home(996., 620.).top_h, 246.);
+        assert!(home(996., 619.).top_h < 246.);
+    }
+
+    #[test]
+    fn the_settings_stack_when_the_rows_get_too_narrow() {
+        let wide = settings(996.);
+        assert!(!wide.stacked_groups && !wide.stacked_rows);
+        // Groups stack first: 759 wide cannot hold the title cell and the rows beside it.
+        let mid = settings(759.);
+        assert!(mid.stacked_groups && !mid.stacked_rows);
+        // The rows are the whole width then, and a control beside its label needs 700.
+        assert!(!settings(700.).stacked_rows);
+        assert!(settings(699.).stacked_rows);
+        // Not stacked, a control still fits beside its label at 760.
+        assert!(!settings(760.).stacked_groups);
+        assert!(settings(760.).stacked_rows);
+        assert!(!settings(950.).stacked_rows);
+        assert!(settings(949.).stacked_rows);
+        // The three-option control is 360 wide; with the row's padding it fits at the
+        // narrowest size the window has.
+        let narrowest = areas().iter().map(|(w, _)| *w).fold(f32::MAX, f32::min);
+        assert!(narrowest - 56. >= 360., "{narrowest}");
+    }
+}

@@ -1,102 +1,156 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use gpui_kit::component::{
-    Collapsible as _, Icon, IconName, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-    sidebar::{Sidebar, SidebarItem as _, SidebarMenu, SidebarMenuItem},
-};
+use gpui_kit::component::{IconName, StyledExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    AnyElement, App, FocusHandle, FontWeight, Role, TestSupportExt as _, WeakEntity, Window, div,
+    px,
+};
+
+use open_productivity_core::Language;
 
 use super::AppView;
+use super::controls::{IconButton, NAV_ITEM_HEIGHT, NavItem};
 use crate::state::Section;
-use crate::text;
+use crate::theme::{self, color};
+use crate::{fonts, text};
 
-impl AppView {
-    pub(super) fn sidebar(
-        &self,
-        workspace_name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let l = self.session.language();
-        let collapsed = self.session.sidebar_collapsed();
-        let section = self.session.section;
+#[derive(Clone, PartialEq)]
+pub struct SidebarProps {
+    pub language: Language,
+    pub name: String,
+    pub collapsed: bool,
+    pub section: Section,
+    /// The toggle moves in the tree when the sidebar resizes; this handle is what keeps the
+    /// keyboard focus on it.
+    pub toggle: FocusHandle,
+}
 
-        // Collapsed, the name shows only its initial; the full name stays as the label.
-        let shown = if collapsed {
-            workspace_name
-                .chars()
-                .next()
-                .map(String::from)
-                .unwrap_or_default()
+pub fn build(
+    props: &SidebarProps,
+    app: &WeakEntity<AppView>,
+    _: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme::palette(cx);
+    let l = props.language;
+    let collapsed = props.collapsed;
+    let rule = color(p.rule);
+
+    let go = |section: Section| {
+        let app = app.clone();
+        move |_: &mut Window, cx: &mut App| {
+            app.update(cx, |this, cx| this.go_to(section, cx)).ok();
+        }
+    };
+    // Where it sits depends on the state, so it is made where it is used.
+    let toggle = || {
+        let app = app.clone();
+        let (icon, name) = if collapsed {
+            (IconName::PanelLeftOpen, text::sidebar_expand(l))
         } else {
-            workspace_name.to_string()
+            (IconName::PanelLeftClose, text::sidebar_collapse(l))
         };
-        let header = div()
-            .id("workspace-name")
-            .test_support()
-            .aria_label(workspace_name.to_string())
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .font_semibold()
-            .when(collapsed, |this| this.text_center())
-            .child(shown);
+        IconButton::new("collapse", name, icon)
+            .focus(props.toggle.clone())
+            .on_press(move |_, cx| {
+                app.update(cx, |this, cx| this.toggle_sidebar(cx)).ok();
+            })
+    };
 
-        let home = SidebarMenu::new().child(
-            SidebarMenuItem::new(text::nav_home(l))
-                .id("nav-home")
-                .icon(IconName::LayoutDashboard)
-                .active(section == Section::Home)
-                .on_click(cx.listener(|this, _, _, cx| this.go_to(Section::Home, cx))),
-        );
-        let settings = SidebarMenu::new()
-            .collapsed(collapsed)
-            .child(
-                SidebarMenuItem::new(text::nav_settings(l))
-                    .id("nav-settings")
-                    .icon(IconName::Settings)
-                    .active(section == Section::Settings)
-                    .on_click(cx.listener(|this, _, _, cx| this.go_to(Section::Settings, cx))),
+    // Collapsed, the name shows only its initial; the full name stays as the label.
+    let shown = if collapsed {
+        props
+            .name
+            .chars()
+            .next()
+            .map(String::from)
+            .unwrap_or_default()
+    } else {
+        props.name.clone()
+    };
+    let name = div()
+        .id("workspace-name")
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(props.name.clone())
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .font_family(fonts::DISPLAY)
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .text_size(px(15.))
+        .child(shown);
+
+    let header = div()
+        .h_flex()
+        .flex_none()
+        .h(px(56.))
+        .items_center()
+        .border_b_1()
+        .border_color(rule)
+        .map(|this| {
+            if collapsed {
+                this.justify_center().child(name.w_full().text_center())
+            } else {
+                this.px(px(18.))
+                    .gap(px(8.))
+                    .child(name.flex_1())
+                    .child(toggle())
+            }
+        });
+
+    div()
+        .size_full()
+        .v_flex()
+        .bg(color(p.paper))
+        .text_color(color(p.ink))
+        .border_r_1()
+        .border_color(rule)
+        .child(header)
+        .when(collapsed, |this| {
+            this.child(
+                div()
+                    .h_flex()
+                    .flex_none()
+                    .h(px(NAV_ITEM_HEIGHT))
+                    .justify_center()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(rule)
+                    .child(toggle()),
             )
-            .render("nav-footer", window, cx);
-        let toggle_icon = if collapsed {
-            IconName::PanelLeftOpen
-        } else {
-            IconName::PanelLeftClose
-        };
-        let toggle_label = if collapsed {
-            text::sidebar_expand(l)
-        } else {
-            text::sidebar_collapse(l)
-        };
-        let footer = div().v_flex().w_full().gap_2().child(settings).child(
+        })
+        .child(
             div()
-                .h_flex()
-                .w_full()
-                .when(collapsed, |this| this.justify_center())
-                .when(!collapsed, |this| this.justify_end())
+                .id("nav")
+                .role(Role::Tree)
+                .aria_label(text::nav_label(l))
+                .v_flex()
                 .child(
-                    // Not the library's toggle: the sidebar changes the identity of what it
-                    // holds when it resizes, which would drop the keyboard focus. This
-                    // button's focus handle belongs to the view, so it survives.
-                    Button::new("collapse")
-                        .ghost()
-                        .small()
-                        .icon(Icon::new(toggle_icon).size_4())
-                        .accessibility_label(toggle_label)
-                        .track_focus(&self.toggle_focus)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                    NavItem::new(
+                        "nav-home",
+                        text::nav_home(l),
+                        IconName::LayoutDashboard,
+                        props.section == Section::Home,
+                        collapsed,
+                    )
+                    .on_press(go(Section::Home)),
                 ),
-        );
-
-        Sidebar::<SidebarMenu>::new("sidebar")
-            .collapsed(collapsed)
-            .header(header)
-            .child(home)
-            .footer(footer)
-    }
+        )
+        .child(div().flex_1())
+        .child(
+            div().border_t_1().border_color(rule).child(
+                NavItem::new(
+                    "nav-settings",
+                    text::nav_settings(l),
+                    IconName::Settings,
+                    props.section == Section::Settings,
+                    collapsed,
+                )
+                .on_press(go(Section::Settings)),
+            ),
+        )
+        .into_any_element()
 }

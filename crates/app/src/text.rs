@@ -44,6 +44,26 @@ pub fn change_workspace(l: Language) -> &'static str {
     pick(l, "Cambiar de workspace", "Switch workspace")
 }
 
+pub fn today(l: Language) -> &'static str {
+    pick(l, "hoy", "today")
+}
+
+pub fn day_field_label(l: Language) -> &'static str {
+    pick(
+        l,
+        "Campo del día, de las 06 a las 24 horas. La columna naranja es la hora actual.",
+        "Field of the day, from 06 to 24 hours. The orange column is the current time.",
+    )
+}
+
+pub fn ring_label(l: Language) -> &'static str {
+    pick(
+        l,
+        "Anillo de cuadrados con una luz que gira",
+        "Ring of squares with a turning light",
+    )
+}
+
 pub fn path_label(l: Language) -> &'static str {
     pick(l, "Ruta", "Path")
 }
@@ -62,6 +82,10 @@ pub fn nav_home(l: Language) -> &'static str {
 
 pub fn nav_settings(l: Language) -> &'static str {
     pick(l, "Configuración", "Settings")
+}
+
+pub fn nav_label(l: Language) -> &'static str {
+    pick(l, "Secciones", "Sections")
 }
 
 pub fn sidebar_collapse(l: Language) -> &'static str {
@@ -144,14 +168,10 @@ pub fn theme_dark(l: Language) -> &'static str {
     pick(l, "Oscuro", "Dark")
 }
 
-// The settings screen of the next task shows it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn motion_label(l: Language) -> &'static str {
     pick(l, "Movimiento", "Motion")
 }
 
-// The settings screen of the next task shows it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn motion_description(l: Language) -> &'static str {
     pick(
         l,
@@ -160,8 +180,6 @@ pub fn motion_description(l: Language) -> &'static str {
     )
 }
 
-// The settings screen of the next task shows it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn motion_still(l: Language) -> &'static str {
     pick(l, "Detenido", "Still")
 }

@@ -1,181 +1,429 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, StyledExt as _,
-    button::{Button, ButtonGroup},
-    radio::{Radio, RadioGroup},
-    scroll::ScrollableElement as _,
-};
-use gpui_kit::prelude::*;
-use gpui_kit::{Context, TestSupportExt as _, div, px};
+use std::rc::Rc;
 
-use open_productivity_core::{Language, ThemePreference, Weekday};
+use gpui_kit::component::StyledExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Div, ElementId, FontWeight, Role, SharedString, TestSupportExt as _,
+    WeakEntity, Window, div, px,
+};
+
+use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
 use super::AppView;
-use crate::text;
+use super::controls::{OnPress, Segment, segmented};
+use super::layout;
+use super::parts::{display_title, grid_cell, scrolling, title};
+use crate::clock::WeekDay;
+use crate::theme::{self, Palette, color};
+use crate::{fonts, text};
 
-impl AppView {
-    pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let l = self.session.language();
-        let border = cx.theme().border;
-        let muted = cx.theme().muted_foreground;
+#[derive(Clone, PartialEq)]
+pub struct SettingsProps {
+    pub language: Language,
+    pub saved_language: Option<Language>,
+    pub theme: ThemePreference,
+    pub motion: MotionPreference,
+    pub first: Weekday,
+    pub week: [WeekDay; 7],
+    pub layout: layout::Settings,
+}
 
-        let group = |id: &'static str, title: &'static str, note: &'static str| {
+/// One option of a segmented control.
+struct Choice {
+    id: ElementId,
+    name: SharedString,
+    shown: SharedString,
+    chosen: bool,
+    press: OnPress,
+}
+
+/// A press that calls a method of the view.
+fn press(
+    app: &WeakEntity<AppView>,
+    f: impl Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static,
+) -> OnPress {
+    let app = app.clone();
+    Rc::new(move |window, cx| {
+        app.update(cx, |this, cx| f(this, window, cx)).ok();
+    })
+}
+
+fn choices(
+    id: &'static str,
+    name: &str,
+    choices: Vec<Choice>,
+    roving: bool,
+    fill_width: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let ids: Rc<[ElementId]> = choices.iter().map(|c| c.id.clone()).collect();
+    let count = choices.len();
+    segmented(id, name.to_string(), cx)
+        // Three options of 120 px; narrower if the row is.
+        .when(!fill_width, |this| {
+            this.w(px(120. * count as f32)).max_w_full()
+        })
+        .when(fill_width, |this| this.w_full())
+        .children(choices.into_iter().enumerate().map(|(index, choice)| {
+            let press = choice.press;
+            let segment = Segment::new(choice.id, choice.name, choice.shown, choice.chosen)
+                .first(index == 0)
+                .on_press(move |window, cx| press(window, cx));
+            if roving {
+                segment.arrows(ids.clone(), index)
+            } else {
+                segment
+            }
+        }))
+}
+
+fn row(
+    label: &str,
+    description: &str,
+    p: Palette,
+    stacked: bool,
+    control: impl IntoElement,
+) -> Div {
+    let text_block = div()
+        .v_flex()
+        .max_w(px(270.))
+        .child(
             div()
-                .id(id)
-                .test_support()
-                .v_flex()
-                .gap_4()
-                .p_4()
-                .border_1()
-                .border_color(border)
-                .rounded(cx.theme().radius)
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_1()
-                        .child(div().text_lg().font_semibold().child(title))
-                        .child(div().text_sm().text_color(muted).child(note)),
-                )
-        };
-        let option = |label: &'static str, description: &'static str| {
+                .text_size(px(17.))
+                .font_weight(FontWeight::BOLD)
+                .child(label.to_string()),
+        )
+        .child(
+            div()
+                .mt(px(4.))
+                .text_size(px(14.))
+                .line_height(gpui_kit::relative(1.4))
+                .text_color(color(p.ink_soft))
+                .child(description.to_string()),
+        );
+    div()
+        .border_b_1()
+        .border_color(color(p.rule))
+        .px(px(28.))
+        .py(px(24.))
+        .gap(px(16.))
+        .map(|this| {
+            if stacked {
+                this.v_flex().child(text_block).child(control)
+            } else {
+                this.h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(24.))
+                    .child(text_block)
+                    .child(control)
+            }
+        })
+}
+
+fn group(
+    id: &'static str,
+    heading: &str,
+    note: &str,
+    p: Palette,
+    lay: layout::Settings,
+    rows: Vec<AnyElement>,
+) -> impl IntoElement {
+    let rule = color(p.rule);
+    let intro = div()
+        .flex_none()
+        .px(px(28.))
+        .py(px(24.))
+        .map(|this| {
+            if lay.stacked_groups {
+                this.border_b_1()
+            } else {
+                this.w(px(lay.group_w)).border_r_1()
+            }
+        })
+        .border_color(rule)
+        .child(title(19.).child(heading.to_string()))
+        .child(
+            div()
+                .mt(px(8.))
+                .text_size(px(14.))
+                .line_height(gpui_kit::relative(1.4))
+                .text_color(color(p.ink_soft))
+                .child(note.to_string()),
+        );
+    div()
+        .id(id)
+        .test_support()
+        .border_b_1()
+        .border_color(rule)
+        .map(|this| {
+            if lay.stacked_groups {
+                this.v_flex()
+            } else {
+                this.h_flex()
+            }
+        })
+        .child(intro)
+        .child(
             div()
                 .v_flex()
-                .gap_2()
-                .child(div().font_medium().child(label))
-                .child(div().text_sm().text_color(muted).child(description))
-        };
+                .flex_1()
+                .min_w_0()
+                .bg(color(p.sheet))
+                .children(rows),
+        )
+}
 
-        let language = ButtonGroup::new("language")
-            .outline()
-            .child(
-                Button::new("language-system")
-                    .label(text::system_option(l))
-                    .selected(self.session.saved_language().is_none())
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.set_language(None, window, cx)),
-                    ),
-            )
-            .children(Language::ALL.map(|language| {
-                Button::new(match language {
-                    Language::Es => "language-es",
-                    Language::En => "language-en",
-                })
-                .label(text::language_name(language))
-                .selected(self.session.saved_language() == Some(language))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_language(Some(language), window, cx)
-                }))
-            }));
+pub fn build(
+    props: &SettingsProps,
+    app: &WeakEntity<AppView>,
+    _: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme::palette(cx);
+    let l = props.language;
+    let lay = props.layout;
+    let rule = color(p.rule);
 
-        let themes = [
-            (
-                "theme-system",
-                text::system_option(l),
-                ThemePreference::System,
-            ),
-            ("theme-light", text::theme_light(l), ThemePreference::Light),
-            ("theme-dark", text::theme_dark(l), ThemePreference::Dark),
-        ];
-        let theme =
-            ButtonGroup::new("theme")
-                .outline()
-                .children(themes.map(|(id, label, preference)| {
-                    Button::new(id)
-                        .label(label)
-                        .selected(self.session.theme() == preference)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.set_theme(preference, window, cx)
-                        }))
-                }));
-
-        let first = self.session.first_weekday();
-        let first_day = RadioGroup::horizontal("first-day")
-            .selected_index(Weekday::ALL.iter().position(|d| *d == first))
-            .children(Weekday::ALL.iter().map(|day| {
-                Radio::new(("first-day", *day as usize)).label(text::weekday_name(l, *day))
-            }))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                this.set_first_weekday(Weekday::ALL[*index], cx)
-            }));
-
-        let week = div().id("week").h_flex().gap_2().flex_wrap().children(
-            first.week_from().into_iter().enumerate().map(|(i, day)| {
-                let short = text::weekday_short(l, day);
-                div()
-                    .id(("week-day", i))
-                    .test_support()
-                    .aria_label(short)
-                    .w(px(56.))
-                    .py_2()
-                    .text_center()
-                    .text_sm()
-                    .border_1()
-                    .border_color(border)
-                    .rounded(cx.theme().radius)
-                    .child(short)
+    let language = {
+        let option = |id: &'static str, name: &'static str, value: Option<Language>| Choice {
+            id: id.into(),
+            name: name.into(),
+            shown: name.into(),
+            chosen: props.saved_language == value,
+            press: press(app, move |this, window, cx| {
+                this.set_language(value, window, cx)
             }),
+        };
+        choices(
+            "language",
+            text::language_label(l),
+            vec![
+                option("language-system", text::system_option(l), None),
+                option(
+                    "language-es",
+                    text::language_name(Language::Es),
+                    Some(Language::Es),
+                ),
+                option(
+                    "language-en",
+                    text::language_name(Language::En),
+                    Some(Language::En),
+                ),
+            ],
+            false,
+            false,
+            cx,
+        )
+    };
+    let theme_choice = {
+        let option = |id: &'static str, name: &'static str, value: ThemePreference| Choice {
+            id: id.into(),
+            name: name.into(),
+            shown: name.into(),
+            chosen: props.theme == value,
+            press: press(app, move |this, window, cx| {
+                this.set_theme(value, window, cx)
+            }),
+        };
+        choices(
+            "theme",
+            text::theme_label(l),
+            vec![
+                option(
+                    "theme-system",
+                    text::system_option(l),
+                    ThemePreference::System,
+                ),
+                option("theme-light", text::theme_light(l), ThemePreference::Light),
+                option("theme-dark", text::theme_dark(l), ThemePreference::Dark),
+            ],
+            false,
+            false,
+            cx,
+        )
+    };
+    let motion = {
+        let option = |id: &'static str, name: &'static str, value: MotionPreference| Choice {
+            id: id.into(),
+            name: name.into(),
+            shown: name.into(),
+            chosen: props.motion == value,
+            press: press(app, move |this, _, cx| this.set_motion(value, cx)),
+        };
+        choices(
+            "motion",
+            text::motion_label(l),
+            vec![
+                option(
+                    "motion-system",
+                    text::system_option(l),
+                    MotionPreference::System,
+                ),
+                option(
+                    "motion-still",
+                    text::motion_still(l),
+                    MotionPreference::Still,
+                ),
+            ],
+            false,
+            false,
+            cx,
+        )
+    };
+    let first_day = choices(
+        "first-day-options",
+        text::first_day_label(l),
+        Weekday::ALL
+            .iter()
+            .map(|day| Choice {
+                id: ("first-day", *day as usize).into(),
+                name: text::weekday_name(l, *day).into(),
+                shown: text::weekday_short(l, *day).into(),
+                chosen: props.first == *day,
+                press: {
+                    let day = *day;
+                    press(app, move |this, _, cx| this.set_first_weekday(day, cx))
+                },
+            })
+            .collect(),
+        true,
+        true,
+        cx,
+    );
+
+    let week = div()
+        .px(px(28.))
+        .pt(px(22.))
+        .pb(px(26.))
+        .child(
+            div()
+                .mb(px(12.))
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text::week_preview(l)),
+        )
+        .child(
+            div()
+                .id("week")
+                .h_flex()
+                .h(px(64.))
+                .border_1()
+                .border_color(rule)
+                .children(props.week.iter().enumerate().map(|(i, day)| {
+                    let short = text::weekday_short(l, day.weekday);
+                    let name = format!("{short} {}", day.day);
+                    div()
+                        .id(("week-day", i))
+                        .test_support()
+                        .role(Role::Cell)
+                        .aria_label(name)
+                        .when(day.today, |this| this.aria_description(text::today(l)))
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .pl(px(10.))
+                        .pt(px(8.))
+                        .text_size(px(13.))
+                        .when(i > 0, |this| this.border_l_1().border_color(rule))
+                        .map(|this| {
+                            if day.today {
+                                this.bg(color(p.signal)).text_color(color(p.on_signal))
+                            } else {
+                                this
+                            }
+                        })
+                        .child(short)
+                        .child(
+                            div()
+                                .mt(px(2.))
+                                .text_size(px(19.))
+                                .font_weight(FontWeight::BOLD)
+                                .font_features(fonts::tnum())
+                                .child(day.day.to_string()),
+                        )
+                })),
         );
 
-        div()
-            .id("settings")
-            .test_support()
-            .absolute()
-            .size_full()
-            .child(
-                div()
-                    .id("settings-scroll")
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_6()
-                            .p_6()
-                            .max_w(px(720.))
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_semibold()
-                                    .child(text::settings_title(l)),
-                            )
-                            .child(
-                                group(
-                                    "group-device",
-                                    text::group_device(l),
-                                    text::group_device_note(l),
-                                )
-                                .child(
-                                    option(text::language_label(l), text::language_description(l))
-                                        .child(div().h_flex().child(language)),
-                                )
-                                .child(
-                                    option(text::theme_label(l), text::theme_description(l))
-                                        .child(div().h_flex().child(theme)),
-                                ),
-                            )
-                            .child(
-                                group(
-                                    "group-workspace",
-                                    text::group_workspace(l),
-                                    text::group_workspace_note(l),
-                                )
-                                .child(
-                                    option(
-                                        text::first_day_label(l),
-                                        text::first_day_description(l),
-                                    )
-                                    .child(first_day)
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(muted)
-                                            .child(text::week_preview(l)),
-                                    )
-                                    .child(week),
-                                ),
-                            ),
-                    ),
-            )
-    }
+    let content = div()
+        .v_flex()
+        .min_h_full()
+        .child(
+            div()
+                .px(px(28.))
+                .pt(px(30.))
+                .pb(px(28.))
+                .border_b_1()
+                .border_color(rule)
+                .child(
+                    display_title()
+                        .id("settings-title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .child(text::settings_title(l)),
+                ),
+        )
+        .child(group(
+            "group-device",
+            text::group_device(l),
+            text::group_device_note(l),
+            p,
+            lay,
+            vec![
+                row(
+                    text::language_label(l),
+                    text::language_description(l),
+                    p,
+                    lay.stacked_rows,
+                    language,
+                )
+                .into_any_element(),
+                row(
+                    text::theme_label(l),
+                    text::theme_description(l),
+                    p,
+                    lay.stacked_rows,
+                    theme_choice,
+                )
+                .into_any_element(),
+                row(
+                    text::motion_label(l),
+                    text::motion_description(l),
+                    p,
+                    lay.stacked_rows,
+                    motion,
+                )
+                .into_any_element(),
+            ],
+        ))
+        .child(group(
+            "group-workspace",
+            text::group_workspace(l),
+            text::group_workspace_note(l),
+            p,
+            lay,
+            vec![
+                // Seven options never fit beside their label: always under it.
+                row(
+                    text::first_day_label(l),
+                    text::first_day_description(l),
+                    p,
+                    true,
+                    first_day,
+                )
+                .into_any_element(),
+                week.into_any_element(),
+            ],
+        ))
+        .child(
+            grid_cell(p)
+                .id("settings-grid")
+                .test_support()
+                .flex_1()
+                .min_h(px(24.)),
+        );
+
+    scrolling("settings", content).into_any_element()
 }

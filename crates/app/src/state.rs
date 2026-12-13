@@ -238,8 +238,6 @@ impl Session {
         self.save_prefs();
     }
 
-    // The settings screen of the next task uses it.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn set_motion(&mut self, motion: MotionPreference) {
         self.prefs.motion = motion;
         self.save_prefs();

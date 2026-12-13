@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Small pieces of the design that several screens share: the empty-cell grid, the type
+//! styles, the notice and the title bar.
+
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, StyledExt as _, TitleBar, scroll::ScrollableElement as _,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, Div, FontWeight, Hsla, Role, SharedString, TestSupportExt as _, canvas, div, fill,
+    point, px, relative, size,
+};
+
+use open_productivity_core::Language;
+
+use crate::lettering::Mark;
+use crate::state::{Notice, NoticeKind};
+use crate::theme::{Palette, color};
+use crate::{fonts, text};
+
+/// Where a thin line of the grid goes, one every this many pixels.
+const GRID: f32 = 24.;
+
+/// Zero-width spaces after the separators of a path, so a long one is broken there and not
+/// in the middle of a name when there is a choice.
+pub fn breakable(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 8);
+    for c in path.chars() {
+        out.push(c);
+        if c == '/' || c == '\\' {
+            out.push('\u{200B}');
+        }
+    }
+    out
+}
+
+/// The 24 px grid of the empty zones, drawn behind whatever is placed over it.
+pub fn grid(p: Palette) -> impl IntoElement {
+    let line = color(p.rule_faint);
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let mut x = 0.;
+            while x < w {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        bounds.origin + point(px(x), px(0.)),
+                        size(px(1.), bounds.size.height),
+                    ),
+                    line,
+                ));
+                x += GRID;
+            }
+            let mut y = 0.;
+            while y < h {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        bounds.origin + point(px(0.), px(y)),
+                        size(bounds.size.width, px(1.)),
+                    ),
+                    line,
+                ));
+                y += GRID;
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// A cell of the empty grid: the grid behind and, in front, whatever the caller adds.
+pub fn grid_cell(p: Palette) -> Div {
+    div().relative().child(grid(p))
+}
+
+/// The space left in a column or a window, which `child` fills. Taking the size from an
+/// absolute box is what gives a percentage height something definite to be a percentage
+/// of, and a cached view needs exactly that.
+pub fn fill_space(child: impl IntoElement) -> Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .child(div().absolute().top_0().left_0().size_full().child(child))
+}
+
+/// `content` in an area that scrolls vertically, with a scrollbar, as large as the space it
+/// is given. `id` names the area for tests and screen readers; the scrolling element inside
+/// is `{id}-scroll`.
+pub fn scrolling(id: &'static str, content: impl IntoElement) -> impl IntoElement {
+    div().id(id).test_support().size_full().child(
+        div()
+            .id(SharedString::from(format!("{id}-scroll")))
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(content),
+    )
+}
+
+/// The sizes of the type of the design. `Display` is the face of the titles.
+pub fn display(size: f32, line: f32) -> Div {
+    div()
+        .font_family(fonts::DISPLAY)
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .text_size(px(size))
+        .line_height(relative(line))
+}
+
+/// 44 px: the title of a view.
+pub fn display_title() -> Div {
+    display(44., 1.)
+}
+
+/// 37 px: what is done now. One per screen.
+pub fn headline() -> Div {
+    display(37., 1.06)
+}
+
+/// 17 px, 19 px in groups: the title of a cell.
+pub fn title(size: f32) -> Div {
+    display(size, 1.15)
+}
+
+pub fn label_text(p: Palette) -> Div {
+    div().text_size(px(13.)).text_color(color(p.ink_soft))
+}
+
+/// What the application says about something that went wrong or that it could not save:
+/// always an icon and text, never only a color.
+pub fn notice(notice: &Notice, language: Language, p: Palette) -> impl IntoElement {
+    let message: SharedString = notice.text(language).into();
+    let (icon, tone) = match notice.kind {
+        NoticeKind::Error => (IconName::CircleX, color(p.error)),
+        NoticeKind::Warning => (IconName::TriangleAlert, color(p.ink)),
+    };
+    div()
+        .id("notice")
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(message.clone())
+        .h_flex()
+        .items_start()
+        .gap(px(12.))
+        .px(px(16.))
+        .py(px(12.))
+        .bg(color(p.sheet))
+        .border_1()
+        .border_color(tone)
+        .text_color(tone)
+        .text_size(px(14.))
+        .child(Icon::new(icon).size(px(18.)).flex_none())
+        .child(div().flex_1().min_w_0().child(message))
+}
+
+/// The title bar: the mark and the name, and the controls of the window at the right.
+pub fn title_bar(cx: &App) -> impl IntoElement {
+    let ink: Hsla = cx.theme().foreground;
+    TitleBar::new().child(
+        div()
+            .h_flex()
+            .items_center()
+            .gap(px(9.))
+            .text_size(px(13.))
+            .child(Mark::new(px(14.), ink))
+            .child(text::APP_TITLE),
+    )
+}
