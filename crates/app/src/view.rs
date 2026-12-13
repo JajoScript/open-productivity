@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#[expect(dead_code, reason = "the screens that use it arrive in the next task")]
+mod cell_field;
 mod settings;
 mod sidebar;
 mod welcome;
