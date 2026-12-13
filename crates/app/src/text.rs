@@ -56,11 +56,11 @@ pub fn day_field_label(l: Language) -> &'static str {
     )
 }
 
-pub fn ring_label(l: Language) -> &'static str {
+pub fn python_label(l: Language) -> &'static str {
     pick(
         l,
-        "Anillo de cuadrados con una luz que gira",
-        "Ring of squares with a turning light",
+        "Python, el perro de la aplicación, dibujado con cuadrados",
+        "Python, the app's dog, drawn with squares",
     )
 }
 

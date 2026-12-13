@@ -98,13 +98,13 @@ impl AppView {
         let lay = layout::welcome(w, h);
         let actions_h = lay.actions_h;
 
-        let ring = div()
-            .id("ring")
+        let face = div()
+            .id("python")
             .test_support()
             .role(Role::Image)
-            .aria_label(text::ring_label(l))
+            .aria_label(text::python_label(l))
             .flex_none()
-            .size(px(lay.ring))
+            .size(px(lay.face))
             .child(self.field.clone());
         let logo = show(
             &self.logo,
@@ -114,21 +114,21 @@ impl AppView {
                 .flex_none(),
             window,
         );
-        let ring_cell = div()
+        let face_cell = div()
             .flex_none()
             .h_flex()
             .items_center()
             .justify_center()
-            .h(px(lay.ring_cell_h))
+            .h(px(lay.face_cell_h))
             .map(|this| {
                 if lay.stacked {
                     this.w_full().border_t_1()
                 } else {
-                    this.w(px(lay.ring_cell_w)).border_l_1()
+                    this.w(px(lay.face_cell_w)).border_l_1()
                 }
             })
             .border_color(rule)
-            .child(ring);
+            .child(face);
         let top = div()
             .flex_none()
             .border_b_1()
@@ -141,7 +141,7 @@ impl AppView {
                 }
             })
             .child(logo)
-            .child(ring_cell);
+            .child(face_cell);
 
         let app = cx.weak_entity();
         let choose = move |create: bool| {

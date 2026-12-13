@@ -3,12 +3,22 @@
 //! The squares of the cell field: which squares exist, where, how big and in which tone.
 //! No window code, so everything here is plain data and testable.
 
+use std::sync::LazyLock;
+
 /// First hour of the day axis.
 const DAY_START: f32 = 6.;
 /// End of the day axis.
 const DAY_END: f32 = 24.;
 const DAY_CELL: f32 = 12.;
-const RING_CELL: f32 = 14.;
+/// Columns of both Python drawings; the cell is as wide as the area allows for them.
+const PYTHON_COLUMNS: usize = 51;
+/// Rows of the drawings, counting the empty one the text files leave out at the end, so the
+/// face sits where it was approved.
+const PYTHON_ROWS: usize = 44;
+/// Where the drawings come from, in a 256 px picture of the face that the light is written
+/// for: the pitch of the squares and the centre of the box around the face.
+const PICTURE_PITCH: f32 = 3.64;
+const PICTURE_CENTRE: (f32, f32) = (128., 128.5);
 /// Smallest square, in device pixels, that may get a hole.
 const MIN_HOLE_SIZE: f32 = 5.;
 /// Thinnest frame a square with a hole may have, in device pixels.
@@ -17,10 +27,9 @@ const MIN_FRAME: f32 = 2.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Field {
     /// `now` is the hour of the day, 0.0 to 24.0.
-    Day {
-        now: f32,
-    },
-    Ring,
+    Day { now: f32 },
+    /// Python, the dog of the app, in the version for a dark or a light theme.
+    Python { dark: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +118,7 @@ pub fn cells(field: Field, width: f32, height: f32, seconds: f32) -> Vec<Cell> {
     let seconds = if seconds.is_finite() { seconds } else { 0. };
     match field {
         Field::Day { now } => day(now, width, height, seconds),
-        Field::Ring => ring(width, height, seconds),
+        Field::Python { dark } => python(dark, width, height, seconds),
     }
 }
 
@@ -192,43 +201,99 @@ fn day(now: f32, width: f32, height: f32, t: f32) -> Vec<Cell> {
     out
 }
 
-fn ring(width: f32, height: f32, t: f32) -> Vec<Cell> {
-    let Some((nx, ny)) = grid(width, height, RING_CELL) else {
-        return Vec::new();
-    };
-    // Centre the grid in the area; the ring is centred in the grid.
-    let offset = (
-        ((width - nx as f32 * RING_CELL) / 2.).floor(),
-        ((height - ny as f32 * RING_CELL) / 2.).floor(),
-    );
-    let radius = width.min(height) * 0.47;
-    let (sin, cos) = (t * 0.5).sin_cos();
+/// What a character of a drawing says about its square.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    /// `1` to `9`, out of 9.
+    Level(u8),
+    /// `.`, the skin: it is only shaded.
+    Skin,
+}
 
-    let mut out = Vec::new();
-    for i in 0..nx {
-        for j in 0..ny {
-            let x = (i as f32 + 0.5 - nx as f32 / 2.) * RING_CELL / radius;
-            let y = (j as f32 + 0.5 - ny as f32 / 2.) * RING_CELL / radius;
-            let r = x.hypot(y);
-            let q = (r - 0.66) / 0.33;
-            // Also rejects the empty centre, where `r` is 0.
-            if q.abs() >= 1. {
-                continue;
-            }
-            // Light from a point that orbits the ring, over the curved surface of a torus.
-            let z = (1. - q * q).sqrt();
-            let light = (x / r * q) * cos * 0.85 + (y / r * q) * sin * 0.85 + z * 0.42;
-            let v = (0.98 - 0.95 * light.max(0.)
-                + 0.06 * (i as f32 * 0.7 + j as f32 * 0.9 + t).sin())
-            .min(1.);
-            let size = (v.max(0.) * (RING_CELL - 1.5)).round().min(RING_CELL - 1.);
-            if size < 2. {
-                continue;
-            }
-            out.push(square(i, j, RING_CELL, size, offset, Tone::Next));
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    col: usize,
+    row: usize,
+    mark: Mark,
+    /// Light from the point of view of the face, which does not change with time.
+    normal: (f32, f32, f32),
+}
+
+fn read_drawing(art: &str) -> Vec<Spot> {
+    let mut spots = Vec::new();
+    for (row, line) in art.lines().enumerate().take(PYTHON_ROWS) {
+        for (col, ch) in line.chars().enumerate().take(PYTHON_COLUMNS) {
+            let mark = match ch {
+                '1'..='9' => Mark::Level(ch as u8 - b'0'),
+                '.' => Mark::Skin,
+                _ => continue,
+            };
+            // The middle of the square, in the units of the picture the light is defined on.
+            let x =
+                PICTURE_CENTRE.0 + (col as f32 + 0.5 - PYTHON_COLUMNS as f32 / 2.) * PICTURE_PITCH;
+            let y = PICTURE_CENTRE.1 + (row as f32 + 0.5 - PYTHON_ROWS as f32 / 2.) * PICTURE_PITCH;
+            spots.push(Spot {
+                col,
+                row,
+                mark,
+                normal: normal(x, y),
+            });
         }
     }
-    out
+    spots
+}
+
+/// An ellipsoid for the head, and a bulge for the muzzle.
+fn normal(x: f32, y: f32) -> (f32, f32, f32) {
+    let (mut nx, mut ny) = ((x - 128.) / 90., (y - 128.) / 78.);
+    let mut nz = (1. - (nx * nx + ny * ny).min(0.97)).sqrt();
+    let (mx, my) = ((x - 172.) / 42., (y - 165.) / 42.);
+    let e = mx * mx + my * my;
+    if e < 1. {
+        let w = 1. - e;
+        nx = nx * (1. - w) + mx * w * 1.2;
+        ny = ny * (1. - w) + my * w * 1.2;
+        nz = (1. - (nx * nx + ny * ny).min(0.97)).max(0.03).sqrt();
+    }
+    (nx, ny, nz)
+}
+
+static DARK_DRAWING: LazyLock<Vec<Spot>> =
+    LazyLock::new(|| read_drawing(include_str!("../assets/logos/python-dark.txt")));
+static LIGHT_DRAWING: LazyLock<Vec<Spot>> =
+    LazyLock::new(|| read_drawing(include_str!("../assets/logos/python-light.txt")));
+
+fn python(dark: bool, width: f32, height: f32, t: f32) -> Vec<Cell> {
+    // `!(x >= ..)` also rejects NaN; the area must be finite for `min` to be right.
+    if !(width.is_finite() && height.is_finite()) {
+        return Vec::new();
+    }
+    let cell = (width.min(height) / PYTHON_COLUMNS as f32).floor();
+    if cell < 1. {
+        return Vec::new();
+    }
+    let offset = (
+        ((width - cell * PYTHON_COLUMNS as f32) / 2.).floor(),
+        ((height - cell * PYTHON_ROWS as f32) / 2.).floor(),
+    );
+    let (sin, cos) = (t * 0.5).sin_cos();
+    let spots = if dark { &DARK_DRAWING } else { &LIGHT_DRAWING };
+
+    spots
+        .iter()
+        .filter_map(|spot| {
+            let (nx, ny, nz) = spot.normal;
+            let light = (nx * cos * 0.75 + ny * sin * 0.75 + nz * 0.45).clamp(0., 1.);
+            let v = match (spot.mark, dark) {
+                (Mark::Level(n), true) => (0.5 + 0.6 * light) * n as f32 / 9.,
+                (Mark::Level(n), false) => n as f32 / 9.,
+                (Mark::Skin, _) => 0.40 - 0.36 * light,
+            };
+            let room = cell - 1.;
+            let size = (v * room).round().min(room);
+            (size >= 1.).then(|| square(spot.col, spot.row, cell, size, offset, Tone::Next))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -362,34 +427,137 @@ mod tests {
         assert_eq!(cells.len(), 58 * 17);
     }
 
+    const DARK: Field = Field::Python { dark: true };
+    const LIGHT: Field = Field::Python { dark: false };
+
+    fn python_cell(side: f32) -> f32 {
+        (side / PYTHON_COLUMNS as f32).floor()
+    }
+
     #[test]
-    fn ring_has_an_empty_centre_and_is_all_next() {
-        let cells = cells(Field::Ring, 560., 560., 2.);
-        assert!(!cells.is_empty());
-        assert!(cells.iter().all(|c| c.tone == Tone::Next));
-        let centre = 280.;
+    fn both_drawings_are_read_whole_and_fit_the_columns() {
+        for (art, spots) in [
+            (
+                include_str!("../assets/logos/python-dark.txt"),
+                &DARK_DRAWING,
+            ),
+            (
+                include_str!("../assets/logos/python-light.txt"),
+                &LIGHT_DRAWING,
+            ),
+        ] {
+            let drawn = art.chars().filter(|c| !c.is_whitespace()).count();
+            assert_eq!(spots.len(), drawn, "a character was not understood");
+            assert!(art.lines().all(|l| l.chars().count() <= PYTHON_COLUMNS));
+            assert!(art.lines().count() <= PYTHON_ROWS);
+            assert!(
+                spots
+                    .iter()
+                    .all(|s| s.col < PYTHON_COLUMNS && s.row < PYTHON_ROWS)
+            );
+        }
+    }
+
+    fn has(spots: &[Spot], col: usize, row: usize) -> bool {
+        spots.iter().any(|s| (s.col, s.row) == (col, row))
+    }
+
+    #[test]
+    fn the_eyes_and_the_nose_are_empty_in_dark_and_full_in_light() {
+        // The left eye, and the nose, which is the big shape on the right.
+        for (col, row) in [(22, 20), (22, 21), (42, 21)] {
+            assert!(!has(&DARK_DRAWING, col, row), "dark {col},{row}");
+            assert!(has(&LIGHT_DRAWING, col, row), "light {col},{row}");
+        }
+    }
+
+    #[test]
+    fn light_has_skin_and_dark_has_none() {
+        assert!(LIGHT_DRAWING.iter().any(|s| s.mark == Mark::Skin));
         assert!(
-            cells
+            DARK_DRAWING
                 .iter()
-                .all(|c| (c.x + c.size / 2. - centre).hypot(c.y + c.size / 2. - centre) > 60.)
+                .all(|s| matches!(s.mark, Mark::Level(_)))
         );
     }
 
     #[test]
-    fn ring_is_centred_in_a_wide_area() {
-        let cells = cells(Field::Ring, 900., 500., 2.);
-        let left = cells.iter().map(|c| c.x).fold(f32::MAX, f32::min);
-        let right = cells.iter().map(|c| c.x + c.size).fold(f32::MIN, f32::max);
-        assert!((left + right - 900.).abs() <= 2. * RING_CELL);
+    fn python_is_all_next_and_centred() {
+        for field in [DARK, LIGHT] {
+            let cells = cells(field, 900., 518., 2.);
+            assert!(!cells.is_empty());
+            assert!(cells.iter().all(|c| c.tone == Tone::Next));
+            let left = cells.iter().map(|c| c.x).fold(f32::MAX, f32::min);
+            let right = cells.iter().map(|c| c.x + c.size).fold(f32::MIN, f32::max);
+            // The face is centred in the area to within a cell.
+            assert!(
+                (left + right - 900.).abs() <= 2. * python_cell(518.),
+                "{left} {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_below_one_pixel_per_column_gives_nothing() {
+        for field in [DARK, LIGHT] {
+            assert!(cells(field, 50.9, 900., 1.).is_empty());
+            assert!(cells(field, 900., 50.9, 1.).is_empty());
+            assert!(!cells(field, 51., 51., 1.).is_empty() || python_cell(51.) == 1.);
+        }
+    }
+
+    #[test]
+    fn the_light_moves_the_skin_and_leaves_the_lines_of_light_alone() {
+        const SIDE: f32 = 518.;
+        let cell = python_cell(SIDE);
+        let offset = (
+            ((SIDE - cell * PYTHON_COLUMNS as f32) / 2.).floor(),
+            ((SIDE - cell * PYTHON_ROWS as f32) / 2.).floor(),
+        );
+        // The sizes of the squares at (col, row) that are skin, and of those that are not.
+        let sizes = |t| {
+            let (mut skin, mut lines) = (Vec::new(), Vec::new());
+            for c in cells(LIGHT, SIDE, SIDE, t) {
+                let at = (
+                    ((c.x - offset.0) / cell).floor() as usize,
+                    ((c.y - offset.1) / cell).floor() as usize,
+                );
+                let spot = LIGHT_DRAWING.iter().find(|s| (s.col, s.row) == at).unwrap();
+                let list = if spot.mark == Mark::Skin {
+                    &mut skin
+                } else {
+                    &mut lines
+                };
+                list.push((at, c.size));
+            }
+            (skin, lines)
+        };
+        let (skin_a, lines_a) = sizes(0.);
+        let (skin_b, lines_b) = sizes(6.);
+        assert_ne!(skin_a, skin_b, "the skin does not follow the light");
+        assert_eq!(lines_a, lines_b, "the lines must not follow the light");
+        // In dark the fill does follow it.
+        assert_ne!(cells(DARK, SIDE, SIDE, 0.), cells(DARK, SIDE, SIDE, 6.));
     }
 
     #[test]
     fn squares_stay_inside_the_area_and_their_cell() {
-        for (field, cell) in [
-            (Field::Day { now: 10.5 }, DAY_CELL),
-            (Field::Ring, RING_CELL),
-        ] {
-            for (w, h) in [(696., 215.), (561., 333.7), (30., 30.), (13., 700.)] {
+        for field in [Field::Day { now: 10.5 }, DARK, LIGHT] {
+            for (w, h) in [
+                (696., 215.),
+                (561., 333.7),
+                (30., 30.),
+                (13., 700.),
+                (518., 518.),
+                (300., 300.),
+                (180., 180.),
+                (120., 120.),
+                (900., 518.),
+            ] {
+                let cell = match field {
+                    Field::Day { .. } => DAY_CELL,
+                    Field::Python { .. } => python_cell(f32::min(w, h)),
+                };
                 for t in [0., 1.3, 40.] {
                     for c in cells(field, w, h, t) {
                         assert!(c.size >= 1. && c.size < cell, "{c:?}");
@@ -404,7 +572,7 @@ mod tests {
 
     #[test]
     fn tiny_or_odd_areas_give_nothing_and_do_not_fail() {
-        for field in [Field::Day { now: 9. }, Field::Ring] {
+        for field in [Field::Day { now: 9. }, DARK, LIGHT] {
             for (w, h) in [
                 (0., 0.),
                 (-5., 100.),
@@ -415,6 +583,8 @@ mod tests {
                 (f32::NAN, 100.),
                 (100., f32::NAN),
                 (f32::INFINITY, f32::INFINITY),
+                (f32::INFINITY, 100.),
+                (100., f32::INFINITY),
             ] {
                 assert!(cells(field, w, h, 1.).is_empty(), "{field:?} {w}x{h}");
             }
@@ -428,7 +598,7 @@ mod tests {
 
     #[test]
     fn the_result_changes_with_time_and_repeats_for_the_same_time() {
-        for field in [Field::Day { now: 9. }, Field::Ring] {
+        for field in [Field::Day { now: 9. }, DARK, LIGHT] {
             let a = cells(field, 600., 300., 1.);
             assert_eq!(a, cells(field, 600., 300., 1.));
             assert_ne!(a, cells(field, 600., 300., 4.));
@@ -460,7 +630,8 @@ mod tests {
             let mut seen: std::collections::HashMap<u32, (f32, f32)> = Default::default();
             for c in cells(Field::Day { now: 11.5 }, W, 760., 2.)
                 .into_iter()
-                .chain(cells(Field::Ring, 518., 518., 2.))
+                .chain(cells(DARK, 518., 518., 2.))
+                .chain(cells(LIGHT, 518., 518., 2.))
             {
                 let s = snap(&c, scale);
                 let whole = |v: f32| ((v * scale).round() - v * scale).abs() < 1e-3;

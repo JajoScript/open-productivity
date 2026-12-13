@@ -59,7 +59,7 @@ pub struct AppView {
     /// The time the clock shows. It changes when the minute does, and only then.
     moment: Moment,
     time: TimeSource,
-    /// The one field in motion of the window: a ring on the welcome, the day on Home.
+    /// The one field in motion of the window: Python on the welcome, the day on Home.
     field: Entity<CellField>,
     sidebar: Entity<Panel<sidebar::SidebarProps>>,
     clock: Entity<Panel<home::ClockProps>>,
@@ -117,8 +117,18 @@ impl AppView {
         let moment = time();
         let toggle_focus = cx.focus_handle();
         let tones = tones(cx);
+        let dark = theme::is_dark(cx);
         let still = false;
-        let field = cx.new(|cx| CellField::new(Field::Ring, tones, still, DEFAULT_FPS, window, cx));
+        let field = cx.new(|cx| {
+            CellField::new(
+                Field::Python { dark },
+                tones,
+                still,
+                DEFAULT_FPS,
+                window,
+                cx,
+            )
+        });
         let sidebar = cx.new(|_| {
             Panel::new(
                 sidebar_props(&session, "", &toggle_focus),
@@ -445,7 +455,8 @@ impl Render for AppView {
                         cx,
                     )
                 });
-                self.drive_field(Some(Field::Ring), window, cx);
+                let dark = theme::is_dark(cx);
+                self.drive_field(Some(Field::Python { dark }), window, cx);
                 parts::fill_space(self.welcome_screen(
                     window_w,
                     (window_h - layout::TITLE_BAR).max(0.),

@@ -134,13 +134,13 @@ const SMALL: (f32, f32) = (720., 480.);
 // What each screen has, in both languages
 
 #[gpui_kit::test]
-fn the_welcome_has_the_logotype_the_ring_the_sentence_and_the_actions(cx: &mut TestAppContext) {
+fn the_welcome_has_the_logotype_python_the_sentence_and_the_actions(cx: &mut TestAppContext) {
     for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = start(cx, &tmp, locale, None, window_size(BIG.0, BIG.1));
         // The title of the screen is the name of the logotype.
         assert_eq!(app.label("logo"), text::welcome_title(language));
-        assert_eq!(app.label("ring"), text::ring_label(language));
+        assert_eq!(app.label("python"), text::python_label(language));
         assert_eq!(app.label("create"), text::create_workspace(language));
         assert_eq!(app.label("open"), text::open_workspace(language));
         app.cx.update(|window, _| {
@@ -354,7 +354,7 @@ fn the_clock_follows_the_time_it_is_given_one_minute_at_a_time(cx: &mut TestAppC
         .view
         .read_with(app.cx, |v, cx| match v.field.read(cx).field() {
             Field::Day { now } => now,
-            Field::Ring => panic!("Home shows the day"),
+            Field::Python { .. } => panic!("Home shows the day"),
         });
     assert!((now - (10. + 43. / 60.)).abs() < 1e-3, "{now}");
 
@@ -408,9 +408,9 @@ fn the_field_moves_on_home_and_the_welcome_but_not_in_settings(cx: &mut TestAppC
 
     app.click("change");
     app.frame();
-    assert!(app.is_moving(), "the welcome has the ring");
+    assert!(app.is_moving(), "the welcome has Python");
     let kind = app.view.read_with(app.cx, |v, cx| v.field.read(cx).field());
-    assert_eq!(kind, Field::Ring);
+    assert_eq!(kind, Field::Python { dark: false });
 }
 
 #[gpui_kit::test]
@@ -450,7 +450,7 @@ fn the_still_preference_also_holds_on_the_welcome(cx: &mut TestAppContext) {
     assert!(!app.is_moving());
     // Still, it shows a whole frame and not an empty one.
     app.cx
-        .update(|window, _| assert!(window.find("ring").visible()));
+        .update(|window, _| assert!(window.find("python").visible()));
 }
 
 #[gpui_kit::test]
@@ -470,6 +470,24 @@ fn the_field_takes_the_colors_of_the_theme_at_once(cx: &mut TestAppContext) {
     assert_eq!(dark.next, color(theme::DARK.ink));
     assert_eq!(dark.past, color(theme::DARK.past));
     assert_eq!(dark.now, light.now, "signal is the same in both themes");
+}
+
+#[gpui_kit::test]
+fn the_welcome_shows_the_python_of_each_theme_and_changes_with_it(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = start(cx, &tmp, "es", None, window_size_of(BIG));
+    let kind = |app: &mut Started| app.view.read_with(app.cx, |v, cx| v.field.read(cx).field());
+    assert_eq!(kind(&mut app), Field::Python { dark: false });
+    app.view.update_in(app.cx, |v, window, cx| {
+        v.set_theme(ThemePreference::Dark, window, cx)
+    });
+    app.frame();
+    assert_eq!(kind(&mut app), Field::Python { dark: true });
+    app.view.update_in(app.cx, |v, window, cx| {
+        v.set_theme(ThemePreference::Light, window, cx)
+    });
+    app.frame();
+    assert_eq!(kind(&mut app), Field::Python { dark: false });
 }
 
 // ---------------------------------------------------------------------------------------
@@ -503,7 +521,7 @@ fn the_field_advancing_does_not_build_the_cached_parts_again(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn the_ring_advancing_does_not_build_the_logotype_again(cx: &mut TestAppContext) {
+fn python_advancing_does_not_build_the_logotype_again(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     let app = start(cx, &tmp, "es", None, window_size_of(BIG));
     let (logo, field) = app.view.read_with(app.cx, |v, cx| {
@@ -769,7 +787,7 @@ fn the_welcome_fits_at_the_three_sizes_in_both_languages(cx: &mut TestAppContext
                 );
                 assert!(logo.right() <= px(lay.left_w), "{what}: logo {logo:?}");
                 assert!(logo.size.height > px(20.));
-                assert!(win.find("ring").bounds().right() <= px(window.0));
+                assert!(win.find("python").bounds().right() <= px(window.0));
             });
 
             // The error and the typed path appear next to the actions, and nothing moves.
@@ -777,7 +795,7 @@ fn the_welcome_fits_at_the_three_sizes_in_both_languages(cx: &mut TestAppContext
                 (
                     win.find("create").bounds(),
                     win.find("logo").bounds(),
-                    win.find("ring").bounds(),
+                    win.find("python").bounds(),
                 )
             });
             app.view.update(app.cx, |v, cx| {
@@ -790,7 +808,7 @@ fn the_welcome_fits_at_the_three_sizes_in_both_languages(cx: &mut TestAppContext
                 (
                     win.find("create").bounds(),
                     win.find("logo").bounds(),
-                    win.find("ring").bounds(),
+                    win.find("python").bounds(),
                 )
             });
             let cells = app.cx.update(|win, _| {
@@ -992,7 +1010,7 @@ fn a_screen_reader_finds_every_panel_however_much_the_field_moves(cx: &mut TestA
     }
     assert_in_tree(
         &a11y_tree(&mut app),
-        &[text::welcome_title(l), text::ring_label(l)],
+        &[text::welcome_title(l), text::python_label(l)],
         "welcome",
     );
 }

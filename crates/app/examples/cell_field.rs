@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Cell field example, to look at it and to measure what it costs. Run it with
-//! `cargo run --release -p open-productivity-app --example cell_field -- [day|ring] [--still] [--dark] [--fps N] [--fill]`.
+//! `cargo run --release -p open-productivity-app --example cell_field -- [day|python] [--still] [--dark] [--fps N] [--fill]`.
 //! Closing the window ends the program and prints how many frames the field painted.
 
 #![cfg_attr(
@@ -57,7 +57,7 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "day" => options.field = Field::Day { now: 11.5 },
-                "ring" => options.field = Field::Ring,
+                "python" => options.field = Field::Python { dark: false },
                 "--still" => options.still = true,
                 "--dark" => options.dark = true,
                 "--fill" => options.fill = true,
@@ -68,13 +68,16 @@ impl Options {
                 other => usage(&format!("unknown argument {other}")),
             }
         }
+        if let Field::Python { dark } = &mut options.field {
+            *dark = options.dark;
+        }
         options
     }
 }
 
 fn usage(problem: &str) -> ! {
     eprintln!("cell field: {problem}");
-    eprintln!("usage: cell_field [day|ring] [--still] [--dark] [--fps N] [--fill]");
+    eprintln!("usage: cell_field [day|python] [--still] [--dark] [--fps N] [--fill]");
     std::process::exit(2);
 }
 
@@ -251,7 +254,7 @@ fn main() {
                         paper: palette.paper,
                         field_size: (!options.fill).then_some(match options.field {
                             Field::Day { .. } => (696., 215.),
-                            Field::Ring => (518., 518.),
+                            Field::Python { .. } => (518., 518.),
                         }),
                     })
                 })
@@ -277,7 +280,14 @@ mod tests {
         let painted: Rc<Counter<u64>> = Rc::default();
         let (_, cx) = cx.add_window_view(|window, cx| {
             let field = cx.new(|cx| {
-                CellField::new(Field::Ring, palette.tones, false, DEFAULT_FPS, window, cx)
+                CellField::new(
+                    Field::Python { dark: false },
+                    palette.tones,
+                    false,
+                    DEFAULT_FPS,
+                    window,
+                    cx,
+                )
             });
             let content = cx.new(|_| Content {
                 ink: palette.ink,

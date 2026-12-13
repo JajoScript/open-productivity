@@ -55,19 +55,19 @@ fn body_lines(width: f32, body_px: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Welcome {
-    /// Logotype and ring one over the other instead of side by side.
+    /// Logotype and face one over the other instead of side by side.
     pub stacked: bool,
     /// Width of the cell with the logotype and of the one with the actions.
     pub left_w: f32,
-    /// Width of the cell with the ring.
-    pub ring_cell_w: f32,
+    /// Width of the cell with the face.
+    pub face_cell_w: f32,
     /// Height of the cell with the logotype. Fixed, because the cell is a cached view and a
     /// cached view needs a size known before it is drawn; the text gets room for four lines.
     pub top_h: f32,
-    /// Height of the cell with the ring.
-    pub ring_cell_h: f32,
-    /// Side of the ring.
-    pub ring: f32,
+    /// Height of the cell with the face.
+    pub face_cell_h: f32,
+    /// Side of the face.
+    pub face: f32,
     pub logo_h: f32,
     pub wordmark_h: f32,
     pub body_px: f32,
@@ -100,7 +100,7 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
     };
     let (pad_top, pad_bottom) = if compact { (28., 24.) } else { (56., 40.) };
     let left_w = if stacked { w } else { (w * 0.5333).round() };
-    let ring_cell_w = if stacked { w } else { w - left_w };
+    let face_cell_w = if stacked { w } else { w - left_w };
     let body_px = if w >= 1000. { 22. } else { 18. };
 
     // The logotype keeps 48 px before it, 24 after, 56 above and 40 below, and leaves room
@@ -115,19 +115,19 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
         .clamp(28., 92.)
         .round();
 
-    let ring = if stacked {
+    let face = if stacked {
         (w - 48.).min(300.)
     } else {
-        (top_h - 48.).min(ring_cell_w - 48.)
+        (top_h - 48.).min(face_cell_w - 48.)
     }
     .max(120.);
     Welcome {
         stacked,
         left_w,
-        ring_cell_w,
+        face_cell_w,
         top_h,
-        ring_cell_h: if stacked { ring + 48. } else { top_h },
-        ring,
+        face_cell_h: if stacked { face + 48. } else { top_h },
+        face,
         logo_h: (wordmark_h * LOGO_PER_WORDMARK).round(),
         wordmark_h,
         body_px,
@@ -247,7 +247,7 @@ mod tests {
         assert!(!w.stacked);
         assert_eq!((w.left_w, w.top_h, w.body_px), (640., 540., 22.));
         assert_eq!((w.wordmark_h, w.logo_h), (92., 200.));
-        assert!(w.ring <= 518. && w.ring > 480., "{}", w.ring);
+        assert!(w.face <= 518. && w.face > 480., "{}", w.face);
 
         let h = home(996., 726.);
         assert!(!h.stacked);
@@ -279,7 +279,7 @@ mod tests {
             // Smaller text (below 1000) leaves more room, so it is not monotonic; it stays
             // within the sizes of the design.
             assert!((28.0..=92.).contains(&welcome.wordmark_h), "{w}");
-            assert!(welcome.ring >= 120.);
+            assert!(welcome.face >= 120.);
         }
     }
 
@@ -288,8 +288,8 @@ mod tests {
         assert!(!welcome(720., 446.).stacked);
         assert!(welcome(719., 446.).stacked);
         let narrow = welcome(600., 600.);
-        assert_eq!((narrow.left_w, narrow.ring_cell_w), (600., 600.));
-        assert!(narrow.ring <= 300.);
+        assert_eq!((narrow.left_w, narrow.face_cell_w), (600., 600.));
+        assert!(narrow.face <= 300.);
     }
 
     #[test]

@@ -280,7 +280,16 @@ mod tests {
         cx.update(gpui_kit::init);
         let mut field = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| CellField::new(Field::Ring, tones(), still, fps, window, cx));
+            let view = cx.new(|cx| {
+                CellField::new(
+                    Field::Python { dark: false },
+                    tones(),
+                    still,
+                    fps,
+                    window,
+                    cx,
+                )
+            });
             field = Some(view.clone());
             Root::new(view, window, cx)
         });

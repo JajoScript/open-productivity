@@ -71,6 +71,11 @@ pub fn palette(cx: &App) -> Palette {
     Palette::of(Theme::global(cx).mode)
 }
 
+/// Whether the theme that is active now is the dark one.
+pub fn is_dark(cx: &App) -> bool {
+    Theme::global(cx).mode.is_dark()
+}
+
 pub fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
