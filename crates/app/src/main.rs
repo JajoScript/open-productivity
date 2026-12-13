@@ -6,6 +6,9 @@
     windows_subsystem = "windows"
 )]
 
+// Used by the screens of the next task; until then only the tests use it.
+#[cfg_attr(not(test), expect(dead_code))]
+mod cells;
 mod state;
 mod text;
 mod theme;

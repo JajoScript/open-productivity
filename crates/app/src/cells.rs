@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The squares of the cell field: which squares exist, where, how big and in which tone.
+//! No window code, so everything here is plain data and testable.
+
+/// First hour of the day axis.
+const DAY_START: f32 = 6.;
+/// End of the day axis.
+const DAY_END: f32 = 24.;
+const DAY_CELL: f32 = 12.;
+const RING_CELL: f32 = 14.;
+/// Smallest square that gets a hole.
+const MIN_HOLE_SIZE: f32 = 5.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Field {
+    /// `now` is the hour of the day, 0.0 to 24.0.
+    Day {
+        now: f32,
+    },
+    Ring,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Past,
+    Now,
+    Next,
+}
+
+/// A square in pixels, relative to the top-left corner of the area. `x`, `y` and `size`
+/// are whole numbers, so every edge lands on a device pixel at scale 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub tone: Tone,
+}
+
+/// Side of the hole drawn in the middle of a square, or 0 when it has none. Its parity
+/// matches the square's, so the surrounding frame has the same thickness on every side.
+pub fn hole(size: f32) -> f32 {
+    if size < MIN_HOLE_SIZE {
+        return 0.;
+    }
+    let mut hole = (size * 0.3).round().max(2.);
+    if (size - hole) % 2. != 0. {
+        hole += 1.;
+    }
+    hole.min(size - 2.)
+}
+
+/// The squares of `field` in an area of `width` × `height` pixels at time `seconds`.
+/// Pure: the same arguments always give the same squares.
+pub fn cells(field: Field, width: f32, height: f32, seconds: f32) -> Vec<Cell> {
+    let seconds = if seconds.is_finite() { seconds } else { 0. };
+    match field {
+        Field::Day { now } => day(now, width, height, seconds),
+        Field::Ring => ring(width, height, seconds),
+    }
+}
+
+/// Columns and rows of `cell` pixels that fit, or `None` when not even one does.
+fn grid(width: f32, height: f32, cell: f32) -> Option<(usize, usize)> {
+    // `!(x >= cell)` also rejects NaN; an infinite area would never finish.
+    if !(width >= cell && height >= cell && width.is_finite() && height.is_finite()) {
+        return None;
+    }
+    Some(((width / cell) as usize, (height / cell) as usize))
+}
+
+/// Square of `size` centred in the cell at (`col`, `row`), moved by `(dx, dy)`.
+fn square(col: usize, row: usize, cell: f32, size: f32, (dx, dy): (f32, f32), tone: Tone) -> Cell {
+    let inset = ((cell - size) / 2.).floor();
+    Cell {
+        x: dx + col as f32 * cell + inset,
+        y: dy + row as f32 * cell + inset,
+        size,
+        tone,
+    }
+}
+
+fn day(now: f32, width: f32, height: f32, t: f32) -> Vec<Cell> {
+    let Some((nx, ny)) = grid(width, height, DAY_CELL) else {
+        return Vec::new();
+    };
+    let now = if now.is_finite() {
+        now.clamp(0., DAY_END)
+    } else {
+        0.
+    };
+    // Before the axis nothing has happened yet; after it everything has.
+    let current = (DAY_START..DAY_END).contains(&now).then(|| now.floor());
+    let relief = |hour: f32| {
+        let low = 0.1 + 0.05 * (hour * 1.3).sin();
+        match current {
+            Some(hour_now) => {
+                // A one-hour plateau with soft sides, like the approved mock-up's activities.
+                let d = ((hour - (hour_now + 0.5)).abs() - 0.5 * 0.7).max(0.) / 0.55;
+                low.max(0.92 * (-d * d).exp())
+            }
+            None => low,
+        }
+    };
+
+    let mut out = Vec::with_capacity(nx * ny / 2);
+    for i in 0..nx {
+        let hour = DAY_START + (DAY_END - DAY_START) * (i as f32 + 0.5) / nx as f32;
+        let tone = match current {
+            None if now >= DAY_END => Tone::Past,
+            None => Tone::Next,
+            Some(hour_now) => match hour.floor().partial_cmp(&hour_now) {
+                Some(std::cmp::Ordering::Less) => Tone::Past,
+                Some(std::cmp::Ordering::Equal) => Tone::Now,
+                _ => Tone::Next,
+            },
+        };
+        let amp = relief(hour);
+        for j in 0..ny {
+            let (fi, fj) = (i as f32, j as f32);
+            let n = 0.5
+                + 0.25
+                    * ((fi * 0.41 + t * 0.9).sin() * (fj * 0.53 - t * 0.6).cos()
+                        + (fi * 0.17 - fj * 0.31 + t * 0.5).sin());
+            let from_bottom = (ny as f32 - fj - 0.5) / ny as f32;
+            let v = ((amp * (0.8 + 0.45 * n) - from_bottom) * 2.6 + 0.25 * n).clamp(0., 1.);
+            let size = (v * (DAY_CELL - 1.5)).round().min(DAY_CELL - 1.);
+            // Where there is no relief a dot remains, so the axis stays readable.
+            let size = if size < 2. { 1. } else { size };
+            out.push(square(i, j, DAY_CELL, size, (0., 0.), tone));
+        }
+    }
+    out
+}
+
+fn ring(width: f32, height: f32, t: f32) -> Vec<Cell> {
+    let Some((nx, ny)) = grid(width, height, RING_CELL) else {
+        return Vec::new();
+    };
+    // Centre the grid in the area; the ring is centred in the grid.
+    let offset = (
+        ((width - nx as f32 * RING_CELL) / 2.).floor(),
+        ((height - ny as f32 * RING_CELL) / 2.).floor(),
+    );
+    let radius = width.min(height) * 0.47;
+    let (sin, cos) = (t * 0.5).sin_cos();
+
+    let mut out = Vec::new();
+    for i in 0..nx {
+        for j in 0..ny {
+            let x = (i as f32 + 0.5 - nx as f32 / 2.) * RING_CELL / radius;
+            let y = (j as f32 + 0.5 - ny as f32 / 2.) * RING_CELL / radius;
+            let r = x.hypot(y);
+            let q = (r - 0.66) / 0.33;
+            // Also rejects the empty centre, where `r` is 0.
+            if q.abs() >= 1. {
+                continue;
+            }
+            // Light from a point that orbits the ring, over the curved surface of a torus.
+            let z = (1. - q * q).sqrt();
+            let light = (x / r * q) * cos * 0.85 + (y / r * q) * sin * 0.85 + z * 0.42;
+            let v = (0.98 - 0.95 * light.max(0.)
+                + 0.06 * (i as f32 * 0.7 + j as f32 * 0.9 + t).sin())
+            .min(1.);
+            let size = (v.max(0.) * (RING_CELL - 1.5)).round().min(RING_CELL - 1.);
+            if size < 2. {
+                continue;
+            }
+            out.push(square(i, j, RING_CELL, size, offset, Tone::Next));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: f32 = 696.;
+    const H: f32 = 215.;
+
+    fn day_at(now: f32) -> Vec<Cell> {
+        cells(Field::Day { now }, W, H, 2.)
+    }
+
+    fn tones(cells: &[Cell]) -> (bool, bool, bool) {
+        let has = |tone| cells.iter().any(|c| c.tone == tone);
+        (has(Tone::Past), has(Tone::Now), has(Tone::Next))
+    }
+
+    #[test]
+    fn day_before_the_axis_is_all_next() {
+        assert_eq!(tones(&day_at(0.)), (false, false, true));
+        assert_eq!(tones(&day_at(5.)), (false, false, true));
+        assert_eq!(tones(&day_at(5.999)), (false, false, true));
+    }
+
+    #[test]
+    fn day_at_six_starts_with_the_first_hour() {
+        let cells = day_at(6.);
+        assert_eq!(tones(&cells), (false, true, true));
+        let first = cells.iter().map(|c| c.x).fold(f32::MAX, f32::min);
+        assert!(
+            cells
+                .iter()
+                .filter(|c| c.x == first)
+                .all(|c| c.tone == Tone::Now)
+        );
+    }
+
+    #[test]
+    fn day_midday_has_the_three_tones_in_order() {
+        let cells = day_at(11.5);
+        assert_eq!(tones(&cells), (true, true, true));
+        let edge = |tone, pick: fn(f32, f32) -> f32, init| {
+            cells
+                .iter()
+                .filter(|c| c.tone == tone)
+                .map(|c| c.x)
+                .fold(init, pick)
+        };
+        let past_end = edge(Tone::Past, f32::max, f32::MIN);
+        let now_start = edge(Tone::Now, f32::min, f32::MAX);
+        let now_end = edge(Tone::Now, f32::max, f32::MIN);
+        let next_start = edge(Tone::Next, f32::min, f32::MAX);
+        assert!(past_end < now_start && now_end < next_start);
+    }
+
+    #[test]
+    fn day_current_column_is_one_hour_wide_and_tall() {
+        let cells = day_at(11.5);
+        let columns = |tone| {
+            let mut xs: Vec<i32> = cells
+                .iter()
+                .filter(|c| c.tone == tone)
+                .map(|c| (c.x / DAY_CELL).floor() as i32)
+                .collect();
+            xs.dedup();
+            xs.sort_unstable();
+            xs.dedup();
+            xs.len()
+        };
+        // 58 columns over 18 hours: a little over three per hour.
+        assert!((3..=4).contains(&columns(Tone::Now)));
+        let mean = |tone| {
+            let sizes: Vec<f32> = cells
+                .iter()
+                .filter(|c| c.tone == tone)
+                .map(|c| c.size)
+                .collect();
+            sizes.iter().sum::<f32>() / sizes.len() as f32
+        };
+        // Past is low relief; the current hour towers over it.
+        assert!(mean(Tone::Now) > 2. * mean(Tone::Past));
+        let tallest = cells
+            .iter()
+            .filter(|c| c.tone == Tone::Now)
+            .map(|c| c.size)
+            .fold(0., f32::max);
+        assert!(tallest >= 9.);
+    }
+
+    #[test]
+    fn day_last_minute_is_the_last_hour_and_midnight_is_all_past() {
+        let late = day_at(23. + 59. / 60.);
+        assert_eq!(tones(&late), (true, true, false));
+        assert_eq!(tones(&day_at(24.)), (true, false, false));
+    }
+
+    #[test]
+    fn day_ignores_a_now_outside_the_day() {
+        assert_eq!(day_at(30.), day_at(24.));
+        assert_eq!(day_at(-3.), day_at(0.));
+        assert_eq!(day_at(f32::NAN), day_at(0.));
+    }
+
+    #[test]
+    fn day_leaves_a_dot_where_there_is_no_relief() {
+        let cells = day_at(11.5);
+        assert!(cells.iter().any(|c| c.size == 1.));
+        assert!(cells.iter().all(|c| c.size >= 1.));
+        // One square per cell.
+        assert_eq!(cells.len(), 58 * 17);
+    }
+
+    #[test]
+    fn ring_has_an_empty_centre_and_is_all_next() {
+        let cells = cells(Field::Ring, 560., 560., 2.);
+        assert!(!cells.is_empty());
+        assert!(cells.iter().all(|c| c.tone == Tone::Next));
+        let centre = 280.;
+        assert!(
+            cells
+                .iter()
+                .all(|c| (c.x + c.size / 2. - centre).hypot(c.y + c.size / 2. - centre) > 60.)
+        );
+    }
+
+    #[test]
+    fn ring_is_centred_in_a_wide_area() {
+        let cells = cells(Field::Ring, 900., 500., 2.);
+        let left = cells.iter().map(|c| c.x).fold(f32::MAX, f32::min);
+        let right = cells.iter().map(|c| c.x + c.size).fold(f32::MIN, f32::max);
+        assert!((left + right - 900.).abs() <= 2. * RING_CELL);
+    }
+
+    #[test]
+    fn squares_stay_inside_the_area_and_their_cell() {
+        for (field, cell) in [
+            (Field::Day { now: 10.5 }, DAY_CELL),
+            (Field::Ring, RING_CELL),
+        ] {
+            for (w, h) in [(696., 215.), (561., 333.7), (30., 30.), (13., 700.)] {
+                for t in [0., 1.3, 40.] {
+                    for c in cells(field, w, h, t) {
+                        assert!(c.size >= 1. && c.size < cell, "{c:?}");
+                        assert!(c.x >= 0. && c.y >= 0., "{c:?}");
+                        assert!(c.x + c.size <= w && c.y + c.size <= h, "{c:?}");
+                        assert_eq!((c.x, c.y, c.size), (c.x.round(), c.y.round(), c.size));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tiny_or_odd_areas_give_nothing_and_do_not_fail() {
+        for field in [Field::Day { now: 9. }, Field::Ring] {
+            for (w, h) in [
+                (0., 0.),
+                (-5., 100.),
+                (100., -5.),
+                (1., 1.),
+                (11.9, 400.),
+                (400., 11.9),
+                (f32::NAN, 100.),
+                (100., f32::NAN),
+                (f32::INFINITY, f32::INFINITY),
+            ] {
+                assert!(cells(field, w, h, 1.).is_empty(), "{field:?} {w}x{h}");
+            }
+            // Non-finite time behaves like zero.
+            assert_eq!(
+                cells(field, 100., 100., f32::NAN),
+                cells(field, 100., 100., 0.)
+            );
+        }
+    }
+
+    #[test]
+    fn the_result_changes_with_time_and_repeats_for_the_same_time() {
+        for field in [Field::Day { now: 9. }, Field::Ring] {
+            let a = cells(field, 600., 300., 1.);
+            assert_eq!(a, cells(field, 600., 300., 1.));
+            assert_ne!(a, cells(field, 600., 300., 4.));
+        }
+    }
+
+    #[test]
+    fn holes_start_at_five_pixels_and_fit_the_frame() {
+        for size in 1..=4 {
+            assert_eq!(hole(size as f32), 0.);
+        }
+        for size in 5..=13 {
+            let size = size as f32;
+            let hole = hole(size);
+            assert!(hole >= 2. && hole <= size - 2., "{size} -> {hole}");
+            assert_eq!((size - hole) % 2., 0., "{size} -> {hole}");
+        }
+        assert_eq!(hole(5.), 3.);
+        assert_eq!(hole(10.), 4.);
+    }
+}
