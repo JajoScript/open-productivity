@@ -1194,4 +1194,6 @@ fn the_welcome_fits_inside_the_frame_the_application_draws(cx: &mut TestAppConte
 #[cfg(test)]
 mod choose;
 #[cfg(test)]
+mod recent;
+#[cfg(test)]
 mod sync;
