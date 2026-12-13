@@ -62,47 +62,42 @@ pub struct Shape {
     pub strokes: Vec<Stroke>,
 }
 
-/// Advance, path and horizontal shift of each supported character. Paths use `M H V L Z`.
-fn glyph(c: char) -> Option<(f32, &'static str, f32)> {
+/// Advance and path of each supported character. Paths use `M H V L Z`.
+fn glyph(c: char) -> Option<(f32, &'static str)> {
     Some(match c {
-        'o' => (4., "M1 0H3L4 1V4L3 5H1L0 4V1Z", 0.),
-        'p' => (4., "M0 7V0H3L4 1V4L3 5H0", 0.),
-        'e' => (4., "M0 2.5H4V1L3 0H1L0 1V4L1 5H4", 0.),
-        'n' => (4., "M0 5.65V0H3L4 1V5.65", 0.),
-        'r' => (2.6, "M0 5.65V1L1 0H2.6", 0.),
-        'd' => (4., "M4 -2V5H1L0 4V1L1 0H4", 0.),
-        'u' => (4., "M0 -.65V4L1 5H4V-.65", 0.),
-        'c' => (3.6, "M3.6 0H1L0 1V4L1 5H3.6", 0.),
-        't' => (2.8, "M.6 -2V4L1.6 5H2.8M-.6 0H2.8", 0.),
-        'i' => (0., "M0 -.6V5.6M0 -2.6V-1.5", 0.),
-        'v' => (4., "M0 -.6V3L2 5L4 3V-.6", 0.),
-        'y' => (4., "M0 -.6V4L1 5H4M4 -.6V6L3 7H0", 0.),
-        '0' => (4., "M1 -2H3L4 -1V4L3 5H1L0 4V-1Z", 0.),
-        // The 1 is narrower than the others; it sits in the middle of the common width.
-        '1' => (DIGIT_ADVANCE, "M-.65 -2H1.8V5.65", 1.425),
-        '2' => (4., "M0 -2H3L4 -1V.5L3 1.5H1L0 2.5V5H4.6", 0.),
-        '3' => (
-            4.,
-            "M-.65 -2H3L4 -1V.5L3 1.5L4 2.5V4L3 5H-.65M1.6 1.5H3",
-            0.,
-        ),
-        '4' => (4., "M0 -2.6V2H4M4 -2.6V5.6", 0.),
-        '5' => (4., "M4.65 -2H0V1.5H3L4 2.5V4L3 5H-.65", 0.),
-        '6' => (4., "M4.65 -2H1L0 -1V4L1 5H3L4 4V2.5L3 1.5H0", 0.),
-        '7' => (4., "M-.65 -2H3L4 -1V5.65", 0.),
+        'o' => (4., "M1 0H3L4 1V4L3 5H1L0 4V1Z"),
+        'p' => (4., "M0 7V0H3L4 1V4L3 5H0"),
+        'e' => (4., "M0 2.5H4V1L3 0H1L0 1V4L1 5H4"),
+        'n' => (4., "M0 5.65V0H3L4 1V5.65"),
+        'r' => (2.6, "M0 5.65V1L1 0H2.6"),
+        'd' => (4., "M4 -2V5H1L0 4V1L1 0H4"),
+        'u' => (4., "M0 -.65V4L1 5H4V-.65"),
+        'c' => (3.6, "M3.6 0H1L0 1V4L1 5H3.6"),
+        't' => (2.8, "M.6 -2V4L1.6 5H2.8M-.6 0H2.8"),
+        'i' => (0., "M0 -.6V5.6M0 -2.6V-1.5"),
+        'v' => (4., "M0 -.6V3L2 5L4 3V-.6"),
+        'y' => (4., "M0 -.6V4L1 5H4M4 -.6V6L3 7H0"),
+        '0' => (4., "M1 -2H3L4 -1V4L3 5H1L0 4V-1Z"),
+        // A foot as wide as the other digits, so the common width leaves no gap around the 1.
+        '1' => (DIGIT_ADVANCE, "M.35 -2H2V5M-.65 5H4.65"),
+        '2' => (4., "M0 -2H3L4 -1V.5L3 1.5H1L0 2.5V5H4.6"),
+        '3' => (4., "M-.65 -2H3L4 -1V.5L3 1.5L4 2.5V4L3 5H-.65M1.6 1.5H3"),
+        '4' => (4., "M0 -2.6V2H4M4 -2.6V5.6"),
+        '5' => (4., "M4.65 -2H0V1.5H3L4 2.5V4L3 5H-.65"),
+        '6' => (4., "M4.65 -2H1L0 -1V4L1 5H3L4 4V2.5L3 1.5H0"),
+        '7' => (4., "M-.65 -2H3L4 -1V5.65"),
         '8' => (
             4.,
             "M1 -2H3L4 -1V.5L3 1.5H1L0 .5V-1ZM1 1.5H3L4 2.5V4L3 5H1L0 4V2.5Z",
-            0.,
         ),
-        '9' => (4., "M-.65 5H3L4 4V-1L3 -2H1L0 -1V.5L1 1.5H4", 0.),
-        ':' => (0., "M0 .2V1.5M0 3.5V4.8", 0.),
+        '9' => (4., "M-.65 5H3L4 4V-1L3 -2H1L0 -1V.5L1 1.5H4"),
+        ':' => (0., "M0 .2V1.5M0 3.5V4.8"),
         _ => return None,
     })
 }
 
 /// Reads the `M H V L Z` subset the letters use. Numbers may start with `-` or `.`.
-fn parse(path: &str, dx: f32, strokes: &mut Vec<Stroke>) {
+fn parse(path: &str, strokes: &mut Vec<Stroke>) {
     let mut chars = path.chars().peekable();
     let mut current: Option<Stroke> = None;
     let mut pos = (0f32, 0f32);
@@ -131,7 +126,7 @@ fn parse(path: &str, dx: f32, strokes: &mut Vec<Stroke>) {
                 strokes.extend(current.take());
                 pos = (number(&mut chars), number(&mut chars));
                 current = Some(Stroke {
-                    points: vec![(pos.0 + dx, pos.1)],
+                    points: vec![pos],
                     closed: false,
                 });
             }
@@ -145,7 +140,7 @@ fn parse(path: &str, dx: f32, strokes: &mut Vec<Stroke>) {
                     .as_mut()
                     .expect("a path starts with M")
                     .points
-                    .push((pos.0 + dx, pos.1));
+                    .push(pos);
             }
             'Z' => {
                 if let Some(stroke) = current.as_mut() {
@@ -172,9 +167,9 @@ pub fn layout(text: &str, metrics: Metrics) -> Option<Shape> {
     let mut strokes = Vec::new();
     let mut x = 0.;
     for c in text.chars() {
-        let (advance, path, dx) = glyph(c)?;
+        let (advance, path) = glyph(c)?;
         let mut letter = Vec::new();
-        parse(path, dx, &mut letter);
+        parse(path, &mut letter);
         for mut stroke in letter {
             for p in &mut stroke.points {
                 // Shift so the box starts half a stroke before the first centre line.
@@ -196,7 +191,7 @@ pub fn layout(text: &str, metrics: Metrics) -> Option<Shape> {
 pub fn mark_shape() -> Shape {
     let w = 1.5;
     let mut strokes = Vec::new();
-    parse("M1 0H3L4 1V3L3 4H1L0 3V1Z", 0., &mut strokes);
+    parse("M1 0H3L4 1V3L3 4H1L0 3V1Z", &mut strokes);
     for p in strokes.iter_mut().flat_map(|s| s.points.iter_mut()) {
         *p = (p.0 + 0.8, p.1 + 0.8);
     }
@@ -386,11 +381,15 @@ mod tests {
     }
 
     #[test]
-    fn the_one_is_inside_the_common_width() {
-        let (min_x, _, max_x, _) = extent(&layout("1", CLOCK).unwrap());
-        let half = CLOCK.stroke / 2.;
-        assert!(min_x >= half - 1e-4);
-        assert!(max_x <= DIGIT_ADVANCE + half + 1e-4);
+    fn the_one_fills_the_common_width_without_leaving_it() {
+        let shape = layout("1", CLOCK).unwrap();
+        let (min_x, _, max_x, _) = extent(&shape);
+        assert!((0. ..0.1).contains(&min_x), "{min_x}");
+        assert!(
+            max_x <= shape.width && shape.width - max_x < 0.1,
+            "{max_x} of {}",
+            shape.width
+        );
     }
 
     #[test]
@@ -477,7 +476,7 @@ mod tests {
     #[test]
     fn the_path_reader_handles_each_command_and_number_form() {
         let mut strokes = Vec::new();
-        parse("M-.65 -2H1.8V5.65M0 0L1 1Z", 0., &mut strokes);
+        parse("M-.65 -2H1.8V5.65M0 0L1 1Z", &mut strokes);
         assert_eq!(
             strokes,
             vec![

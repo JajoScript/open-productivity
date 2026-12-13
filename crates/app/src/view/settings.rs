@@ -133,6 +133,8 @@ fn group(
 ) -> impl IntoElement {
     let rule = color(p.rule);
     let intro = div()
+        .id(SharedString::from(format!("{id}-intro")))
+        .test_support()
         .flex_none()
         .px(px(28.))
         .py(px(24.))
@@ -162,7 +164,8 @@ fn group(
             if lay.stacked_groups {
                 this.v_flex()
             } else {
-                this.h_flex()
+                // `h_flex` centres; the heading starts at the top and its line runs full height.
+                this.h_flex().items_stretch()
             }
         })
         .child(intro)
@@ -171,6 +174,8 @@ fn group(
                 .v_flex()
                 .flex_1()
                 .min_w_0()
+                // The last row and the group share one line.
+                .mb(px(-1.))
                 .bg(color(p.sheet))
                 .children(rows),
         )

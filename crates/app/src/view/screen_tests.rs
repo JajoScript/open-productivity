@@ -1123,3 +1123,21 @@ fn both_welcome_actions_show_whole_in_the_small_windows(cx: &mut TestAppContext)
         }
     }
 }
+
+#[gpui_kit::test]
+fn the_heading_of_a_settings_group_is_as_tall_as_its_rows(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = start(cx, &tmp, "es", Some("Mine"), window_size_of(BIG));
+    app.open_settings();
+    app.cx.update(|win, _| {
+        for group in ["group-device", "group-workspace"] {
+            let whole = win.find(group).bounds();
+            let intro = win.find(format!("{group}-intro")).bounds();
+            assert!((f32::from(intro.top()) - f32::from(whole.top())).abs() < 1.);
+            assert!(
+                (f32::from(intro.bottom()) - f32::from(whole.bottom())).abs() < 2.,
+                "{group}: {intro:?} in {whole:?}"
+            );
+        }
+    });
+}
