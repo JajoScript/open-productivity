@@ -6,8 +6,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
-    Connection, DatabaseError, Language, MotionPreference, Preferences, ThemePreference, Weekday,
-    Workspace, WorkspaceError, first_weekday, open_database, set_first_weekday,
+    Database, DatabaseError, Language, MotionPreference, Preferences, ThemePreference, Weekday,
+    Workspace, WorkspaceError, first_weekday, set_first_weekday, this_device,
 };
 
 use crate::text;
@@ -124,6 +124,7 @@ impl From<&DatabaseError> for Cause {
             DatabaseError::NewerSchema { .. } => Cause::NewerSchema,
             DatabaseError::Sqlite(e) => Cause::DatabaseOpen(e.to_string()),
             DatabaseError::Io(e) => Cause::DatabaseIo(e.to_string()),
+            other => Cause::DatabaseOpen(other.to_string()),
         }
     }
 }
@@ -204,7 +205,7 @@ pub struct Session {
     pub notice: Option<Notice>,
     pub section: Section,
     // Open while the workspace is; holds its per-workspace settings.
-    database: Option<Connection>,
+    database: Option<Database>,
 }
 
 impl Session {
@@ -259,7 +260,7 @@ impl Session {
     /// Does nothing without an open workspace. The value is read back from the database,
     /// so if saving fails the change is not applied.
     pub fn set_first_weekday(&mut self, day: Weekday) {
-        let Some(db) = &self.database else { return };
+        let Some(db) = &mut self.database else { return };
         match set_first_weekday(db, day) {
             Ok(()) => self.clear_save_failure(),
             Err(e) => {
@@ -367,7 +368,9 @@ impl Session {
         load: fn(&Path) -> Result<Workspace, WorkspaceError>,
     ) -> Result<(), Cause> {
         let workspace = load(root).map_err(|e| Cause::from(&e))?;
-        let database = open_database(&self.dirs.data, &workspace).map_err(|e| Cause::from(&e))?;
+        let device = this_device(&self.dirs.data).map_err(|e| Cause::DatabaseIo(e.to_string()))?;
+        let database =
+            Database::open(&self.dirs.data, &workspace, &device).map_err(|e| Cause::from(&e))?;
         self.database = Some(database);
         self.screen = Screen::Workspace(workspace);
         self.section = Section::Home;
@@ -379,6 +382,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use open_productivity_core::Connection;
     use std::fs;
 
     struct Env {
@@ -846,9 +850,16 @@ mod tests {
         } else {
             ("setting_away", "setting")
         };
-        session
-            .database
-            .as_ref()
+        let Screen::Workspace(ws) = &session.screen else {
+            panic!("no workspace is open");
+        };
+        let file = session
+            .dirs
+            .data
+            .join("workspaces")
+            .join(ws.id.to_string())
+            .join("open-productivity.db");
+        Connection::open(file)
             .unwrap()
             .execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
             .unwrap();

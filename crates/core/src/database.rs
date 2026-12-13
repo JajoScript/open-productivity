@@ -1,17 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::types::Type;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use uuid::Uuid;
 
+use crate::device::Device;
 use crate::workspace::Workspace;
 
+mod arrival;
+mod backup;
+mod publish;
+#[cfg(test)]
+mod scenarios;
+
+pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version};
+pub use publish::publish;
+
 /// Migration N is at index N-1 and sets `user_version` to N.
-const MIGRATIONS: [&str; 1] = [include_str!("../migrations/0001_setting.sql")];
+const MIGRATIONS: [&str; 2] = [
+    include_str!("../migrations/0001_setting.sql"),
+    include_str!("../migrations/0002_sync.sql"),
+];
+/// The first version that has the tables a copy needs to be compared.
+const FIRST_SYNCABLE: u32 = 2;
+const DB_FILE: &str = "open-productivity.db";
 
 #[derive(Debug)]
 pub enum DatabaseError {
@@ -20,6 +39,19 @@ pub enum DatabaseError {
         found: u32,
         supported: u32,
     },
+    /// The database (or a copy about to be loaded) does not belong to this workspace.
+    OtherWorkspace,
+    /// The workspace folder is gone or is another workspace now.
+    WorkspaceUnavailable,
+    /// The local data changed (or the check was already used) since `check_arrival`:
+    /// check again.
+    StaleArrival,
+    /// The index does not name a version that can be chosen.
+    InvalidChoice,
+    /// A copy that was reviewed no longer passes (or no longer matches what was shown).
+    DamagedCopy(String),
+    /// The database is not in WAL mode after loading a version.
+    NotInWal,
     Sqlite(rusqlite::Error),
     Io(io::Error),
 }
@@ -31,6 +63,12 @@ impl fmt::Display for DatabaseError {
                 f,
                 "database version {found} is newer than the supported version {supported}"
             ),
+            Self::OtherWorkspace => write!(f, "the database belongs to another workspace"),
+            Self::WorkspaceUnavailable => write!(f, "the workspace folder is not available"),
+            Self::StaleArrival => write!(f, "the local data changed since the copies were checked"),
+            Self::InvalidChoice => write!(f, "that version cannot be chosen"),
+            Self::DamagedCopy(detail) => write!(f, "damaged copy: {detail}"),
+            Self::NotInWal => write!(f, "the database is not in WAL mode"),
             Self::Sqlite(e) => write!(f, "database error: {e}"),
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }
@@ -42,7 +80,7 @@ impl std::error::Error for DatabaseError {
         match self {
             Self::Sqlite(e) => Some(e),
             Self::Io(e) => Some(e),
-            Self::NewerSchema { .. } => None,
+            _ => None,
         }
     }
 }
@@ -59,48 +97,323 @@ impl From<io::Error> for DatabaseError {
     }
 }
 
-/// Opens (creating if needed) `<data_dir>/workspaces/<id>/open-productivity.db` and migrates it.
-pub fn open_database(data_dir: &Path, workspace: &Workspace) -> Result<Connection, DatabaseError> {
-    let dir = data_dir.join("workspaces").join(workspace.id.to_string());
-    fs::create_dir_all(&dir)?;
-    let mut conn = Connection::open(dir.join("open-productivity.db"))?;
-    conn.busy_timeout(Duration::from_secs(5))?;
+/// What a database knows about who changed what: a counter per computer, and the last change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct State {
+    pub workspace_id: Uuid,
+    pub counters: BTreeMap<Uuid, i64>,
+    pub names: BTreeMap<Uuid, String>,
+    pub last_device: Uuid,
+    pub changed_at: i64,
+}
 
-    // Checked before any pragma that could write to the file.
-    let found: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    let supported = MIGRATIONS.len() as u32;
+impl State {
+    pub fn has_changes(&self) -> bool {
+        !self.counters.is_empty()
+    }
+
+    /// Every counter here is at least the one in `other`.
+    pub fn contains(&self, other: &State) -> bool {
+        other
+            .counters
+            .iter()
+            .all(|(id, n)| self.counters.get(id).copied().unwrap_or(0) >= *n)
+    }
+}
+
+/// The workspace's database on this computer.
+///
+/// Every change goes through [`Database::apply`], which counts it for this computer in the
+/// same transaction. The connection is private so nothing can change data without counting.
+pub struct Database {
+    conn: Connection,
+    ws: Workspace,
+    device: Device,
+    /// `<data_dir>/workspaces/<id>`: the database, backups and scratch space.
+    dir: PathBuf,
+    /// The `check_arrival` whose result may still be used.
+    current_check: Option<u64>,
+}
+
+impl Database {
+    /// Opens (creating if needed) `<data_dir>/workspaces/<id>/open-productivity.db` and migrates it.
+    pub fn open(
+        data_dir: &Path,
+        ws: &Workspace,
+        device: &Device,
+    ) -> Result<Database, DatabaseError> {
+        let dir = workspace_dir(data_dir, ws);
+        fs::create_dir_all(&dir)?;
+        let mut conn = Connection::open(dir.join(DB_FILE))?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None, "trusted_schema", false)?;
+
+        // Checked before any pragma that could write to the file.
+        check_version(&conn)?;
+
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrate(&mut conn)?;
+        ensure_state(&mut conn, ws, device)?;
+        Ok(Database {
+            conn,
+            ws: ws.clone(),
+            device: device.clone(),
+            dir,
+            current_check: None,
+        })
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, rusqlite::Error> {
+        self.conn
+            .query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+
+    /// Saving the value that is already there is not a change.
+    pub fn set_setting(&mut self, key: &str, value: &str) -> Result<(), rusqlite::Error> {
+        self.apply(|tx| {
+            let current: Option<String> = tx
+                .query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if current.as_deref() == Some(value) {
+                return Ok(false);
+            }
+            tx.execute(
+                "INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![key, value, now_millis()],
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// The only way to change data: runs `change` in a transaction and, if it returns `true`,
+    /// counts one change for this computer before committing. `false` rolls back.
+    pub(crate) fn apply(
+        &mut self,
+        change: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<bool>,
+    ) -> Result<(), rusqlite::Error> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if change(&tx)? {
+            record_change(&tx, &self.device)?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn state(&self) -> rusqlite::Result<State> {
+        read_state(&self.conn)
+    }
+}
+
+fn workspace_dir(data_dir: &Path, ws: &Workspace) -> PathBuf {
+    data_dir.join("workspaces").join(ws.id.to_string())
+}
+
+pub(crate) fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn supported_version() -> u32 {
+    MIGRATIONS.len() as u32
+}
+
+fn user_version(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+}
+
+fn check_version(conn: &Connection) -> Result<u32, DatabaseError> {
+    let found = user_version(conn)?;
+    let supported = supported_version();
     if found > supported {
         return Err(DatabaseError::NewerSchema { found, supported });
     }
+    Ok(found)
+}
 
-    conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
-    conn.pragma_update(None, "foreign_keys", true)?;
-
+fn migrate(conn: &mut Connection) -> Result<(), DatabaseError> {
+    let found = user_version(conn)?;
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(found as usize) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", index as u32 + 1)?;
         tx.commit()?;
     }
-    Ok(conn)
+    Ok(())
 }
 
-pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, rusqlite::Error> {
-    conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| {
-        r.get(0)
-    })
-    .optional()
+/// Fills the single `workspace_state` row. A database from before the counters that already
+/// has data counts as one change of this computer, once: otherwise it would look empty and
+/// be replaced without asking.
+fn ensure_state(
+    conn: &mut Connection,
+    ws: &Workspace,
+    device: &Device,
+) -> Result<(), DatabaseError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let saved: Option<String> = tx
+        .query_row("SELECT workspace_id FROM workspace_state", [], |r| r.get(0))
+        .optional()?;
+    match saved {
+        Some(id) if id == ws.id.to_string() => {}
+        Some(_) => return Err(DatabaseError::OtherWorkspace),
+        None => {
+            tx.execute(
+                "INSERT INTO workspace_state (one, workspace_id, last_device, last_changed_at)
+                 VALUES (1, ?1, ?2, 0)",
+                params![ws.id.to_string(), device.id.to_string()],
+            )?;
+            let rows: i64 = tx.query_row("SELECT count(*) FROM setting", [], |r| r.get(0))?;
+            let counted: i64 = tx.query_row("SELECT count(*) FROM device", [], |r| r.get(0))?;
+            if rows > 0 && counted == 0 {
+                record_change(&tx, device)?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
-pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), rusqlite::Error> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
+pub(crate) fn record_change(conn: &Connection, device: &Device) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        params![key, value, now],
+        "INSERT INTO device (id, name, counter) VALUES (?1, ?2, 1)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, counter = counter + 1",
+        params![device.id.to_string(), device.name],
     )?;
+    conn.execute(
+        "UPDATE workspace_state SET last_device = ?1, last_changed_at = ?2",
+        params![device.id.to_string(), now_millis()],
+    )?;
+    Ok(())
+}
+
+/// Takes the highest counter of every computer across `states`. The caller then counts one
+/// more change, so the result contains all of them.
+pub(crate) fn merge_counters(conn: &Connection, states: &[&State]) -> rusqlite::Result<()> {
+    let mut best: BTreeMap<Uuid, (i64, &str)> = BTreeMap::new();
+    for state in states {
+        for (id, counter) in &state.counters {
+            let name = state.names.get(id).map_or("", String::as_str);
+            if best.get(id).is_none_or(|(n, _)| counter > n) {
+                best.insert(*id, (*counter, name));
+            }
+        }
+    }
+    for (id, (counter, name)) in best {
+        conn.execute(
+            "INSERT INTO device (id, name, counter) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, counter = excluded.counter
+             WHERE excluded.counter > device.counter",
+            params![id.to_string(), name, counter],
+        )?;
+    }
+    Ok(())
+}
+
+fn uuid_column(text: &str) -> rusqlite::Result<Uuid> {
+    Uuid::parse_str(text)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))
+}
+
+pub(crate) fn read_state(conn: &Connection) -> rusqlite::Result<State> {
+    let (workspace_id, last_device, changed_at): (String, String, i64) = conn.query_row(
+        "SELECT workspace_id, last_device, last_changed_at FROM workspace_state",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let mut counters = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    let mut stmt = conn.prepare("SELECT id, name, counter FROM device")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, name, counter) = row?;
+        let id = uuid_column(&id)?;
+        counters.insert(id, counter);
+        names.insert(id, name);
+    }
+    Ok(State {
+        workspace_id: uuid_column(&workspace_id)?,
+        counters,
+        names,
+        last_device: uuid_column(&last_device)?,
+        changed_at,
+    })
+}
+
+/// Why a copy of the database was not accepted.
+pub(crate) enum ReviewFailure {
+    Damaged(String),
+    NewerSchema(u32),
+    OtherWorkspace,
+}
+
+/// Opens a copy (always in a local folder, never in the workspace) and checks it before
+/// anything is read from it: schema version, integrity and workspace. Older versions are
+/// migrated in the copy.
+pub(crate) fn review_copy(path: &Path, ws: &Workspace) -> Result<State, ReviewFailure> {
+    let damaged = |e: rusqlite::Error| ReviewFailure::Damaged(e.to_string());
+    let mut conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(damaged)?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(damaged)?;
+    conn.pragma_update(None, "trusted_schema", false)
+        .map_err(damaged)?;
+    conn.pragma_update(None, "cell_size_check", true)
+        .map_err(damaged)?;
+
+    let found = user_version(&conn).map_err(damaged)?;
+    let supported = supported_version();
+    if found > supported {
+        return Err(ReviewFailure::NewerSchema(found));
+    }
+    if found < FIRST_SYNCABLE {
+        return Err(ReviewFailure::Damaged(format!("schema version {found}")));
+    }
+    let verdict: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(damaged)?;
+    if verdict != "ok" {
+        return Err(ReviewFailure::Damaged(verdict));
+    }
+    migrate(&mut conn).map_err(|e| ReviewFailure::Damaged(e.to_string()))?;
+    let state = read_state(&conn).map_err(damaged)?;
+    if state.workspace_id != ws.id {
+        return Err(ReviewFailure::OtherWorkspace);
+    }
+    Ok(state)
+}
+
+/// Writes a consistent single-file copy of `conn` to `dest` (not in WAL mode, so no `-wal`
+/// file travels with it). `dest` must be in a local folder.
+pub(crate) fn snapshot(conn: &Connection, dest: &Path) -> Result<(), DatabaseError> {
+    match fs::remove_file(dest) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let text = dest
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not valid UTF-8"))?;
+    conn.execute("VACUUM INTO ?1", [text])?;
+    let copy = Connection::open_with_flags(dest, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    copy.pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get::<_, String>(0))?;
     Ok(())
 }
 
@@ -112,26 +425,31 @@ mod tests {
         Workspace::create(root).unwrap()
     }
 
+    pub(super) fn device(name: &str) -> Device {
+        Device {
+            id: Uuid::now_v7(),
+            name: name.to_string(),
+        }
+    }
+
     #[test]
     fn database_lives_outside_the_workspace() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("ws");
         let data = tmp.path().join("data");
         let ws = workspace(&root);
-        let conn = open_database(&data, &ws).unwrap();
+        let db = Database::open(&data, &ws, &device("A")).unwrap();
 
-        let db = data
+        let file = data
             .join("workspaces")
             .join(ws.id.to_string())
             .join("open-productivity.db");
-        assert!(db.is_file());
+        assert!(file.is_file());
         assert!(!root.join("open-productivity.db").exists());
         assert!(!root.join("data/open-productivity.db").exists());
 
-        let version: u32 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(version, 1);
+        let conn = &db.conn;
+        assert_eq!(user_version(conn).unwrap(), 2);
         let fk: bool = conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
@@ -144,6 +462,10 @@ mod tests {
             .pragma_query_value(None, "busy_timeout", |r| r.get(0))
             .unwrap();
         assert_eq!(timeout, 5000);
+        let trusted: bool = conn
+            .pragma_query_value(None, "trusted_schema", |r| r.get(0))
+            .unwrap();
+        assert!(!trusted);
     }
 
     #[test]
@@ -151,16 +473,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let ws = workspace(&tmp.path().join("ws"));
+        let dev = device("A");
 
-        let conn = open_database(&data, &ws).unwrap();
-        assert_eq!(get_setting(&conn, "k").unwrap(), None);
-        set_setting(&conn, "k", "one").unwrap();
-        set_setting(&conn, "k", "two").unwrap();
-        drop(conn);
+        let mut db = Database::open(&data, &ws, &dev).unwrap();
+        assert_eq!(db.get_setting("k").unwrap(), None);
+        db.set_setting("k", "one").unwrap();
+        db.set_setting("k", "two").unwrap();
+        drop(db);
 
-        let conn = open_database(&data, &ws).unwrap();
-        assert_eq!(get_setting(&conn, "k").unwrap().as_deref(), Some("two"));
-        let rows: i64 = conn
+        let db = Database::open(&data, &ws, &dev).unwrap();
+        assert_eq!(db.get_setting("k").unwrap().as_deref(), Some("two"));
+        let rows: i64 = db
+            .conn
             .query_row("SELECT count(*) FROM setting", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 1);
@@ -173,21 +497,127 @@ mod tests {
         let ws = workspace(&tmp.path().join("ws"));
         let dir = data.join("workspaces").join(ws.id.to_string());
         fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("open-productivity.db");
+        let file = dir.join("open-productivity.db");
         {
-            let conn = Connection::open(&db).unwrap();
+            let conn = Connection::open(&file).unwrap();
             conn.execute_batch("PRAGMA user_version = 99; CREATE TABLE future (x);")
                 .unwrap();
         }
-        let before = fs::read(&db).unwrap();
+        let before = fs::read(&file).unwrap();
 
-        match open_database(&data, &ws) {
+        match Database::open(&data, &ws, &device("A")) {
             Err(DatabaseError::NewerSchema { found, supported }) => {
-                assert_eq!((found, supported), (99, 1));
+                assert_eq!((found, supported), (99, 2));
             }
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }
-        assert_eq!(fs::read(&db).unwrap(), before);
+        assert_eq!(fs::read(&file).unwrap(), before);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn every_change_counts_once_and_the_same_value_does_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = workspace(&tmp.path().join("ws"));
+        let dev = device("A");
+        let mut db = Database::open(&tmp.path().join("data"), &ws, &dev).unwrap();
+        assert!(!db.state().unwrap().has_changes());
+
+        db.set_setting("k", "one").unwrap();
+        let first = db.state().unwrap();
+        assert_eq!(first.counters.get(&dev.id), Some(&1));
+        assert_eq!(first.last_device, dev.id);
+        assert!(first.changed_at > 0);
+
+        db.set_setting("k", "one").unwrap();
+        assert_eq!(db.state().unwrap(), first);
+
+        db.set_setting("k", "two").unwrap();
+        assert_eq!(db.state().unwrap().counters.get(&dev.id), Some(&2));
+    }
+
+    #[test]
+    fn a_failed_change_is_not_counted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = workspace(&tmp.path().join("ws"));
+        let mut db = Database::open(&tmp.path().join("data"), &ws, &device("A")).unwrap();
+        let before = db.state().unwrap();
+        let result = db.apply(|tx| {
+            tx.execute("INSERT INTO setting VALUES ('k', 'v', 0)", [])?;
+            tx.execute("INSERT INTO missing VALUES (1)", [])?;
+            Ok(true)
+        });
+        assert!(result.is_err());
+        assert_eq!(db.state().unwrap(), before);
+        assert_eq!(db.get_setting("k").unwrap(), None);
+    }
+
+    /// A database from version 1 that has data, written the way the previous release did.
+    pub(super) fn legacy_database(data: &Path, ws: &Workspace) {
+        let dir = workspace_dir(data, ws);
+        fs::create_dir_all(&dir).unwrap();
+        let conn = Connection::open(dir.join(DB_FILE)).unwrap();
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))
+            .unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO setting VALUES ('week.first_day', 'friday', 1); PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_older_database_with_data_counts_as_one_change_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let ws = workspace(&tmp.path().join("ws"));
+        let dev = device("A");
+        legacy_database(&data, &ws);
+
+        let db = Database::open(&data, &ws, &dev).unwrap();
+        assert_eq!(db.state().unwrap().counters.get(&dev.id), Some(&1));
+        assert_eq!(
+            db.get_setting("week.first_day").unwrap().as_deref(),
+            Some("friday")
+        );
+        drop(db);
+        let db = Database::open(&data, &ws, &dev).unwrap();
+        assert_eq!(db.state().unwrap().counters.get(&dev.id), Some(&1));
+    }
+
+    #[test]
+    fn an_older_empty_database_stays_without_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let ws = workspace(&tmp.path().join("ws"));
+        let dir = workspace_dir(&data, &ws);
+        fs::create_dir_all(&dir).unwrap();
+        {
+            let conn = Connection::open(dir.join(DB_FILE)).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+        }
+        let db = Database::open(&data, &ws, &device("A")).unwrap();
+        assert!(!db.state().unwrap().has_changes());
+    }
+
+    #[test]
+    fn a_database_of_another_workspace_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let ws = workspace(&tmp.path().join("ws"));
+        drop(Database::open(&data, &ws, &device("A")).unwrap());
+        let file = workspace_dir(&data, &ws).join(DB_FILE);
+        Connection::open(&file)
+            .unwrap()
+            .execute(
+                "UPDATE workspace_state SET workspace_id = ?1",
+                [Uuid::now_v7().to_string()],
+            )
+            .unwrap();
+        assert!(matches!(
+            Database::open(&data, &ws, &device("A")),
+            Err(DatabaseError::OtherWorkspace)
+        ));
     }
 }

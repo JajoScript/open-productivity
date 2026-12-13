@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use rusqlite::Connection;
-
-use crate::database::{get_setting, set_setting};
+use crate::database::Database;
 
 const KEY: &str = "week.first_day";
 
@@ -52,26 +50,30 @@ impl Weekday {
 }
 
 /// Monday when missing or not recognized.
-pub fn first_weekday(conn: &Connection) -> Result<Weekday, rusqlite::Error> {
-    Ok(get_setting(conn, KEY)?
+pub fn first_weekday(db: &Database) -> Result<Weekday, rusqlite::Error> {
+    Ok(db
+        .get_setting(KEY)?
         .as_deref()
         .and_then(Weekday::parse)
         .unwrap_or(Weekday::Monday))
 }
 
-pub fn set_first_weekday(conn: &Connection, day: Weekday) -> Result<(), rusqlite::Error> {
-    set_setting(conn, KEY, day.as_str())
+pub fn set_first_weekday(db: &mut Database, day: Weekday) -> Result<(), rusqlite::Error> {
+    db.set_setting(KEY, day.as_str())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Device, Workspace};
 
-    fn conn() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../migrations/0001_setting.sql"))
-            .unwrap();
-        conn
+    fn database(root: &std::path::Path) -> Database {
+        let ws = Workspace::create(&root.join("ws")).unwrap();
+        let device = Device {
+            id: uuid::Uuid::now_v7(),
+            name: "Test".into(),
+        };
+        Database::open(&root.join("data"), &ws, &device).unwrap()
     }
 
     #[test]
@@ -94,13 +96,14 @@ mod tests {
 
     #[test]
     fn first_weekday_saved_missing_and_unrecognized() {
-        let conn = conn();
-        assert_eq!(first_weekday(&conn).unwrap(), Weekday::Monday);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut db = database(tmp.path());
+        assert_eq!(first_weekday(&db).unwrap(), Weekday::Monday);
         for day in Weekday::ALL {
-            set_first_weekday(&conn, day).unwrap();
-            assert_eq!(first_weekday(&conn).unwrap(), day);
+            set_first_weekday(&mut db, day).unwrap();
+            assert_eq!(first_weekday(&db).unwrap(), day);
         }
-        set_setting(&conn, KEY, "someday").unwrap();
-        assert_eq!(first_weekday(&conn).unwrap(), Weekday::Monday);
+        db.set_setting(KEY, "someday").unwrap();
+        assert_eq!(first_weekday(&db).unwrap(), Weekday::Monday);
     }
 }
