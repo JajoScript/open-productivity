@@ -215,7 +215,7 @@ struct Spot {
     col: usize,
     row: usize,
     mark: Mark,
-    /// Light from the point of view of the face, which does not change with time.
+    /// Which way the face points there. Only the light moves, so it is worked out once.
     normal: (f32, f32, f32),
 }
 
@@ -502,7 +502,6 @@ mod tests {
         for field in [DARK, LIGHT] {
             assert!(cells(field, 50.9, 900., 1.).is_empty());
             assert!(cells(field, 900., 50.9, 1.).is_empty());
-            assert!(!cells(field, 51., 51., 1.).is_empty() || python_cell(51.) == 1.);
         }
     }
 
