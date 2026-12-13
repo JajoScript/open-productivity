@@ -24,7 +24,8 @@ use std::time::Instant;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Bounds, Context, Entity, Hsla, StyleRefinement, Window, WindowBounds, div, px, rgb, size,
+    Bounds, Context, Entity, Hsla, StyleRefinement, Window, WindowBounds, canvas, div, px, rgb,
+    size,
 };
 
 use crate::cell_field::{CellField, DEFAULT_FPS, Tones};
@@ -136,6 +137,8 @@ impl Render for Content {
 struct Example {
     content: Entity<Content>,
     field: Entity<CellField>,
+    /// Frames drawn with the field in them.
+    painted: Rc<Counter<u64>>,
     paper: Hsla,
     /// Size of the field, or `None` to fill the free space.
     field_size: Option<(f32, f32)>,
@@ -143,6 +146,15 @@ struct Example {
 
 impl Render for Example {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // The field is never cached, so it is painted whenever the window is: an element beside
+        // it that counts its own paints counts the field's.
+        let painted = self.painted.clone();
+        let count = canvas(
+            |_, _, _| (),
+            move |_, (), _, _| painted.set(painted.get() + 1),
+        )
+        .absolute()
+        .size_full();
         div()
             .size_full()
             .flex()
@@ -153,8 +165,18 @@ impl Render for Example {
                     .cached(StyleRefinement::default().w(px(420.)).h_full()),
             )
             .child(match self.field_size {
-                Some((w, h)) => div().w(px(w)).h(px(h)).child(self.field.clone()),
-                None => div().flex_1().h_full().child(self.field.clone()),
+                Some((w, h)) => div()
+                    .relative()
+                    .w(px(w))
+                    .h(px(h))
+                    .child(self.field.clone())
+                    .child(count),
+                None => div()
+                    .relative()
+                    .flex_1()
+                    .h_full()
+                    .child(self.field.clone())
+                    .child(count),
             })
     }
 }
@@ -162,7 +184,7 @@ impl Render for Example {
 fn main() {
     let options = Options::parse();
     let started = Instant::now();
-    let painted: Rc<Counter<Option<Rc<Counter<u64>>>>> = Rc::default();
+    let painted: Rc<Counter<u64>> = Rc::default();
     let renders: Rc<Counter<u32>> = Rc::default();
 
     gpui_kit::application()
@@ -185,7 +207,7 @@ fn main() {
                 let (counter, content_renders) = (painted.clone(), renders.clone());
                 cx.on_window_closed(move |cx, _| {
                     if cx.windows().is_empty() {
-                        let frames = counter.take().map_or(0, |c| c.get());
+                        let frames = counter.get();
                         let seconds = started.elapsed().as_secs_f32();
                         println!(
                             "painted {frames} field frames in {seconds:.1} s; static content rendered {} time(s)",
@@ -218,7 +240,6 @@ fn main() {
                             cx,
                         )
                     });
-                    painted.set(Some(field.read(cx).paint_counter()));
                     let content = cx.new(|_| Content {
                         ink: palette.ink,
                         renders,
@@ -226,6 +247,7 @@ fn main() {
                     cx.new(|_| Example {
                         content,
                         field,
+                        painted,
                         paper: palette.paper,
                         field_size: (!options.fill).then_some(match options.field {
                             Field::Day { .. } => (696., 215.),
@@ -252,12 +274,11 @@ mod tests {
         cx.update(gpui_kit::init);
         let palette = Palette::new(false);
         let renders: Rc<Counter<u32>> = Rc::default();
-        let mut painted = None;
+        let painted: Rc<Counter<u64>> = Rc::default();
         let (_, cx) = cx.add_window_view(|window, cx| {
             let field = cx.new(|cx| {
                 CellField::new(Field::Ring, palette.tones, false, DEFAULT_FPS, window, cx)
             });
-            painted = Some(field.read(cx).paint_counter());
             let content = cx.new(|_| Content {
                 ink: palette.ink,
                 renders: renders.clone(),
@@ -266,6 +287,7 @@ mod tests {
                 cx.new(|_| Example {
                     content,
                     field,
+                    painted: painted.clone(),
                     paper: palette.paper,
                     field_size: Some((518., 518.)),
                 }),
@@ -273,7 +295,6 @@ mod tests {
                 cx,
             )
         });
-        let painted = painted.unwrap();
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));

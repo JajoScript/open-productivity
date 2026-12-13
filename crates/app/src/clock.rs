@@ -5,10 +5,20 @@
 
 use std::time::Duration;
 
+use jiff::ToSpan as _;
 use jiff::civil::{self, DateTime};
 use open_productivity_core::{Language, Weekday};
 
 use crate::text;
+
+/// One day of the week as the sample in Settings shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeekDay {
+    pub weekday: Weekday,
+    /// Day of the month.
+    pub day: u8,
+    pub today: bool,
+}
 
 /// A local date and time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +31,7 @@ impl Moment {
     }
 
     /// `None` for a date or time that does not exist.
+    #[cfg(test)]
     pub fn new(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> Option<Moment> {
         DateTime::new(year, month, day, hour, minute, second, 0)
             .ok()
@@ -63,15 +74,45 @@ impl Moment {
         }
     }
 
-    /// "Sábado / 12 de diciembre" or "Saturday / December 12".
-    pub fn date_text(&self, l: Language) -> String {
+    /// The weekday and the day of the month, as two lines: ("Sábado", "12 de diciembre") or
+    /// ("Saturday", "December 12").
+    pub fn date_parts(&self, l: Language) -> (String, String) {
         let day = self.0.day();
         let month = text::month_name(l, self.0.month() as u8);
-        let weekday = text::weekday_name(l, self.weekday());
+        let weekday = text::weekday_name(l, self.weekday()).to_string();
         match l {
-            Language::Es => format!("{weekday} / {day} de {month}"),
-            Language::En => format!("{weekday} / {month} {day}"),
+            Language::Es => (weekday, format!("{day} de {month}")),
+            Language::En => (weekday, format!("{month} {day}")),
         }
+    }
+
+    /// "Sábado / 12 de diciembre" or "Saturday / December 12".
+    pub fn date_text(&self, l: Language) -> String {
+        let (weekday, date) = self.date_parts(l);
+        format!("{weekday} / {date}")
+    }
+
+    /// The seven days of the week that holds this moment, starting on `first`.
+    pub fn week(&self, first: Weekday) -> [WeekDay; 7] {
+        let today = self.weekday();
+        let days = first.week_from();
+        let offset = days.iter().position(|d| *d == today).unwrap_or(0) as i32;
+        let start = self.0.date();
+        days.map(|weekday| {
+            let index = days.iter().position(|d| *d == weekday).unwrap_or(0) as i32;
+            let date = start.checked_add((index - offset).days()).unwrap_or(start);
+            WeekDay {
+                weekday,
+                day: date.day() as u8,
+                today: weekday == today,
+            }
+        })
+    }
+
+    /// The day, to the minute: it changes when the clock has something new to show.
+    pub fn minute(&self) -> (civil::Date, u8, u8) {
+        let (hour, minute) = self.hour_minute();
+        (self.0.date(), hour, minute)
     }
 
     /// How long until the minute changes; when to redraw the clock. Never zero.
@@ -97,6 +138,59 @@ mod tests {
         assert_eq!(at(2026, 12, 12, 0, 0, 0).time_text(), "00:00");
         assert_eq!(at(2026, 12, 12, 23, 59, 59).time_text(), "23:59");
         assert_eq!(at(2026, 12, 12, 10, 42, 0).hour_minute(), (10, 42));
+    }
+
+    #[test]
+    fn the_week_starts_on_the_chosen_day_and_marks_today() {
+        // Saturday 12 December 2026.
+        let now = at(2026, 12, 12, 10, 42, 0);
+        let days = |first| now.week(first).map(|d| (d.weekday, d.day, d.today));
+        assert_eq!(
+            days(Weekday::Monday),
+            [
+                (Weekday::Monday, 7, false),
+                (Weekday::Tuesday, 8, false),
+                (Weekday::Wednesday, 9, false),
+                (Weekday::Thursday, 10, false),
+                (Weekday::Friday, 11, false),
+                (Weekday::Saturday, 12, true),
+                (Weekday::Sunday, 13, false),
+            ]
+        );
+        assert_eq!(days(Weekday::Sunday)[0], (Weekday::Sunday, 6, false));
+        assert_eq!(days(Weekday::Sunday)[6], (Weekday::Saturday, 12, true));
+        // Starting on the very day: today is first.
+        assert_eq!(days(Weekday::Saturday)[0], (Weekday::Saturday, 12, true));
+        assert_eq!(days(Weekday::Saturday)[6], (Weekday::Friday, 18, false));
+        // Across a month and a year.
+        let new_year = at(2027, 1, 1, 0, 0, 0);
+        let first: Vec<_> = new_year
+            .week(Weekday::Monday)
+            .iter()
+            .map(|d| d.day)
+            .collect();
+        assert_eq!(first, [28, 29, 30, 31, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_date_comes_in_two_lines() {
+        let now = at(2026, 12, 12, 10, 42, 0);
+        assert_eq!(
+            now.date_parts(Language::Es),
+            ("Sábado".to_string(), "12 de diciembre".to_string())
+        );
+        assert_eq!(
+            now.date_parts(Language::En),
+            ("Saturday".to_string(), "December 12".to_string())
+        );
+    }
+
+    #[test]
+    fn the_minute_changes_with_the_minute_and_the_day_only() {
+        let a = at(2026, 12, 12, 10, 42, 0);
+        assert_eq!(a.minute(), at(2026, 12, 12, 10, 42, 59).minute());
+        assert_ne!(a.minute(), at(2026, 12, 12, 10, 43, 0).minute());
+        assert_ne!(a.minute(), at(2026, 12, 13, 10, 42, 0).minute());
     }
 
     #[test]

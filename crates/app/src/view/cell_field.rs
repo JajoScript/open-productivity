@@ -2,7 +2,9 @@
 
 //! The cell field as a view: draws `cells` and advances it on a timer while it may move.
 
+#[cfg(test)]
 use std::cell::Cell as Counter;
+#[cfg(test)]
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -52,6 +54,7 @@ pub struct CellField {
     last_tick: Option<Instant>,
     /// The running timer. Present only while the field moves: no timer, no redraws.
     ticker: Option<Task<()>>,
+    #[cfg(test)]
     painted: Rc<Counter<u64>>,
     #[cfg(test)]
     ticks: u32,
@@ -81,6 +84,7 @@ impl CellField {
             seconds: STILL_SECONDS,
             last_tick: None,
             ticker: None,
+            #[cfg(test)]
             painted: Rc::default(),
             #[cfg(test)]
             ticks: 0,
@@ -111,11 +115,13 @@ impl CellField {
     }
 
     /// How many times the field has been painted. Shared, so it outlives the view.
+    #[cfg(test)]
     pub fn paint_counter(&self) -> Rc<Counter<u64>> {
         self.painted.clone()
     }
 
     /// Whether a timer is running right now.
+    #[cfg(test)]
     pub fn is_moving(&self) -> bool {
         self.ticker.is_some()
     }
@@ -177,7 +183,17 @@ impl CellField {
     }
 
     #[cfg(test)]
-    fn seconds(&self) -> f32 {
+    pub fn field(&self) -> Field {
+        self.field
+    }
+
+    #[cfg(test)]
+    pub fn tones(&self) -> Tones {
+        self.tones
+    }
+
+    #[cfg(test)]
+    pub fn seconds(&self) -> f32 {
         self.seconds
     }
 }
@@ -218,10 +234,12 @@ fn paint_cell(origin: Bounds<Pixels>, cell: &Cell, color: Hsla, window: &mut Win
 impl Render for CellField {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (field, tones, seconds) = (self.field, self.tones, self.seconds);
+        #[cfg(test)]
         let painted = self.painted.clone();
         canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
+                #[cfg(test)]
                 painted.set(painted.get() + 1);
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 for cell in cells(field, w, h, seconds) {

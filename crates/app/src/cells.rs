@@ -92,6 +92,17 @@ pub fn snap(cell: &Cell, scale: f32) -> Snapped {
     }
 }
 
+/// Where `hour` falls on the day field, in pixels from the left edge of an area `width` wide:
+/// the edge of the columns `cells` really draws, so a label placed there lines up with them.
+pub fn day_axis_x(width: f32, hour: f32) -> f32 {
+    let columns = (width / DAY_CELL).floor();
+    if !(columns >= 1. && width.is_finite()) {
+        return 0.;
+    }
+    let hour = if hour.is_finite() { hour } else { DAY_START };
+    (hour.clamp(DAY_START, DAY_END) - DAY_START) / (DAY_END - DAY_START) * columns * DAY_CELL
+}
+
 /// The squares of `field` in an area of `width` × `height` pixels at time `seconds`.
 /// Pure: the same arguments always give the same squares.
 pub fn cells(field: Field, width: f32, height: f32, seconds: f32) -> Vec<Cell> {
@@ -229,6 +240,26 @@ mod tests {
 
     fn day_at(now: f32) -> Vec<Cell> {
         cells(Field::Day { now }, W, H, 2.)
+    }
+
+    #[test]
+    fn the_day_axis_follows_the_columns_that_are_drawn() {
+        // 696 px is 58 columns, which fill it exactly.
+        assert_eq!(day_axis_x(696., 6.), 0.);
+        assert_eq!(day_axis_x(696., 24.), 696.);
+        assert!((day_axis_x(696., 15.) - 348.).abs() < 1e-3);
+        // 700 px is still 58 columns: the leftover 4 px stay empty on the right.
+        assert_eq!(day_axis_x(700., 24.), 696.);
+        // The axis hour of a column's middle is inside that column.
+        let nx = 58.;
+        let hour = 6. + 18. * (10. + 0.5) / nx;
+        let x = day_axis_x(696., hour);
+        assert!((120.0..132.0).contains(&x), "{x}");
+        // Nothing to line up with.
+        assert_eq!(day_axis_x(5., 12.), 0.);
+        assert_eq!(day_axis_x(f32::NAN, 12.), 0.);
+        assert_eq!(day_axis_x(696., f32::NAN), 0.);
+        assert_eq!(day_axis_x(696., 3.), 0.);
     }
 
     fn tones(cells: &[Cell]) -> (bool, bool, bool) {
