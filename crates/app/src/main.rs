@@ -9,6 +9,8 @@
 // Used by the screens of the next task; until then only the tests use it.
 #[cfg_attr(not(test), expect(dead_code))]
 mod cells;
+#[expect(dead_code)]
+mod fonts;
 mod state;
 mod text;
 mod theme;
@@ -34,7 +36,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             view::bind_keys(cx);
-            theme::init_font(cx);
+            fonts::load(cx);
 
             // Closing the window ends the application.
             cx.on_window_closed(|cx, _| {

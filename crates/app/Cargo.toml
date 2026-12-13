@@ -29,3 +29,8 @@ test = true
 [[example]]
 name = "cell_field"
 test = true
+
+[[example]]
+name = "fonts"
+test = true
+harness = false
