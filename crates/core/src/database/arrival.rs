@@ -25,6 +25,13 @@ use crate::device::Device;
 use crate::fsutil::{Scratch, remove_stale};
 
 const SCRATCH: &str = "arrival";
+/// How long a load waits for another one that is running. Short in tests, which hold the
+/// lock on purpose.
+const LOAD_WAIT: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(5)
+};
 /// Scratch folders older than this belong to a process that died.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 static NEXT_CHECK: AtomicU64 = AtomicU64::new(1);
@@ -295,10 +302,11 @@ impl Database {
     }
 
     /// Takes the lock that keeps another process from changing the local data between the
-    /// moment it is checked and the moment it is replaced. Whoever arrives second finds the
-    /// data changed or is still busy: either way what was shown is out of date.
+    /// moment it is checked and the moment it is replaced. Whoever arrives second waits for
+    /// the first and then finds the data changed (`ensure_current` says so); if the first
+    /// takes too long it is out of date all the same, and checking again is the way out.
     fn lock_for_loading(&self) -> Result<Lock, DatabaseError> {
-        Lock::try_take(&self.dir.join(APPLY_LOCK))?.ok_or(DatabaseError::StaleArrival)
+        Lock::wait_up_to(&self.dir.join(APPLY_LOCK), LOAD_WAIT)?.ok_or(DatabaseError::StaleArrival)
     }
 
     fn keep_local_locked(&mut self, arrival: &Arrival) -> Result<(), DatabaseError> {
