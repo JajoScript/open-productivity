@@ -61,13 +61,20 @@ impl Scratch {
     /// A new, empty folder `<parent>/<unique name>`. The name is short: Windows paths are
     /// limited to 260 characters, and the copies inside already have long names.
     pub fn create(parent: &Path) -> io::Result<Scratch> {
-        fs::create_dir_all(parent)?;
+        // Another holder may remove the empty parent at any moment: that and a name already
+        // taken are retried.
+        let retry = |e: &io::Error| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
+            )
+        };
         loop {
             let name = format!("{:08x}", uuid::Uuid::now_v7().as_u128() as u32);
             let path = parent.join(name);
-            match fs::create_dir(&path) {
+            match fs::create_dir_all(parent).and_then(|()| fs::create_dir(&path)) {
                 Ok(()) => return Ok(Scratch { path }),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) if retry(&e) => {}
                 Err(e) => return Err(e),
             }
         }
@@ -104,6 +111,22 @@ mod tests {
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
         remove_stale(tmp.path(), Duration::ZERO);
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn scratch_folders_made_and_dropped_at_the_same_time_never_fail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("p");
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..1000 {
+                        drop(Scratch::create(&parent).unwrap());
+                    }
+                });
+            }
+        });
+        assert!(!parent.exists());
     }
 
     #[test]
