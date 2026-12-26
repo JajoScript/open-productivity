@@ -3,6 +3,7 @@
 .agents/
 .impeccable/
 .orchestrate/
+.docs/
 AGENTS.md
 CLAUDE.md
 CLAUDE.local.md

@@ -92,7 +92,6 @@ Todo lo que va después del subcomando se pasa a cargo. El script necesita WSL c
 
 - `crates/core`: reglas y datos (workspaces, preferencias, base de datos). No depende de la interfaz y tiene sus pruebas.
 - `crates/app`: aplicación con su interfaz.
-- `docs/slices`: plan de versiones y de cortes verticales.
 - `scripts/`: utilidades de desarrollo.
 - `.github/workflows/`: integración continua.
 
