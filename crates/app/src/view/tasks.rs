@@ -10,14 +10,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Role,
-    TestSupportExt as _, Window, canvas, div, px, relative,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Role, TestSupportExt as _,
+    Window, canvas, div, px, relative,
 };
 
 use open_productivity_core::{Language, Task, TaskId};
 
 use super::AppView;
-use super::controls::{Disclosure, RowDetail, TaskRow};
+use super::controls::{Disclosure, RowDetail, RowFocus, TaskRow};
 use super::layout;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use crate::text;
@@ -70,10 +70,11 @@ impl AppView {
             return;
         };
         let completed = task.completed_at.is_some();
-        let had_focus = self
-            .task_focus
-            .get(&id)
-            .is_some_and(|handle| handle.is_focused(window));
+        // Whether the focus was on the box of the row or on the rest of it.
+        let had_focus = self.task_focus.get(&id).and_then(|row| {
+            let on_box = row.check.is_focused(window);
+            (on_box || row.body.is_focused(window)).then_some(on_box)
+        });
         let place = self.part(completed).iter().position(|&other| other == id);
 
         self.session.set_task_completed(&id, !completed);
@@ -81,9 +82,9 @@ impl AppView {
         cx.notify();
 
         let part = self.part(completed);
-        if !had_focus || part.contains(&id) {
+        let Some(on_box) = had_focus.filter(|_| !part.contains(&id)) else {
             return;
-        }
+        };
         let shown = !completed || self.completed_open;
         let next = place
             .and_then(|place| part.get(place).or(part.last()))
@@ -91,7 +92,8 @@ impl AppView {
             // Else the task itself, if the part it went to is on screen.
             .or_else(|| (completed || self.completed_open).then_some(&id));
         match next.and_then(|next| self.task_focus.get(next)) {
-            Some(handle) => handle.focus(window, cx),
+            Some(row) if on_box => row.check.focus(window, cx),
+            Some(row) => row.body.focus(window, cx),
             None => self
                 .task_input
                 .update(cx, |input, cx| input.focus(window, cx)),
@@ -266,7 +268,7 @@ impl AppView {
         for task in &tasks {
             self.task_focus
                 .entry(task.id)
-                .or_insert_with(|| cx.focus_handle());
+                .or_insert_with(|| RowFocus::new(cx));
         }
         let (done, pending): (Vec<Task>, Vec<Task>) = tasks
             .into_iter()
@@ -275,7 +277,7 @@ impl AppView {
         let open = self.completed_open;
 
         // The rows on screen, in order: what the arrows walk along.
-        let shown: Vec<FocusHandle> = pending
+        let shown: Vec<RowFocus> = pending
             .iter()
             .chain(done.iter().filter(|_| open))
             .map(|task| self.task_focus[&task.id].clone())
@@ -289,10 +291,12 @@ impl AppView {
             let (follows, drawn) = follow(("task-follow", place), &self.task_scroll, window, cx);
             let app = cx.weak_entity();
             let opener = app.clone();
+            let completed = task.completed_at.is_some();
             let due = task.due.map(|due| {
                 (
                     text::due_short(l, due.date, due.time, today),
-                    due.date < today,
+                    // A completed task is not late.
+                    due.date < today && !completed,
                 )
             });
             let name = text::task_row_name(
@@ -342,8 +346,9 @@ impl AppView {
                         row_id(id),
                         box_id(id),
                         name,
+                        text::complete_task(l, &task.title),
                         breakable_name(&task.title),
-                        task.completed_at.is_some(),
+                        completed,
                         shown[place - 1].clone(),
                     )
                     .neighbours(previous, next)

@@ -5,12 +5,13 @@
 
 use gpui_kit::Role;
 use open_productivity_core::dates::{Date, Time};
-use open_productivity_core::{Language, Task};
+use open_productivity_core::{Due, Language, Task, TaskChange};
 
 use super::sync::{SECOND, Spy, launch};
 use super::tasks::{add_all, click, has_focus, key, mark, on_tasks, row, titles, typing};
 use super::*;
 use crate::state::Section;
+use crate::testing::{machine, open_on};
 
 /// Past the width where the detail sits beside the list.
 const WIDE: (f32, f32) = (1200., 900.);
@@ -416,9 +417,27 @@ fn changes_in_the_detail_are_published(cx: &mut TestAppContext) {
     app.pass(PUBLISH_DELAY + SECOND);
     assert_eq!(spy.started().len(), before, "nothing changed");
     open(&mut app, "Uno");
+    let mut published = before;
+    let mut one_more = |app: &mut Started, what: &str| {
+        app.pass(PUBLISH_DELAY + SECOND);
+        published += 1;
+        assert_eq!(spy.started().len(), published, "{what}");
+    };
     click(&mut app, "detail-urgent");
-    app.pass(PUBLISH_DELAY + SECOND);
-    assert_eq!(spy.started().len(), before + 1);
+    one_more(&mut app, "urgent");
+    write(&mut app, "detail-title", "Dos");
+    key(&mut app, "enter");
+    one_more(&mut app, "title");
+    write(&mut app, "detail-note", "nota");
+    leave(&mut app);
+    // Leaving also completes and takes it back, in the same wait.
+    one_more(&mut app, "note");
+    write(&mut app, "date-input", "hoy");
+    key(&mut app, "enter");
+    one_more(&mut app, "date");
+    click(&mut app, "detail-delete");
+    click(&mut app, "delete-confirm");
+    one_more(&mut app, "delete");
 }
 
 #[gpui_kit::test]
@@ -458,4 +477,85 @@ fn a_change_that_cannot_be_saved_is_told_and_the_detail_keeps_what_is_stored(
     });
     let shown = app.view.read_with(app.cx, |v, cx| v.detail_title(cx));
     assert_eq!(shown.as_deref(), Some("Uno"));
+}
+
+/// The close button of the title bar: what is asked and, if it can close now, the window gone
+/// in the same update, so nothing left for later runs.
+fn close_from_the_title_bar(app: &mut Started) {
+    let view = app.view.clone();
+    app.cx.update(|window, cx| {
+        if view.update(cx, |view, cx| view.request_close(window, cx)) {
+            window.remove_window();
+        }
+    });
+    app.cx.executor().advance_clock(5 * SECOND);
+    app.cx.run_until_parked();
+    assert!(app.cx.windows().is_empty());
+}
+
+#[gpui_kit::test]
+fn what_is_written_and_not_confirmed_is_saved_and_published_on_closing(cx: &mut TestAppContext) {
+    let due = Due {
+        date: date(12, 20),
+        time: Some(Time::constant(9, 0, 0, 0)),
+    };
+    type Check = fn(&Task);
+    let cases: [(&str, &str, Check); 4] = [
+        ("time-input", "", |task| {
+            let due = task.due.expect("the date stays");
+            assert_eq!((due.date, due.time), (date(12, 20), None));
+        }),
+        ("date-input", "", |task| assert_eq!(task.due, None)),
+        ("detail-title", "Dos", |task| assert_eq!(task.title, "Dos")),
+        ("detail-note", "nota", |task| assert_eq!(task.note, "nota")),
+    ];
+    for (field, typed, check) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ws").join("Mine");
+        {
+            let mut before = Session::start(dirs(&tmp), None);
+            before.create(&root);
+            assert!(before.add_task("Uno"));
+            before.go_to(Section::Tasks);
+            let id = before.tasks()[0].id;
+            before.update_task(&id, TaskChange::Due(Some(due)));
+        }
+        let spy = Spy::default();
+        let mut app = launch(cx, dirs(&tmp), "es", &spy, WIDE);
+        app.pass(PUBLISH_DELAY + SECOND);
+        click(&mut app, "nav-tasks");
+        open(&mut app, "Uno");
+        write(&mut app, field, typed);
+        close_from_the_title_bar(&mut app);
+
+        let mut here = Session::start(dirs(&tmp), Some("es".into()));
+        here.go_to(Section::Tasks);
+        check(&here.tasks()[0]);
+        assert!(!here.is_dirty(), "{field}: left to publish");
+        // What another computer finds in the folder.
+        let mut there = open_on(&machine(tmp.path(), "other"), &root);
+        there.go_to(Section::Tasks);
+        check(&there.tasks()[0]);
+    }
+}
+
+#[gpui_kit::test]
+fn a_completed_task_is_not_told_as_late(cx: &mut TestAppContext) {
+    for (locale, overdue) in [("es", "atrasada"), ("en-US", "overdue")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = on_tasks(cx, &tmp, locale, WIDE);
+        add_all(&mut app, &["Uno"]);
+        open(&mut app, "Uno");
+        write(&mut app, "date-input", "2026-12-01");
+        key(&mut app, "enter");
+        let uno = row(&mut app, "Uno");
+        assert!(app.present("row-overdue"));
+        assert!(app.label(uno.clone()).ends_with(overdue));
+
+        click(&mut app, "detail-completed");
+        click(&mut app, "tasks-completed-toggle");
+        assert!(!app.present("row-overdue"));
+        let said = app.label(uno);
+        assert!(said.ends_with("2026-12-01"), "{said}");
+    }
 }

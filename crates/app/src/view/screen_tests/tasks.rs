@@ -84,7 +84,7 @@ pub(super) fn titles(app: &mut Started, completed: bool) -> Vec<String> {
 }
 
 pub(super) fn checked(app: &mut Started, title: &str) -> Option<bool> {
-    let id = row(app, title);
+    let id = mark(app, title);
     app.cx.update(|window, _| window.find(id).checked())
 }
 
@@ -160,6 +160,7 @@ fn enter_adds_the_task_and_leaves_the_field_ready(cx: &mut TestAppContext) {
         row(&mut app, "Comprar tierra"),
         row(&mut app, "Renovar el pase"),
     );
+    let first_box = mark(&mut app, "Comprar tierra");
     app.cx.update(|window, _| {
         assert!(window.try_find("tasks-empty").is_none());
         assert!(window.find(first.clone()).bounds().bottom() <= window.find(second).bounds().top());
@@ -167,7 +168,7 @@ fn enter_adds_the_task_and_leaves_the_field_ready(cx: &mut TestAppContext) {
             window.find(first.clone()).label().unwrap(),
             "Comprar tierra"
         );
-        assert_eq!(window.find(first.clone()).checked(), Some(false));
+        assert_eq!(window.find(first_box.clone()).checked(), Some(false));
         assert_eq!(window.find_all_by_role(Role::CheckBox).len(), 2);
     });
 }
@@ -221,6 +222,7 @@ fn space_completes_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContext) {
         row(&mut app, "Tres"),
     );
     key(&mut app, "tab");
+    key(&mut app, "tab");
     assert!(has_focus(&mut app, uno.clone()));
     key(&mut app, "space");
     assert_eq!(titles(&mut app, true), ["Uno"]);
@@ -239,6 +241,7 @@ fn space_completes_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContext) {
     key(&mut app, "tab");
     assert!(has_focus(&mut app, "tasks-completed-toggle"));
     key(&mut app, "enter");
+    key(&mut app, "tab");
     key(&mut app, "tab");
     assert!(has_focus(&mut app, uno.clone()));
     key(&mut app, "space");
@@ -259,6 +262,9 @@ fn tab_goes_from_the_field_to_the_rows_and_the_arrows_move_between_them(cx: &mut
     click(&mut app, tres_box);
     click(&mut app, "task-new");
     let (uno, dos) = (row(&mut app, "Uno"), row(&mut app, "Dos"));
+    let uno_box = mark(&mut app, "Uno");
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, uno_box));
     key(&mut app, "tab");
     assert!(has_focus(&mut app, uno.clone()));
     key(&mut app, "up");
@@ -277,6 +283,72 @@ fn tab_goes_from_the_field_to_the_rows_and_the_arrows_move_between_them(cx: &mut
     assert!(has_focus(&mut app, tres));
     key(&mut app, "up");
     assert!(has_focus(&mut app, dos));
+}
+
+#[gpui_kit::test]
+fn a_row_is_a_box_that_completes_and_a_button_that_opens(cx: &mut TestAppContext) {
+    for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = on_tasks(cx, &tmp, locale, BIG);
+        add_all(&mut app, &["Uno", "Dos"]);
+        let (uno, dos) = (row(&mut app, "Uno"), row(&mut app, "Dos"));
+        let (uno_box, dos_box) = (mark(&mut app, "Uno"), mark(&mut app, "Dos"));
+        assert_eq!(
+            app.label(uno_box.clone()),
+            text::complete_task(language, "Uno")
+        );
+        assert_eq!(app.label(uno.clone()), "Uno");
+        app.cx.update(|window, _| {
+            assert_eq!(window.find(uno_box.clone()).role(), Some(Role::CheckBox));
+            assert_eq!(window.find(uno.clone()).role(), Some(Role::Button));
+        });
+        app.cx.simulate_accessibility_activation();
+        app.cx.run_until_parked();
+        app.frame();
+        let tree = a11y_tree(&mut app);
+        assert_in_tree(
+            &tree,
+            &[&text::complete_task(language, "Uno"), "Uno"],
+            "tasks",
+        );
+
+        // The arrows stay on the control the focus is on.
+        key(&mut app, "tab");
+        assert!(has_focus(&mut app, uno_box.clone()));
+        key(&mut app, "down");
+        assert!(has_focus(&mut app, dos_box.clone()));
+        key(&mut app, "up");
+        key(&mut app, "tab");
+        assert!(has_focus(&mut app, uno.clone()));
+        key(&mut app, "down");
+        assert!(has_focus(&mut app, dos.clone()));
+        key(&mut app, "shift-tab");
+        assert!(has_focus(&mut app, dos_box.clone()));
+
+        // Enter does not check a box; Space does, and the focus goes to the box that is left.
+        key(&mut app, "enter");
+        assert!(titles(&mut app, true).is_empty());
+        assert!(!app.present("detail"));
+        key(&mut app, "space");
+        assert_eq!(titles(&mut app, true), ["Dos"]);
+        assert!(has_focus(&mut app, uno_box.clone()));
+
+        key(&mut app, "tab");
+        key(&mut app, "enter");
+        assert!(app.present("detail"));
+        key(&mut app, "escape");
+
+        // The space below and left of the box is of the row: it opens.
+        let at = app.cx.update(|window, _| {
+            let row = window.find(uno.clone()).bounds();
+            let mark = window.find(uno_box.clone()).bounds();
+            point(mark.left() - px(2.), row.bottom() - px(2.))
+        });
+        app.cx.simulate_click(at, Default::default());
+        app.frame();
+        assert!(app.present("detail"));
+        assert_eq!(titles(&mut app, false), ["Uno"]);
+    }
 }
 
 #[gpui_kit::test]

@@ -14,7 +14,7 @@ use gpui_kit::base::Button as Pressable;
 use gpui_kit::component::{Icon, IconName, StyledExt as _, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AccessibleAction, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    AccessibleAction, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent,
     KeyboardButton, PathBuilder, Pixels, Role, SharedString, Stateful, TestSupportExt as _, Window,
     canvas, div, point, px, relative,
 };
@@ -557,24 +557,64 @@ pub struct RowDetail {
     pub important: Option<SharedString>,
 }
 
-/// A task: a box and its title, which breaks into as many lines as it needs. The whole row
-/// is a checkbox, inverted under the cursor, with the keyboard focus or while its detail is
-/// open. Pressing the box or Space completes it; pressing the rest of it or Enter opens it.
+/// The focus of the two controls of a row.
+#[derive(Clone)]
+pub struct RowFocus {
+    /// The box.
+    pub check: FocusHandle,
+    /// The rest of the row.
+    pub body: FocusHandle,
+}
+
+impl RowFocus {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            check: cx.focus_handle(),
+            body: cx.focus_handle(),
+        }
+    }
+}
+
+/// The up and down arrows move to the rows around, staying on the same control.
+fn walk(
+    previous: Option<FocusHandle>,
+    next: Option<FocusHandle>,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        let target = match event.keystroke.key.as_str() {
+            "up" => &previous,
+            "down" => &next,
+            _ => return,
+        };
+        if let Some(target) = target {
+            target.focus(window, cx);
+        }
+        cx.stop_propagation();
+    }
+}
+
+/// A task: a box and its title, which breaks into as many lines as it needs. The box is a
+/// checkbox that completes it, and the rest of the row a button that opens its detail: two
+/// controls, so a screen reader can do either. The row is drawn as one, inverted under the
+/// cursor, with the keyboard focus on either or while its detail is open. Space completes it
+/// from both.
 #[derive(IntoElement)]
 pub struct TaskRow {
     id: ElementId,
-    /// What a screen reader says.
+    /// What a screen reader says of the button.
     title: SharedString,
+    /// What it says of the box.
+    box_name: SharedString,
     /// What is drawn, with the places where it may be broken.
     shown: SharedString,
     completed: bool,
-    focus: FocusHandle,
+    focus: RowFocus,
     /// The rows the up and down arrows go to.
-    previous: Option<FocusHandle>,
-    next: Option<FocusHandle>,
+    previous: Option<RowFocus>,
+    next: Option<RowFocus>,
     on_press: Option<OnPress>,
     on_open: Option<OnPress>,
-    /// The id of the box, which is pressed on its own.
+    /// The id of the box; `id` is the one of the button.
     box_id: ElementId,
     detail: RowDetail,
     open: bool,
@@ -585,13 +625,15 @@ impl TaskRow {
         id: impl Into<ElementId>,
         box_id: impl Into<ElementId>,
         title: impl Into<SharedString>,
+        box_name: impl Into<SharedString>,
         shown: impl Into<SharedString>,
         completed: bool,
-        focus: FocusHandle,
+        focus: RowFocus,
     ) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
+            box_name: box_name.into(),
             shown: shown.into(),
             completed,
             focus,
@@ -621,7 +663,7 @@ impl TaskRow {
         self
     }
 
-    pub fn neighbours(mut self, previous: Option<FocusHandle>, next: Option<FocusHandle>) -> Self {
+    pub fn neighbours(mut self, previous: Option<RowFocus>, next: Option<RowFocus>) -> Self {
         self.previous = previous;
         self.next = next;
         self
@@ -636,7 +678,8 @@ impl TaskRow {
 impl RenderOnce for TaskRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme::palette(cx);
-        let focused = focus_visible(&self.focus, window);
+        let focused =
+            focus_visible(&self.focus.check, window) || focus_visible(&self.focus.body, window);
         // Kept here and not left to a hover style: the box and the title change color too.
         let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
         let inverted = self.open || focused || *hovered.read(cx);
@@ -653,7 +696,8 @@ impl RenderOnce for TaskRow {
         };
         let fill = color(p.ink);
         let completed = self.completed;
-        let (previous, next) = (self.previous, self.next);
+        let (previous_box, previous) = self.previous.map(|row| (row.check, row.body)).unzip();
+        let (next_box, next) = self.next.map(|row| (row.check, row.body)).unzip();
         let on_press = self.on_press;
         let on_open = self.on_open;
         let detail = self.detail;
@@ -676,22 +720,6 @@ impl RenderOnce for TaskRow {
                     this.border_2().border_color(ink)
                 }
             });
-        // Larger than the box it draws, so it is not missed.
-        let mark = div()
-            .id(self.box_id)
-            .test_support()
-            .flex_none()
-            .p(px(8.))
-            .m(px(-8.))
-            .mt(px(-7.))
-            .child(mark)
-            .when_some(on_press.clone(), |this, on_press| {
-                this.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    on_press(window, cx)
-                })
-            });
-
         let due = detail.due.map(|(said, past)| {
             let tint = if past && !inverted { error } else { soft };
             div()
@@ -726,57 +754,68 @@ impl RenderOnce for TaskRow {
                 })
         });
 
-        Pressable::new(self.id)
-            .accessibility_label(self.title)
+        // Larger than the box it draws, so it is not missed.
+        let check = Pressable::new(self.box_id)
+            .accessibility_label(self.box_name)
             .role(Role::CheckBox)
             .aria_toggled(if completed {
                 Toggled::True
             } else {
                 Toggled::False
             })
-            .track_focus(&self.focus)
-            .when_some(on_press.zip(on_open), |this, (toggle, open)| {
+            .track_focus(&self.focus.check)
+            .when_some(on_press.clone(), |this, toggle| {
                 let for_reader = toggle.clone();
-                this.on_click(move |event, window, cx| match event {
-                    ClickEvent::Keyboard(key) if matches!(key.button, KeyboardButton::Space) => {
+                this.on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    // Enter does not check a checkbox.
+                    if !matches!(event, ClickEvent::Keyboard(key)
+                        if matches!(key.button, KeyboardButton::Enter))
+                    {
                         toggle(window, cx)
                     }
-                    _ => open(window, cx),
                 })
-                // A screen reader presses a checkbox to check it.
                 .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                     for_reader(window, cx)
                 })
             })
-            .on_key_down(move |event, window, cx| {
-                let target = match event.keystroke.key.as_str() {
-                    "up" => &previous,
-                    "down" => &next,
-                    _ => return,
-                };
-                if let Some(target) = target {
-                    target.focus(window, cx);
-                }
-                cx.stop_propagation();
-            })
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
+            .on_key_down(walk(previous_box, next_box))
+            .flex_none()
+            .size(px(36.))
+            .ml(px(4.))
+            .mt(px(7.))
+            .child(mark);
+
+        let body = Pressable::new(self.id.clone())
+            .accessibility_label(self.title)
+            .track_focus(&self.focus.body)
+            .when_some(on_press.zip(on_open.clone()), |this, (toggle, open)| {
+                let for_reader = open.clone();
+                this.on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    match event {
+                        ClickEvent::Keyboard(key)
+                            if matches!(key.button, KeyboardButton::Space) =>
+                        {
+                            toggle(window, cx)
+                        }
+                        _ => open(window, cx),
+                    }
+                })
+                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                    for_reader(window, cx)
                 })
             })
-            .relative()
-            .w_full()
+            .on_key_down(walk(previous, next))
+            .flex_1()
             .min_w_0()
             .justify_start()
             .items_start()
             .gap(px(16.))
-            .px(px(12.))
+            .pl(px(8.))
+            .pr(px(12.))
             .py(px(14.))
-            .cursor_pointer()
             .text_color(ink)
-            .when(inverted, |this| this.bg(fill))
-            .child(mark)
             .child(
                 div()
                     .flex_1()
@@ -798,7 +837,30 @@ impl RenderOnce for TaskRow {
                     )
                     .children(due),
             )
-            .children(marks)
+            .children(marks);
+
+        div()
+            .id((self.id, "row"))
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                })
+            })
+            // The space around the box opens too, as the rest of the row.
+            .when_some(on_open, |this, open| {
+                this.on_click(move |_, window, cx| open(window, cx))
+            })
+            .relative()
+            .w_full()
+            .min_w_0()
+            .h_flex()
+            .items_start()
+            .cursor_pointer()
+            .text_color(ink)
+            .when(inverted, |this| this.bg(fill))
+            .child(check)
+            .child(body)
             .when(focused, |this| this.child(focus_line(Line::Inside(paper))))
     }
 }

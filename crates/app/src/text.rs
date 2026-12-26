@@ -114,6 +114,11 @@ pub fn delete(l: Language) -> &'static str {
     pick(l, "Eliminar", "Delete")
 }
 
+/// The name of the box in the row of a task.
+pub fn complete_task(l: Language, title: &str) -> String {
+    format!("{} {title}", pick(l, "Completar", "Complete"))
+}
+
 /// What a screen reader says for the row of a task: its title and, after it, when it is due,
 /// whether that is past, and its marks.
 pub fn task_row_name(

@@ -193,10 +193,8 @@ impl AppView {
         self.save_date(id, value, window, cx);
         time.update(cx, |time, cx| time.commit(window, cx));
         let value = time.read(cx).value();
-        // Without a date the field has no time, and there is none to take away.
-        if value.is_some() {
-            self.save_time(id, value, window, cx);
-        }
+        // Also an emptied one: the field says so later, and the window may be gone by then.
+        self.save_time(id, value, window, cx);
     }
 
     fn save(&mut self, id: TaskId, change: TaskChange, cx: &mut Context<Self>) {
@@ -295,7 +293,7 @@ impl AppView {
                 .is_some_and(|task| task.completed_at.is_none() || self.completed_open)
         });
         match shown.and_then(|id| self.task_focus.get(&id)) {
-            Some(handle) => handle.focus(window, cx),
+            Some(row) => row.body.focus(window, cx),
             None => self
                 .task_input
                 .update(cx, |input, cx| input.focus(window, cx)),

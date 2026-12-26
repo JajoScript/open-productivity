@@ -107,7 +107,7 @@ pub struct AppView {
     clear_task: bool,
     task_scroll: ScrollHandle,
     /// The focus handle of each task's row, kept while the task is there.
-    task_focus: HashMap<TaskId, FocusHandle>,
+    task_focus: HashMap<TaskId, controls::RowFocus>,
     /// The place of a row just added, to be scrolled into view when it is drawn.
     task_reveal: Option<usize>,
     /// Whether the completed tasks are shown. Not saved.
