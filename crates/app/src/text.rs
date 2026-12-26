@@ -69,6 +69,75 @@ pub fn completed_toggle(l: Language, count: usize) -> String {
     format!("{} ({count})", completed(l))
 }
 
+pub fn task_detail(l: Language) -> &'static str {
+    pick(l, "Detalle de la tarea", "Task detail")
+}
+
+pub fn close_detail(l: Language) -> &'static str {
+    pick(l, "Cerrar el detalle", "Close the detail")
+}
+
+pub fn back_to_inbox(l: Language) -> &'static str {
+    pick(l, "Volver a Entrada", "Back to Inbox")
+}
+
+/// The box of one task.
+pub fn completed_box(l: Language) -> &'static str {
+    pick(l, "Completada", "Completed")
+}
+
+pub fn title_label(l: Language) -> &'static str {
+    pick(l, "Título", "Title")
+}
+
+pub fn note_label(l: Language) -> &'static str {
+    pick(l, "Nota", "Note")
+}
+
+pub fn urgent(l: Language) -> &'static str {
+    pick(l, "Urgente", "Urgent")
+}
+
+pub fn important(l: Language) -> &'static str {
+    pick(l, "Importante", "Important")
+}
+
+pub fn delete_task(l: Language) -> &'static str {
+    pick(l, "Eliminar tarea", "Delete task")
+}
+
+pub fn delete_question(l: Language) -> &'static str {
+    pick(l, "¿Eliminar la tarea?", "Delete the task?")
+}
+
+pub fn delete(l: Language) -> &'static str {
+    pick(l, "Eliminar", "Delete")
+}
+
+/// What a screen reader says for the row of a task: its title and, after it, when it is due,
+/// whether that is past, and its marks.
+pub fn task_row_name(
+    l: Language,
+    title: &str,
+    due: Option<(&str, bool)>,
+    urgent_mark: bool,
+    important_mark: bool,
+) -> String {
+    let mut name = title.to_string();
+    if let Some((said, past)) = due {
+        name = format!("{name}, {said}");
+        if past {
+            name = format!("{name}, {}", pick(l, "atrasada", "overdue"));
+        }
+    }
+    for (shown, mark) in [(urgent_mark, urgent(l)), (important_mark, important(l))] {
+        if shown {
+            name = format!("{name}, {}", mark.to_lowercase());
+        }
+    }
+    name
+}
+
 pub fn tasks_unknown(l: Language) -> &'static str {
     pick(
         l,
@@ -414,8 +483,6 @@ pub fn time_of_day(l: Language, time: Time) -> String {
 
 /// When a task is due, as a row of a list says it: "hoy", "mañana" or "vie 2027-01-01",
 /// with the time after it if there is one.
-// The rows of the list do not show it yet.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn due_short(l: Language, date: Date, time: Option<Time>, today: Date) -> String {
     let day = if date == today {
         self::today(l).to_string()

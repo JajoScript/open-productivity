@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
     ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Device, Language,
-    MotionPreference, Preferences, RecentWorkspace, Task, TaskError, TaskId, ThemePreference,
-    Version, Weekday, Workspace, WorkspaceError, first_weekday, set_first_weekday, this_device,
+    MotionPreference, Preferences, RecentWorkspace, Task, TaskChange, TaskError, TaskId,
+    ThemePreference, Version, Weekday, Workspace, WorkspaceError, first_weekday, set_first_weekday,
+    this_device,
 };
 
 use crate::clock::{Moment, Stamp};
@@ -484,6 +485,36 @@ impl Session {
         match db.set_task_completed(id, completed) {
             Ok(()) => self.task_saved(),
             Err(e) => self.task_failed(&e),
+        }
+    }
+
+    /// Saving what is already there is not a change, and an empty title is not saved nor
+    /// told: whoever shows the task takes back what is stored.
+    pub fn update_task(&mut self, id: &TaskId, change: TaskChange) {
+        let before = self.tasks.iter().find(|task| task.id == *id).cloned();
+        let Some(db) = &mut self.database else { return };
+        match db.update_task(id, change) {
+            Ok(after) if Some(&after) == before.as_ref() => {}
+            Ok(_) => self.task_saved(),
+            Err(TaskError::EmptyTitle) => {}
+            Err(e) => self.task_failed(&e),
+        }
+    }
+
+    /// `true` if the task is gone from the list.
+    pub fn delete_task(&mut self, id: &TaskId) -> bool {
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        match db.delete_task(id) {
+            Ok(()) => {
+                self.task_saved();
+                true
+            }
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
         }
     }
 

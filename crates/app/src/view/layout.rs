@@ -318,6 +318,16 @@ pub struct Tasks {
     pub hint: bool,
 }
 
+/// Width of the detail of a task when it sits beside the list.
+pub const DETAIL_WIDTH: f32 = 400.;
+/// From this width right of the sidebar there is room for the list and the detail.
+const DETAIL_BESIDE: f32 = 900.;
+
+/// Whether the detail of a task goes beside the list; else it takes its place.
+pub fn detail_beside(w: f32) -> bool {
+    w >= DETAIL_BESIDE
+}
+
 /// `w` is the width right of the sidebar.
 pub fn tasks(w: f32) -> Tasks {
     if w < TASKS_NARROW {
@@ -465,6 +475,16 @@ mod tests {
         );
         assert_eq!(tasks(TASKS_NARROW - 1.).pad_x, 24.);
         assert_eq!(tasks(TASKS_NARROW).pad_x, 48.);
+    }
+
+    #[test]
+    fn the_detail_goes_beside_the_list_from_900() {
+        assert!(!detail_beside(899.));
+        assert!(detail_beside(900.));
+        assert!(detail_beside(content(1200., 760., false).0));
+        assert!(!detail_beside(content(800., 600., true).0));
+        // What is left for the list is enough for its small margins.
+        const { assert!(DETAIL_BESIDE - DETAIL_WIDTH >= 500.) };
     }
 
     /// The sizes the application has to work at, as window sizes, and the sidebar states.

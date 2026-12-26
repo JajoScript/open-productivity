@@ -9,10 +9,10 @@ use open_productivity_core::TaskId;
 use super::sync::{SECOND, Spy, launch};
 use super::*;
 use crate::state::Section;
-use crate::view::tasks::row_id;
+use crate::view::tasks::{box_id, row_id};
 
 /// A workspace open on its tasks.
-fn on_tasks<'a>(
+pub(super) fn on_tasks<'a>(
     cx: &'a mut TestAppContext,
     tmp: &tempfile::TempDir,
     locale: &str,
@@ -31,7 +31,7 @@ fn on_tasks<'a>(
 }
 
 /// Writes in the field and presses Enter.
-fn add(app: &mut Started, title: &str) {
+pub(super) fn add(app: &mut Started, title: &str) {
     app.click("task-new");
     app.cx.update(|window, cx| {
         window.input(title, cx);
@@ -40,13 +40,13 @@ fn add(app: &mut Started, title: &str) {
     app.frame();
 }
 
-fn add_all(app: &mut Started, titles: &[&str]) {
+pub(super) fn add_all(app: &mut Started, titles: &[&str]) {
     for title in titles {
         add(app, title);
     }
 }
 
-fn row(app: &mut Started, title: &str) -> ElementId {
+pub(super) fn row(app: &mut Started, title: &str) -> ElementId {
     let id: TaskId = app.view.read_with(app.cx, |v, _| {
         v.session
             .tasks()
@@ -58,8 +58,21 @@ fn row(app: &mut Started, title: &str) -> ElementId {
     row_id(id)
 }
 
+/// The box of the row, which completes without opening.
+pub(super) fn mark(app: &mut Started, title: &str) -> ElementId {
+    let id: TaskId = app.view.read_with(app.cx, |v, _| {
+        v.session
+            .tasks()
+            .iter()
+            .find(|task| task.title == title)
+            .unwrap_or_else(|| panic!("no task {title:?}"))
+            .id
+    });
+    box_id(id)
+}
+
 /// The titles of the tasks, pending or completed, in the order of the list.
-fn titles(app: &mut Started, completed: bool) -> Vec<String> {
+pub(super) fn titles(app: &mut Started, completed: bool) -> Vec<String> {
     app.view.read_with(app.cx, |v, _| {
         v.session
             .tasks()
@@ -70,19 +83,19 @@ fn titles(app: &mut Started, completed: bool) -> Vec<String> {
     })
 }
 
-fn checked(app: &mut Started, title: &str) -> Option<bool> {
+pub(super) fn checked(app: &mut Started, title: &str) -> Option<bool> {
     let id = row(app, title);
     app.cx.update(|window, _| window.find(id).checked())
 }
 
-fn has_focus(app: &mut Started, id: impl Into<ElementId>) -> bool {
+pub(super) fn has_focus(app: &mut Started, id: impl Into<ElementId>) -> bool {
     let id = id.into();
     app.cx
         .update(|window, _| window.find(id).focused() == Some(true))
 }
 
 /// The field has the focus; the input of the library does not say so as an element.
-fn typing(app: &mut Started) -> bool {
+pub(super) fn typing(app: &mut Started) -> bool {
     let input = app.view.read_with(app.cx, |v, _| v.task_input.clone());
     app.cx.update(|window, cx| {
         use gpui_kit::Focusable as _;
@@ -95,12 +108,12 @@ fn value(app: &mut Started) -> String {
     input.read_with(app.cx, |input, _| input.value().to_string())
 }
 
-fn key(app: &mut Started, key: &str) {
+pub(super) fn key(app: &mut Started, key: &str) {
     app.press(key);
     app.frame();
 }
 
-fn click(app: &mut Started, id: impl Into<ElementId>) {
+pub(super) fn click(app: &mut Started, id: impl Into<ElementId>) {
     app.click(id);
     app.frame();
 }
@@ -176,7 +189,8 @@ fn a_click_completes_and_takes_back_and_the_task_returns_to_its_place(cx: &mut T
     let mut app = on_tasks(cx, &tmp, "es", BIG);
     add_all(&mut app, &["Uno", "Dos", "Tres"]);
     let dos = row(&mut app, "Dos");
-    click(&mut app, dos.clone());
+    let dos_box = mark(&mut app, "Dos");
+    click(&mut app, dos_box.clone());
     assert_eq!(titles(&mut app, false), ["Uno", "Tres"]);
     assert_eq!(titles(&mut app, true), ["Dos"]);
     assert_eq!(app.label("tasks-count"), "2 pendientes");
@@ -188,15 +202,16 @@ fn a_click_completes_and_takes_back_and_the_task_returns_to_its_place(cx: &mut T
     click(&mut app, "tasks-completed-toggle");
     assert!(app.present("tasks-completed"));
     assert_eq!(checked(&mut app, "Dos"), Some(true));
-    click(&mut app, dos.clone());
+    click(&mut app, dos_box);
     assert_eq!(titles(&mut app, false), ["Uno", "Dos", "Tres"]);
+    assert!(!app.present("detail"));
     assert_eq!(checked(&mut app, "Dos"), Some(false));
     // With none completed the section is gone.
     assert!(!app.present("tasks-completed-toggle"));
 }
 
 #[gpui_kit::test]
-fn space_and_enter_complete_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContext) {
+fn space_completes_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = on_tasks(cx, &tmp, "es", BIG);
     add_all(&mut app, &["Uno", "Dos", "Tres"]);
@@ -213,10 +228,10 @@ fn space_and_enter_complete_and_the_focus_goes_to_the_next_row(cx: &mut TestAppC
     key(&mut app, "down");
     assert!(has_focus(&mut app, tres.clone()));
     // The last one: the focus goes to the one before.
-    key(&mut app, "enter");
+    key(&mut app, "space");
     assert!(has_focus(&mut app, dos.clone()));
     // None left and the completed closed: back to the field.
-    key(&mut app, "enter");
+    key(&mut app, "space");
     assert!(titles(&mut app, false).is_empty());
     assert!(typing(&mut app));
 
@@ -240,7 +255,8 @@ fn tab_goes_from_the_field_to_the_rows_and_the_arrows_move_between_them(cx: &mut
     let mut app = on_tasks(cx, &tmp, "es", BIG);
     add_all(&mut app, &["Uno", "Dos", "Tres"]);
     let tres = row(&mut app, "Tres");
-    click(&mut app, tres.clone());
+    let tres_box = mark(&mut app, "Tres");
+    click(&mut app, tres_box);
     click(&mut app, "task-new");
     let (uno, dos) = (row(&mut app, "Uno"), row(&mut app, "Dos"));
     key(&mut app, "tab");
@@ -339,7 +355,7 @@ fn the_tasks_are_there_when_the_application_is_opened_again(cx: &mut TestAppCont
     {
         let mut app = on_tasks(cx, &tmp, "es", BIG);
         add_all(&mut app, &["Uno", "Dos"]);
-        let uno = row(&mut app, "Uno");
+        let uno = mark(&mut app, "Uno");
         click(&mut app, uno);
     }
     let mut session = Session::start(dirs(&tmp), Some("es".into()));
@@ -363,7 +379,7 @@ fn several_changes_in_a_row_are_published_once(cx: &mut TestAppContext) {
     let before = spy.started().len();
     click(&mut app, "nav-tasks");
     add_all(&mut app, &["Uno", "Dos"]);
-    let uno = row(&mut app, "Uno");
+    let uno = mark(&mut app, "Uno");
     click(&mut app, uno);
     assert_eq!(spy.started().len(), before, "not on every change");
     app.pass(PUBLISH_DELAY + SECOND);
@@ -382,7 +398,7 @@ fn completing_and_taking_back_are_published_on_their_own(cx: &mut TestAppContext
     let mut app = launch(cx, dirs(&tmp), "es", &spy, BIG);
     app.pass(PUBLISH_DELAY + SECOND);
     click(&mut app, "nav-tasks");
-    let uno = row(&mut app, "Uno");
+    let uno = mark(&mut app, "Uno");
     for completed in [true, false] {
         let before = spy.started().len();
         click(&mut app, uno.clone());

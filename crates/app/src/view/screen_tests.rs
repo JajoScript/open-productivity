@@ -1267,4 +1267,6 @@ mod date_picker;
 mod recent;
 #[cfg(test)]
 mod sync;
+#[cfg(test)]
+mod task_detail;
 mod tasks;

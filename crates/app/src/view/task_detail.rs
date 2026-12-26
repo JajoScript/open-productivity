@@ -1,0 +1,691 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The detail of a task: beside the list, or in its place in a narrow window. There is no
+//! button to save: the toggles save as they are pressed, the date and the time when they are
+//! confirmed, and the title and the note when their field is left.
+
+use gpui_kit::component::{
+    IconName, StyledExt as _,
+    input::{IndentInline, InputEvent, OutdentInline, Textarea, TextareaState},
+    scroll::{Scrollbar, ScrollbarAxis},
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, Role,
+    ScrollHandle, Stateful, Subscription, TestSupportExt as _, Window, div, px, relative,
+};
+
+use open_productivity_core::dates::{Date, Time};
+use open_productivity_core::{Due, Language, Task, TaskChange, TaskId};
+
+use super::AppView;
+use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
+use super::date_picker::{DateField, DateSettings, TimeField};
+use super::layout;
+use super::parts::label_text;
+use crate::state::Section;
+use crate::text;
+use crate::theme::{self, Palette, color};
+
+/// The fields of the task that is open. A new one for each task, so nothing typed for one
+/// reaches another.
+pub(super) struct TaskDetail {
+    id: TaskId,
+    title: Entity<TextareaState>,
+    note: Entity<TextareaState>,
+    date: Entity<DateField>,
+    time: Entity<TimeField>,
+    /// What the date field was last given; it changes at midnight.
+    settings: DateSettings,
+    /// On the panel itself, where the focus goes when it opens.
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    /// The question before deleting is shown.
+    confirming: bool,
+    delete: FocusHandle,
+    cancel: FocusHandle,
+    _subscriptions: [Subscription; 2],
+}
+
+impl AppView {
+    /// The date of this computer, as the clock last read it.
+    pub(super) fn today(&self) -> Date {
+        self.moment.minute().0
+    }
+
+    pub(super) fn detail_id(&self) -> Option<TaskId> {
+        self.detail.as_ref().map(|detail| detail.id)
+    }
+
+    fn task(&self, id: TaskId) -> Option<&Task> {
+        self.session.tasks().iter().find(|task| task.id == id)
+    }
+
+    fn date_settings(&self) -> DateSettings {
+        DateSettings {
+            today: self.today(),
+            first_weekday: self.session.first_weekday(),
+            language: self.session.language(),
+        }
+    }
+
+    /// Shows the detail of the task, in the place of any other.
+    pub(super) fn open_detail(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail_id() != Some(id) {
+            self.flush_detail(window, cx);
+            let Some(task) = self.task(id).cloned() else {
+                return;
+            };
+            self.detail = Some(self.new_detail(&task, window, cx));
+        }
+        if let Some(detail) = &self.detail {
+            detail.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn new_detail(&self, task: &Task, window: &mut Window, cx: &mut Context<Self>) -> TaskDetail {
+        let id = task.id;
+        let settings = self.date_settings();
+        let title = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 6)
+                // Enter saves; it does not make a second line.
+                .submit_on_enter(true)
+                .default_value(task.title.clone())
+        });
+        let note = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(4, 12)
+                .default_value(task.note.clone())
+        });
+        let titled = cx.subscribe_in(&title, window, move |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.save_title(id, window, cx);
+            }
+        });
+        let noted = cx.subscribe_in(&note, window, move |this, _, event, window, cx| {
+            if matches!(event, InputEvent::Blur) {
+                this.save_note(id, window, cx);
+            }
+        });
+        let app = cx.weak_entity();
+        let date = cx.new(|cx| {
+            let on_change = move |date, window: &mut Window, cx: &mut App| {
+                app.update(cx, |this, cx| this.save_date(id, date, window, cx))
+                    .ok();
+            };
+            DateField::new(
+                settings,
+                task.due.map(|due| due.date),
+                on_change,
+                window,
+                cx,
+            )
+        });
+        let app = cx.weak_entity();
+        let time = cx.new(|cx| {
+            let on_change = move |time, window: &mut Window, cx: &mut App| {
+                app.update(cx, |this, cx| this.save_time(id, time, window, cx))
+                    .ok();
+            };
+            TimeField::new(
+                settings.language,
+                task.due.and_then(|due| due.time),
+                task.due.is_some(),
+                on_change,
+                window,
+                cx,
+            )
+        });
+        TaskDetail {
+            id,
+            title,
+            note,
+            date,
+            time,
+            settings,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::default(),
+            confirming: false,
+            delete: cx.focus_handle().tab_stop(true),
+            cancel: cx.focus_handle().tab_stop(true),
+            _subscriptions: [titled, noted],
+        }
+    }
+
+    /// Before drawing: the detail goes when the tasks are left, and follows the day.
+    pub(super) fn sync_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.detail_id() else { return };
+        let on_tasks = self.workspace_open()
+            && self.session.opening().is_none()
+            && self.session.section == Section::Tasks;
+        if !on_tasks {
+            self.flush_detail(window, cx);
+            self.detail = None;
+        } else if self.task(id).is_none() {
+            self.detail = None;
+        } else if self
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail.settings.today != self.today())
+        {
+            let settings = self.date_settings();
+            if let Some(detail) = &mut self.detail {
+                detail.settings = settings;
+                let value = detail.date.read(cx).value();
+                detail
+                    .date
+                    .update(cx, |date, cx| date.set(settings, value, window, cx));
+            }
+        }
+    }
+
+    /// Saves what is written in the fields and not confirmed yet. It has to be called before
+    /// the detail goes away: a field that is dropped with the focus does not say it was left.
+    pub(super) fn flush_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = &self.detail else { return };
+        let (id, date, time) = (detail.id, detail.date.clone(), detail.time.clone());
+        self.save_title(id, window, cx);
+        self.save_note(id, window, cx);
+        date.update(cx, |date, cx| date.commit(window, cx));
+        let value = date.read(cx).value();
+        self.save_date(id, value, window, cx);
+        time.update(cx, |time, cx| time.commit(window, cx));
+        let value = time.read(cx).value();
+        // Without a date the field has no time, and there is none to take away.
+        if value.is_some() {
+            self.save_time(id, value, window, cx);
+        }
+    }
+
+    fn save(&mut self, id: TaskId, change: TaskChange, cx: &mut Context<Self>) {
+        // A field may confirm after its task was deleted.
+        if self.task(id).is_none() {
+            return;
+        }
+        self.session.update_task(&id, change);
+        self.changed(cx);
+        cx.notify();
+    }
+
+    fn save_title(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail.as_ref().filter(|detail| detail.id == id) else {
+            return;
+        };
+        let field = detail.title.clone();
+        let typed = one_line(&field.read(cx).value());
+        self.save(id, TaskChange::Title(typed), cx);
+        if let Some(stored) = self.task(id).map(|task| task.title.clone()) {
+            show(&field, stored, window, cx);
+        }
+    }
+
+    fn save_note(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail.as_ref().filter(|detail| detail.id == id) else {
+            return;
+        };
+        let field = detail.note.clone();
+        let typed = field.read(cx).value().to_string();
+        self.save(id, TaskChange::Note(typed), cx);
+        if let Some(stored) = self.task(id).map(|task| task.note.clone()) {
+            show(&field, stored, window, cx);
+        }
+    }
+
+    fn save_date(
+        &mut self,
+        id: TaskId,
+        date: Option<Date>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = self.task(id) else { return };
+        let time = task.due.and_then(|due| due.time);
+        let due = date.map(|date| Due { date, time });
+        self.save(id, TaskChange::Due(due), cx);
+        self.show_due(id, window, cx);
+    }
+
+    fn save_time(
+        &mut self,
+        id: TaskId,
+        time: Option<Time>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(due) = self.task(id).and_then(|task| task.due) else {
+            return;
+        };
+        let due = Due { time, ..due };
+        self.save(id, TaskChange::Due(Some(due)), cx);
+        self.show_due(id, window, cx);
+    }
+
+    /// The two fields show what is stored, also when a change could not be saved.
+    fn show_due(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        let due = self.task(id).and_then(|task| task.due);
+        let Some(detail) = self.detail.as_ref().filter(|detail| detail.id == id) else {
+            return;
+        };
+        let settings = detail.settings;
+        detail.date.update(cx, |field, cx| {
+            field.set(settings, due.map(|due| due.date), window, cx)
+        });
+        detail.time.update(cx, |field, cx| {
+            let time = due.and_then(|due| due.time);
+            field.set(settings.language, time, due.is_some(), window, cx)
+        });
+    }
+
+    /// Closes the detail and gives the focus back to the row of its task.
+    pub(super) fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_detail(window, cx);
+        let Some(detail) = self.detail.take() else {
+            return;
+        };
+        self.focus_row(Some(detail.id), window, cx);
+        cx.notify();
+    }
+
+    /// The row of the task, if it is on screen; else the field where tasks are written.
+    fn focus_row(&mut self, id: Option<TaskId>, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = id.filter(|&id| {
+            self.task(id)
+                .is_some_and(|task| task.completed_at.is_none() || self.completed_open)
+        });
+        match shown.and_then(|id| self.task_focus.get(&id)) {
+            Some(handle) => handle.focus(window, cx),
+            None => self
+                .task_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+        }
+    }
+
+    pub(super) fn escape_detail(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(detail) = &self.detail else { return };
+        cx.stop_propagation();
+        if detail.confirming {
+            self.cancel_delete(window, cx);
+        } else {
+            self.close_detail(window, cx);
+        }
+    }
+
+    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(detail) = &mut self.detail {
+            detail.confirming = true;
+            // On the answer that loses nothing.
+            detail.cancel.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn cancel_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(detail) = &mut self.detail {
+            detail.confirming = false;
+            detail.delete.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.detail_id() else { return };
+        // The rows on screen, to find the one that takes its place.
+        let mut rows = self.part(false);
+        if self.completed_open {
+            rows.extend(self.part(true));
+        }
+        let place = rows.iter().position(|&other| other == id);
+        let next = place.and_then(|place| {
+            rows.get(place + 1)
+                .or_else(|| place.checked_sub(1).and_then(|before| rows.get(before)))
+                .copied()
+        });
+        let deleted = self.session.delete_task(&id);
+        self.changed(cx);
+        cx.notify();
+        if deleted {
+            self.detail = None;
+            self.focus_row(next, window, cx);
+        } else {
+            self.cancel_delete(window, cx);
+        }
+    }
+
+    /// `None` with no detail to show.
+    pub(super) fn detail_panel(
+        &mut self,
+        beside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let detail = self.detail.as_ref()?;
+        let task = self.task(detail.id)?.clone();
+        let l = self.session.language();
+        let p = theme::palette(cx);
+        let id = task.id;
+        let app = cx.weak_entity();
+
+        let header = div()
+            .flex_none()
+            .h(px(56.))
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .pl(px(if beside { 28. } else { 12. }))
+            .pr(px(12.))
+            .border_b_1()
+            .border_color(color(p.rule))
+            .child(if beside {
+                label_text(p).child(text::inbox_title(l)).into_any_element()
+            } else {
+                let app = app.clone();
+                Chip::new("detail-back", text::back_to_inbox(l))
+                    .look(ChipLook::Plain)
+                    .icon(IconName::ChevronLeft)
+                    .on_press(move |window, cx| {
+                        app.update(cx, |this, cx| this.close_detail(window, cx))
+                            .ok();
+                    })
+                    .into_any_element()
+            })
+            .child({
+                let app = app.clone();
+                IconButton::new("detail-close", text::close_detail(l), IconName::Close)
+                    .size(44.)
+                    .on_press(move |window, cx| {
+                        app.update(cx, |this, cx| this.close_detail(window, cx))
+                            .ok();
+                    })
+            });
+
+        let title_focused = detail.title.focus_handle(cx).is_focused(window);
+        let note_focused = detail.note.focus_handle(cx).is_focused(window);
+        let completed = {
+            let app = app.clone();
+            CheckBox::new(
+                "detail-completed",
+                text::completed_box(l),
+                task.completed_at.is_some(),
+            )
+            .on_press(move |window, cx| {
+                app.update(cx, |this, cx| this.toggle_task(id, window, cx))
+                    .ok();
+            })
+        };
+        let title_row = div()
+            .flex_none()
+            .h_flex()
+            .items_start()
+            .gap(px(4.))
+            .child(div().flex_none().mt(px(13.)).child(completed))
+            .child(
+                text_box("detail-title", title_focused, false, p)
+                    .test_support()
+                    .flex_1()
+                    .child(
+                        Textarea::new(&detail.title)
+                            .aria_label(text::title_label(l))
+                            .appearance(false)
+                            .text_size(px(22.))
+                            .line_height(relative(1.3))
+                            .font_bold(),
+                    ),
+            );
+
+        let toggle = |toggle_id: &'static str,
+                      name: &'static str,
+                      glyph: Glyph,
+                      on: bool,
+                      change: fn(bool) -> TaskChange| {
+            let app = app.clone();
+            Toggle::new(toggle_id, name, glyph, on).on_press(move |_, cx| {
+                app.update(cx, |this, cx| this.save(id, change(!on), cx))
+                    .ok();
+            })
+        };
+        let marks = div()
+            .flex_none()
+            .h_flex()
+            .child(toggle(
+                "detail-urgent",
+                text::urgent(l),
+                Glyph::Bolt,
+                task.urgent,
+                TaskChange::Urgent,
+            ))
+            // Both borders in the same place.
+            .child(div().flex_1().min_w_0().h_flex().ml(px(-1.)).child(toggle(
+                "detail-important",
+                text::important(l),
+                Glyph::Flag,
+                task.important,
+                TaskChange::Important,
+            )));
+
+        let body = div()
+            .v_flex()
+            .gap(px(22.))
+            .px(px(28.))
+            .py(px(24.))
+            .child(title_row)
+            .child(labelled(
+                text::date_label(l),
+                p,
+                detail.date.clone().into_any_element(),
+            ))
+            .child(labelled(
+                text::time_label(l),
+                p,
+                detail.time.clone().into_any_element(),
+            ))
+            .child(marks)
+            .child(labelled(
+                text::note_label(l),
+                p,
+                text_box("detail-note", note_focused, true, p)
+                    .test_support()
+                    .capture_action(|_: &IndentInline, window, cx| {
+                        // Tab leaves the note instead of indenting it.
+                        cx.stop_propagation();
+                        window.focus_next(cx);
+                    })
+                    .capture_action(|_: &OutdentInline, window, cx| {
+                        cx.stop_propagation();
+                        window.focus_prev(cx);
+                    })
+                    .child(
+                        Textarea::new(&detail.note)
+                            .aria_label(text::note_label(l))
+                            .appearance(false)
+                            .text_size(px(15.)),
+                    )
+                    .into_any_element(),
+            ));
+
+        let footer = if detail.confirming {
+            self.delete_question(detail, l, p, cx).into_any_element()
+        } else {
+            let app = app.clone();
+            div()
+                .flex_none()
+                .h_flex()
+                .px(px(16.))
+                .py(px(8.))
+                .border_t_1()
+                .border_color(color(p.rule))
+                .child(
+                    Chip::new("detail-delete", text::delete_task(l))
+                        .look(ChipLook::Plain)
+                        .glyph(Glyph::Trash)
+                        .focus(detail.delete.clone())
+                        .on_press(move |window, cx| {
+                            app.update(cx, |this, cx| this.ask_delete(window, cx)).ok();
+                        }),
+                )
+                .into_any_element()
+        };
+
+        let scroll = detail.scroll.clone();
+        Some(
+            div()
+                .id("detail")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(text::task_detail(l))
+                .track_focus(&detail.focus)
+                .v_flex()
+                .h_full()
+                .min_h_0()
+                .bg(color(p.sheet))
+                .map(|this| {
+                    if beside {
+                        this.flex_none()
+                            .w(px(layout::DETAIL_WIDTH))
+                            .border_l_1()
+                            .border_color(color(p.rule))
+                    } else {
+                        this.w_full()
+                    }
+                })
+                .child(header)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .relative()
+                        .child(
+                            div()
+                                .id("detail-scroll")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .child(body),
+                        )
+                        .child(
+                            div().absolute().inset_0().child(
+                                Scrollbar::new(&scroll)
+                                    .id("detail-bar")
+                                    .axis(ScrollbarAxis::Vertical)
+                                    .viewport_from_layout(),
+                            ),
+                        ),
+                )
+                .child(footer)
+                .into_any_element(),
+        )
+    }
+
+    fn delete_question(
+        &self,
+        detail: &TaskDetail,
+        l: Language,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let app = cx.weak_entity();
+        let cancel = app.clone();
+        div()
+            .id("detail-confirm")
+            .test_support()
+            .role(Role::AlertDialog)
+            .aria_label(text::delete_question(l))
+            .flex_none()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .px(px(28.))
+            .py(px(16.))
+            .bg(color(p.paper))
+            .border_t_1()
+            .border_color(color(p.ink))
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .font_bold()
+                    .child(text::delete_question(l)),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .gap(px(10.))
+                    .child(
+                        Chip::new("delete-cancel", text::cancel(l))
+                            .focus(detail.cancel.clone())
+                            .on_press(move |window, cx| {
+                                cancel
+                                    .update(cx, |this, cx| this.cancel_delete(window, cx))
+                                    .ok();
+                            }),
+                    )
+                    .child(
+                        Chip::new("delete-confirm", text::delete(l))
+                            .look(ChipLook::Filled)
+                            .on_press(move |window, cx| {
+                                app.update(cx, |this, cx| this.confirm_delete(window, cx))
+                                    .ok();
+                            }),
+                    ),
+            )
+    }
+}
+
+/// The box around a text of several lines, with an edge while it has the focus and, for the
+/// ones that are `framed`, also without it.
+fn text_box(id: &'static str, focused: bool, framed: bool, p: Palette) -> Stateful<Div> {
+    div().id(id).min_w_0().map(|this| {
+        if focused {
+            this.border_2().border_color(color(p.ink))
+        } else if framed {
+            this.border_1().p(px(1.)).border_color(color(p.ink))
+        } else {
+            this.p(px(2.))
+        }
+    })
+}
+
+fn labelled(label: &'static str, p: Palette, field: AnyElement) -> Div {
+    div()
+        .flex_none()
+        .v_flex()
+        .gap(px(6.))
+        .child(label_text(p).child(label))
+        .child(field)
+}
+
+fn show(field: &Entity<TextareaState>, text: String, window: &mut Window, cx: &mut App) {
+    field.update(cx, |input, cx| {
+        // Writing the same again would move the cursor.
+        if input.value().as_ref() != text {
+            input.set_value(text, window, cx);
+        }
+    });
+}
+
+/// A title is one line: what was pasted or typed with breaks is joined.
+fn one_line(text: &str) -> String {
+    text.split(['\n', '\r', '\t'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+impl AppView {
+    /// What the title field of the detail has.
+    pub(super) fn detail_title(&self, cx: &App) -> Option<String> {
+        let detail = self.detail.as_ref()?;
+        Some(detail.title.read(cx).value().to_string())
+    }
+}

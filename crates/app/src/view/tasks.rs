@@ -17,7 +17,7 @@ use gpui_kit::{
 use open_productivity_core::{Language, Task, TaskId};
 
 use super::AppView;
-use super::controls::{Disclosure, TaskRow};
+use super::controls::{Disclosure, RowDetail, TaskRow};
 use super::layout;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use crate::text;
@@ -25,6 +25,11 @@ use crate::theme::{self, Palette, color};
 
 pub(super) fn row_id(id: TaskId) -> ElementId {
     ElementId::Name(format!("task-{id}").into())
+}
+
+/// The box of a row, which completes the task without opening it.
+pub(super) fn box_id(id: TaskId) -> ElementId {
+    ElementId::Name(format!("check-{id}").into())
 }
 
 impl AppView {
@@ -40,7 +45,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn pending_count(&self) -> usize {
+    pub(super) fn pending_count(&self) -> usize {
         self.session
             .tasks()
             .iter()
@@ -49,7 +54,7 @@ impl AppView {
     }
 
     /// The tasks of one of the two parts of the list, in order.
-    fn part(&self, completed: bool) -> Vec<TaskId> {
+    pub(super) fn part(&self, completed: bool) -> Vec<TaskId> {
         self.session
             .tasks()
             .iter()
@@ -60,7 +65,7 @@ impl AppView {
 
     /// Completes the task or takes the completion back. If its row had the focus, it goes to
     /// the row that takes its place, or the one before, or the field.
-    fn toggle_task(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_task(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = self.session.tasks().iter().find(|task| task.id == id) else {
             return;
         };
@@ -103,7 +108,14 @@ impl AppView {
         let l = self.session.language();
         let p = theme::palette(cx);
         let rule = color(p.rule);
-        let lay = layout::tasks(w);
+        let beside = layout::detail_beside(w);
+        let detail = self.detail_panel(beside, window, cx);
+        let shown_beside = beside && detail.is_some();
+        let lay = layout::tasks(if shown_beside {
+            w - layout::DETAIL_WIDTH
+        } else {
+            w
+        });
         let pending = self.pending_count();
         let unknown = self.session.tasks_unknown();
 
@@ -218,15 +230,26 @@ impl AppView {
                 ),
             );
 
-        div()
+        let screen = div()
             .id("tasks")
             .test_support()
             .size_full()
+            // Below the list and the detail, so Esc closes it from either.
+            .on_key_down(cx.listener(Self::escape_detail));
+        let list_part = div()
             .v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .child(header)
             .child(field)
-            .child(list)
-            .into_any_element()
+            .child(list);
+        match detail {
+            // It takes the place of the list.
+            Some(detail) if !beside => screen.child(detail),
+            detail => screen.h_flex().child(list_part).children(detail),
+        }
+        .into_any_element()
     }
 
     fn task_lists(
@@ -258,11 +281,32 @@ impl AppView {
             .map(|task| self.task_focus[&task.id].clone())
             .collect();
         let reveal = self.task_reveal.take();
+        let today = self.today();
+        let open_id = self.detail_id();
         let mut place = 0;
         let mut row = |task: &Task, window: &mut Window, cx: &mut Context<Self>| {
             let id = task.id;
             let (follows, drawn) = follow(("task-follow", place), &self.task_scroll, window, cx);
             let app = cx.weak_entity();
+            let opener = app.clone();
+            let due = task.due.map(|due| {
+                (
+                    text::due_short(l, due.date, due.time, today),
+                    due.date < today,
+                )
+            });
+            let name = text::task_row_name(
+                l,
+                &task.title,
+                due.as_ref().map(|(said, past)| (said.as_str(), *past)),
+                task.urgent,
+                task.important,
+            );
+            let detail = RowDetail {
+                due: due.map(|(said, past)| (said.into(), past)),
+                urgent: task.urgent.then(|| text::urgent(l).into()),
+                important: task.important.then(|| text::important(l).into()),
+            };
             let previous = place.checked_sub(1).map(|i| shown[i].clone());
             let next = shown.get(place + 1).cloned();
             let new = reveal == Some(place);
@@ -296,12 +340,20 @@ impl AppView {
                 .child(
                     TaskRow::new(
                         row_id(id),
-                        task.title.clone(),
+                        box_id(id),
+                        name,
                         breakable_name(&task.title),
                         task.completed_at.is_some(),
                         shown[place - 1].clone(),
                     )
                     .neighbours(previous, next)
+                    .detail(detail)
+                    .open(open_id == Some(id))
+                    .on_open(move |window, cx| {
+                        opener
+                            .update(cx, |this, cx| this.open_detail(id, window, cx))
+                            .ok();
+                    })
                     .on_press(move |window, cx| {
                         app.update(cx, |this, cx| this.toggle_task(id, window, cx))
                             .ok();

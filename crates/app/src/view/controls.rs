@@ -14,8 +14,9 @@ use gpui_kit::base::Button as Pressable;
 use gpui_kit::component::{Icon, IconName, StyledExt as _, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AccessibleAction, App, Div, ElementId, FocusHandle, FontWeight, Hsla, PathBuilder, Pixels,
-    Role, SharedString, Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
+    AccessibleAction, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    KeyboardButton, PathBuilder, Pixels, Role, SharedString, Stateful, TestSupportExt as _, Window,
+    canvas, div, point, px, relative,
 };
 
 use super::parts::{label_text, title};
@@ -475,8 +476,90 @@ impl RenderOnce for RecentRow {
     }
 }
 
+/// The icons the loaded set does not have, as strokes on a square of 16.
+#[derive(Clone, Copy, Debug)]
+pub enum Glyph {
+    Bolt,
+    Flag,
+    Trash,
+}
+
+impl Glyph {
+    fn strokes(self) -> &'static [&'static [(f32, f32)]] {
+        match self {
+            Glyph::Bolt => &[&[
+                (9., 1.5),
+                (3.5, 9.),
+                (8., 9.),
+                (7., 14.5),
+                (12.5, 7.),
+                (8., 7.),
+                (9., 1.5),
+            ]],
+            Glyph::Flag => &[&[
+                (3.5, 14.5),
+                (3.5, 2.),
+                (12.5, 2.),
+                (10.5, 5.5),
+                (12.5, 9.),
+                (3.5, 9.),
+            ]],
+            Glyph::Trash => &[
+                &[(2.5, 4.), (13.5, 4.)],
+                &[(6., 4.), (6., 2.), (10., 2.), (10., 4.)],
+                &[(4., 4.), (4.8, 14.5), (11.2, 14.5), (12., 4.)],
+            ],
+        }
+    }
+
+    pub fn draw(self, ink: Hsla) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                for stroke in self.strokes() {
+                    let mut path = PathBuilder::stroke(px(1.4));
+                    for (i, (x, y)) in stroke.iter().enumerate() {
+                        let at = bounds.origin + point(px(*x), px(*y));
+                        if i == 0 {
+                            path.move_to(at);
+                        } else {
+                            path.line_to(at);
+                        }
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, ink);
+                    }
+                }
+            },
+        )
+        .flex_none()
+        .size(px(16.))
+    }
+}
+
+/// A mark of a task, as an icon with its name.
+fn mark_icon(id: &'static str, name: SharedString, glyph: Glyph, ink: Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Image)
+        .aria_label(name)
+        .child(glyph.draw(ink))
+}
+
+/// What a row says of a task besides its title.
+#[derive(Default)]
+pub struct RowDetail {
+    /// When it is due, and whether that day is already past.
+    pub due: Option<(SharedString, bool)>,
+    /// The name of each mark the task has.
+    pub urgent: Option<SharedString>,
+    pub important: Option<SharedString>,
+}
+
 /// A task: a box and its title, which breaks into as many lines as it needs. The whole row
-/// is a checkbox, inverted under the cursor or with the keyboard focus.
+/// is a checkbox, inverted under the cursor, with the keyboard focus or while its detail is
+/// open. Pressing the box or Space completes it; pressing the rest of it or Enter opens it.
 #[derive(IntoElement)]
 pub struct TaskRow {
     id: ElementId,
@@ -490,11 +573,17 @@ pub struct TaskRow {
     previous: Option<FocusHandle>,
     next: Option<FocusHandle>,
     on_press: Option<OnPress>,
+    on_open: Option<OnPress>,
+    /// The id of the box, which is pressed on its own.
+    box_id: ElementId,
+    detail: RowDetail,
+    open: bool,
 }
 
 impl TaskRow {
     pub fn new(
         id: impl Into<ElementId>,
+        box_id: impl Into<ElementId>,
         title: impl Into<SharedString>,
         shown: impl Into<SharedString>,
         completed: bool,
@@ -509,7 +598,27 @@ impl TaskRow {
             previous: None,
             next: None,
             on_press: None,
+            on_open: None,
+            box_id: box_id.into(),
+            detail: RowDetail::default(),
+            open: false,
         }
+    }
+
+    pub fn detail(mut self, detail: RowDetail) -> Self {
+        self.detail = detail;
+        self
+    }
+
+    /// Whether the detail of this task is the one shown.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub fn on_open(mut self, on_open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(Rc::new(on_open));
+        self
     }
 
     pub fn neighbours(mut self, previous: Option<FocusHandle>, next: Option<FocusHandle>) -> Self {
@@ -530,7 +639,7 @@ impl RenderOnce for TaskRow {
         let focused = focus_visible(&self.focus, window);
         // Kept here and not left to a hover style: the box and the title change color too.
         let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
-        let inverted = focused || *hovered.read(cx);
+        let inverted = self.open || focused || *hovered.read(cx);
         let paper = color(p.paper);
         let quiet = if theme::is_dark(cx) {
             p.rule
@@ -546,11 +655,13 @@ impl RenderOnce for TaskRow {
         let completed = self.completed;
         let (previous, next) = (self.previous, self.next);
         let on_press = self.on_press;
+        let on_open = self.on_open;
+        let detail = self.detail;
+        let error = color(p.error);
 
         let mark = div()
             .flex_none()
             .size(px(20.))
-            .mt(px(1.))
             .h_flex()
             .items_center()
             .justify_center()
@@ -565,6 +676,55 @@ impl RenderOnce for TaskRow {
                     this.border_2().border_color(ink)
                 }
             });
+        // Larger than the box it draws, so it is not missed.
+        let mark = div()
+            .id(self.box_id)
+            .test_support()
+            .flex_none()
+            .p(px(8.))
+            .m(px(-8.))
+            .mt(px(-7.))
+            .child(mark)
+            .when_some(on_press.clone(), |this, on_press| {
+                this.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_press(window, cx)
+                })
+            });
+
+        let due = detail.due.map(|(said, past)| {
+            let tint = if past && !inverted { error } else { soft };
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(13.))
+                .line_height(relative(1.3))
+                .text_color(tint)
+                .when(past, |this| {
+                    this.child(
+                        div()
+                            .id("row-overdue")
+                            .test_support()
+                            .flex_none()
+                            .child(Icon::new(IconName::TriangleAlert).size(px(13.))),
+                    )
+                })
+                .child(said)
+        });
+        let marks = (detail.urgent.is_some() || detail.important.is_some()).then(|| {
+            div()
+                .flex_none()
+                .h_flex()
+                .gap(px(6.))
+                .mt(px(2.))
+                .when_some(detail.urgent, |this, name| {
+                    this.child(mark_icon("row-urgent", name, Glyph::Bolt, ink))
+                })
+                .when_some(detail.important, |this, name| {
+                    this.child(mark_icon("row-important", name, Glyph::Flag, ink))
+                })
+        });
 
         Pressable::new(self.id)
             .accessibility_label(self.title)
@@ -575,7 +735,19 @@ impl RenderOnce for TaskRow {
                 Toggled::False
             })
             .track_focus(&self.focus)
-            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .when_some(on_press.zip(on_open), |this, (toggle, open)| {
+                let for_reader = toggle.clone();
+                this.on_click(move |event, window, cx| match event {
+                    ClickEvent::Keyboard(key) if matches!(key.button, KeyboardButton::Space) => {
+                        toggle(window, cx)
+                    }
+                    _ => open(window, cx),
+                })
+                // A screen reader presses a checkbox to check it.
+                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                    for_reader(window, cx)
+                })
+            })
             .on_key_down(move |event, window, cx| {
                 let target = match event.keystroke.key.as_str() {
                     "up" => &previous,
@@ -609,17 +781,24 @@ impl RenderOnce for TaskRow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(15.))
-                    .line_height(relative(1.4))
-                    .map(|this| {
-                        if completed {
-                            this.text_color(soft).line_through()
-                        } else {
-                            this.font_weight(FontWeight::SEMIBOLD)
-                        }
-                    })
-                    .child(self.shown),
+                    .v_flex()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .line_height(relative(1.4))
+                            .map(|this| {
+                                if completed {
+                                    this.text_color(soft).line_through()
+                                } else {
+                                    this.font_weight(FontWeight::SEMIBOLD)
+                                }
+                            })
+                            .child(self.shown),
+                    )
+                    .children(due),
             )
+            .children(marks)
             .when(focused, |this| this.child(focus_line(Line::Inside(paper))))
     }
 }
@@ -1009,11 +1188,24 @@ impl RenderOnce for IconButton {
     }
 }
 
-/// A small action with its text in a border of ink: the shortcuts of the calendar.
+/// How a chip is drawn: in a border of ink, inverted, or with nothing around its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipLook {
+    Framed,
+    Filled,
+    Plain,
+}
+
+/// A small action with its text: the shortcuts of the calendar, and the actions at the foot
+/// of the detail of a task.
 #[derive(IntoElement)]
 pub struct Chip {
     id: ElementId,
     label: SharedString,
+    look: ChipLook,
+    glyph: Option<Glyph>,
+    icon: Option<IconName>,
+    focus: Option<FocusHandle>,
     on_press: Option<OnPress>,
 }
 
@@ -1022,8 +1214,33 @@ impl Chip {
         Self {
             id: id.into(),
             label: label.into(),
+            look: ChipLook::Framed,
+            glyph: None,
+            icon: None,
+            focus: None,
             on_press: None,
         }
+    }
+
+    pub fn look(mut self, look: ChipLook) -> Self {
+        self.look = look;
+        self
+    }
+
+    pub fn glyph(mut self, glyph: Glyph) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// A handle of whoever needs to move the focus here.
+    pub fn focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
     }
 
     pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -1035,7 +1252,10 @@ impl Chip {
 impl RenderOnce for Chip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme::palette(cx);
-        let handle = focus_handle(&self.id, window, cx);
+        let handle = match self.focus {
+            Some(handle) => handle,
+            None => focus_handle(&self.id, window, cx),
+        };
         let focused = focus_visible(&handle, window);
         let ink = color(p.ink);
         let (hover, pressed) = (color(p.rule_faint), color(p.rule));
@@ -1049,14 +1269,163 @@ impl RenderOnce for Chip {
             .flex_none()
             .h(px(36.))
             .px(px(12.))
-            .border_1()
-            .border_color(ink)
+            .gap(px(10.))
             .cursor_pointer()
             .text_size(px(13.))
             .text_color(ink)
-            .hover(|style| style.bg(hover))
-            .active(|style| style.bg(pressed))
+            .map(|this| match self.look {
+                ChipLook::Framed => this.border_1().border_color(ink),
+                ChipLook::Filled => this
+                    .bg(ink)
+                    .text_color(color(p.paper))
+                    .font_weight(FontWeight::BOLD),
+                ChipLook::Plain => this.text_size(px(15.)),
+            })
+            .when(self.look != ChipLook::Filled, |this| {
+                this.hover(|style| style.bg(hover))
+                    .active(|style| style.bg(pressed))
+            })
+            .when_some(self.icon, |this, icon| {
+                this.child(Icon::new(icon).size(px(14.)))
+            })
+            .when_some(self.glyph, |this, glyph| this.child(glyph.draw(ink)))
             .child(self.label)
+            .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
+    }
+}
+
+/// An option that is on or off, inverted while on. Joined to the one before it by a border.
+#[derive(IntoElement)]
+pub struct Toggle {
+    id: ElementId,
+    name: SharedString,
+    glyph: Glyph,
+    on: bool,
+    on_press: Option<OnPress>,
+}
+
+impl Toggle {
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        glyph: Glyph,
+        on: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            glyph,
+            on,
+            on_press: None,
+        }
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for Toggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let handle = focus_handle(&self.id, window, cx);
+        let focused = focus_visible(&handle, window);
+        let (ink, paper) = (color(p.ink), color(p.paper));
+        let tint = if self.on { paper } else { ink };
+        let hover = color(p.rule_faint);
+        let on_press = self.on_press;
+
+        Pressable::new(self.id)
+            .accessibility_label(self.name.clone())
+            .aria_toggled(if self.on {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(44.))
+            .gap(px(8.))
+            .border_1()
+            .border_color(ink)
+            .cursor_pointer()
+            .text_size(px(15.))
+            .text_color(tint)
+            .map(|this| {
+                if self.on {
+                    this.bg(ink)
+                } else {
+                    this.hover(|style| style.bg(hover))
+                }
+            })
+            .child(self.glyph.draw(tint))
+            .child(self.name)
+            .when(focused, |this| this.child(focus_line(Line::Inside(tint))))
+    }
+}
+
+/// The box that says whether a task is completed, in its detail.
+#[derive(IntoElement)]
+pub struct CheckBox {
+    id: ElementId,
+    name: SharedString,
+    checked: bool,
+    on_press: Option<OnPress>,
+}
+
+impl CheckBox {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, checked: bool) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            checked,
+            on_press: None,
+        }
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for CheckBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let handle = focus_handle(&self.id, window, cx);
+        let focused = focus_visible(&handle, window);
+        let ink = color(p.ink);
+        let on_press = self.on_press;
+
+        Pressable::new(self.id)
+            .accessibility_label(self.name)
+            .role(Role::CheckBox)
+            .aria_toggled(if self.checked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .relative()
+            .flex_none()
+            .size(px(22.))
+            .cursor_pointer()
+            .map(|this| {
+                if self.checked {
+                    this.bg(ink).child(
+                        Icon::new(IconName::Check)
+                            .size(px(16.))
+                            .text_color(color(p.paper)),
+                    )
+                } else {
+                    this.border_2().border_color(ink)
+                }
+            })
             .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
     }
 }

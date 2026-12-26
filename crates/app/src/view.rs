@@ -4,8 +4,6 @@ mod background;
 mod cell_field;
 mod conflict;
 mod controls;
-// Only the tests mount these controls until the detail of a task does.
-#[cfg_attr(not(test), allow(dead_code))]
 mod date_picker;
 mod home;
 mod layout;
@@ -13,6 +11,7 @@ mod panel;
 mod parts;
 mod settings;
 mod sidebar;
+mod task_detail;
 mod tasks;
 mod welcome;
 
@@ -113,6 +112,8 @@ pub struct AppView {
     task_reveal: Option<usize>,
     /// Whether the completed tasks are shown. Not saved.
     completed_open: bool,
+    /// The task whose detail is shown.
+    detail: Option<task_detail::TaskDetail>,
     work: Work,
     /// Where the list of versions of a conflict is scrolled to.
     versions_scroll: ScrollHandle,
@@ -307,6 +308,7 @@ impl AppView {
             task_focus: HashMap::new(),
             task_reveal: None,
             completed_open: false,
+            detail: None,
             work,
             versions_scroll: ScrollHandle::default(),
             welcome_scroll: ScrollHandle::default(),
@@ -577,6 +579,7 @@ impl AppView {
             }
             self.clear_task = true;
             self.completed_open = false;
+            self.detail = None;
             self.task_scroll.set_offset(Point::default());
             // Data that is in no copy yet goes out at once.
             self.publish_now(cx);
@@ -671,6 +674,8 @@ impl AppView {
         if self.closing.is_some() {
             return false;
         }
+        // What is written in the detail and not saved yet.
+        self.flush_detail(window, cx);
         self.publishing.retry_failed();
         self.publish_now(cx);
         if self.publishing.is_idle() {
@@ -848,6 +853,7 @@ impl Render for AppView {
             self.task_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+        self.sync_detail(window, cx);
         let l = self.session.language();
         let p = theme::palette(cx);
         let (window_w, window_h) = inner_size(window);
