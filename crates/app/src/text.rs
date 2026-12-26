@@ -68,6 +68,14 @@ pub fn completed_toggle(l: Language, count: usize) -> String {
     format!("{} ({count})", completed(l))
 }
 
+pub fn tasks_unknown(l: Language) -> &'static str {
+    pick(
+        l,
+        "No se pudieron leer las tareas",
+        "Could not read the tasks",
+    )
+}
+
 pub fn no_tasks_title(l: Language) -> &'static str {
     pick(l, "Todavía no hay tareas", "No tasks yet")
 }

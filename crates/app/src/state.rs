@@ -353,6 +353,8 @@ pub struct Session {
     database: Option<Database>,
     /// The tasks of the open workspace, as read when they were last shown or changed.
     tasks: Vec<Task>,
+    /// The last read of the tasks failed: `tasks` is what was read before, if anything.
+    tasks_unread: bool,
     opening: Option<Opening>,
     next_token: u64,
     last_tried: bool,
@@ -452,6 +454,12 @@ impl Session {
         &self.tasks
     }
 
+    /// The tasks could not be read and there is nothing from before to show: unknown, which
+    /// is not the same as none.
+    pub fn tasks_unknown(&self) -> bool {
+        self.tasks_unread && self.tasks.is_empty()
+    }
+
     /// `true` if the task was added. A title with nothing but spaces is not one, and is
     /// not an error.
     pub fn add_task(&mut self, title: &str) -> bool {
@@ -492,15 +500,20 @@ impl Session {
 
     fn read_tasks(&mut self) {
         let Some(db) = &self.database else { return };
-        match db.tasks() {
+        let read = db.tasks().map_err(|e| e.to_string());
+        self.finish_task_read(read);
+    }
+
+    pub(crate) fn finish_task_read(&mut self, read: Result<Vec<Task>, String>) {
+        self.tasks_unread = read.is_err();
+        match read {
             Ok(tasks) => {
                 self.tasks = tasks;
                 self.notices
                     .retain(|n| !matches!(n.cause, Cause::TasksNotRead(_)));
             }
             Err(e) => {
-                self.tasks.clear();
-                self.show(Notice::warning(Cause::TasksNotRead(e.to_string())));
+                self.show(Notice::warning(Cause::TasksNotRead(e)));
             }
         }
     }
@@ -583,6 +596,7 @@ impl Session {
             section: Section::Home,
             database: None,
             tasks: Vec::new(),
+            tasks_unread: false,
             opening: None,
             next_token: 0,
             last_tried: false,
@@ -708,6 +722,9 @@ impl Session {
         } = ready;
         let remembered = self.prefs.remember_recent(&workspace.name, &opening.root);
         self.database = Some(database);
+        // Those of the workspace before are not to be kept if these cannot be read.
+        self.tasks.clear();
+        self.tasks_unread = false;
         self.screen = Screen::Workspace(workspace);
         self.section = Section::Home;
         self.dirty = publish;
@@ -1362,6 +1379,16 @@ mod tests {
         session.open(&env.ws_parent.join("nope"));
         assert_eq!(open_name(&session), Some("w"));
         assert!(session.notice().is_some());
+    }
+
+    #[test]
+    fn the_tasks_of_a_workspace_are_not_kept_for_the_next_one() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.create(&env.ws_parent.join("A"));
+        assert!(session.add_task("one"));
+        session.create(&env.ws_parent.join("B"));
+        assert!(session.tasks().is_empty());
     }
 
     #[test]

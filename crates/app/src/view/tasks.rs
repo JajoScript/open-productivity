@@ -14,7 +14,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
-use open_productivity_core::{Task, TaskId};
+use open_productivity_core::{Language, Task, TaskId};
 
 use super::AppView;
 use super::controls::{Disclosure, TaskRow};
@@ -105,6 +105,7 @@ impl AppView {
         let rule = color(p.rule);
         let lay = layout::tasks(w);
         let pending = self.pending_count();
+        let unknown = self.session.tasks_unknown();
 
         let header = div()
             .id("tasks-header")
@@ -141,15 +142,17 @@ impl AppView {
                             .child(text::inbox_note(l)),
                     ),
             )
-            .child(
-                label_text(p)
-                    .id("tasks-count")
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(text::pending_count(l, pending))
-                    .flex_none()
-                    .child(text::pending_count(l, pending)),
-            );
+            .when(!unknown, |this| {
+                this.child(
+                    label_text(p)
+                        .id("tasks-count")
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(text::pending_count(l, pending))
+                        .flex_none()
+                        .child(text::pending_count(l, pending)),
+                )
+            });
 
         let field = div()
             .flex_none()
@@ -184,7 +187,9 @@ impl AppView {
                     }),
             );
 
-        let body = if self.session.tasks().is_empty() {
+        let body = if unknown {
+            unknown_tasks(l, p, &lay)
+        } else if self.session.tasks().is_empty() {
             no_tasks(l, p, &lay)
         } else {
             self.task_lists(&lay, window, cx)
@@ -364,7 +369,35 @@ impl AppView {
 }
 
 /// What the list shows with nothing to show: an invitation on the empty grid.
-fn no_tasks(l: open_productivity_core::Language, p: Palette, lay: &layout::Tasks) -> Div {
+fn no_tasks(l: Language, p: Palette, lay: &layout::Tasks) -> Div {
+    notice_cell(p, lay).child(
+        card(p)
+            .id("tasks-empty")
+            .test_support()
+            .child(title(17.).child(text::no_tasks_title(l)))
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .line_height(relative(1.4))
+                    .text_color(color(p.ink_soft))
+                    .child(text::no_tasks_body(l)),
+            ),
+    )
+}
+
+/// What the list shows when the tasks could not be read; the notice says why.
+fn unknown_tasks(l: Language, p: Palette, lay: &layout::Tasks) -> Div {
+    notice_cell(p, lay).child(
+        card(p)
+            .id("tasks-unknown")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(text::tasks_unknown(l))
+            .child(title(17.).child(text::tasks_unknown(l))),
+    )
+}
+
+fn notice_cell(p: Palette, lay: &layout::Tasks) -> Div {
     grid_cell(p)
         .v_flex()
         .min_h_full()
@@ -372,29 +405,20 @@ fn no_tasks(l: open_productivity_core::Language, p: Palette, lay: &layout::Tasks
         .justify_center()
         .px(px(lay.pad_x))
         .py(px(32.))
-        .child(
-            div()
-                .id("tasks-empty")
-                .test_support()
-                .relative()
-                .v_flex()
-                .gap(px(8.))
-                .w_full()
-                .max_w(px(420.))
-                .px(px(32.))
-                .py(px(28.))
-                .bg(color(p.paper))
-                .border_1()
-                .border_color(color(p.rule))
-                .child(title(17.).child(text::no_tasks_title(l)))
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .line_height(relative(1.4))
-                        .text_color(color(p.ink_soft))
-                        .child(text::no_tasks_body(l)),
-                ),
-        )
+}
+
+fn card(p: Palette) -> Div {
+    div()
+        .relative()
+        .v_flex()
+        .gap(px(8.))
+        .w_full()
+        .max_w(px(420.))
+        .px(px(32.))
+        .py(px(28.))
+        .bg(color(p.paper))
+        .border_1()
+        .border_color(color(p.rule))
 }
 
 /// The field takes a single line and the library drops the breaks, which would join the

@@ -411,6 +411,50 @@ fn a_pasted_text_of_several_lines_is_saved_in_one_with_its_words_apart(cx: &mut 
     assert_eq!(titles(&mut app, false), ["comprar pan llamar fin"]);
 }
 
+fn fail_to_read(app: &mut Started) {
+    app.view.clone().update(app.cx, |v, cx| {
+        v.session.finish_task_read(Err("broken".into()));
+        cx.notify();
+    });
+    app.frame();
+}
+
+#[gpui_kit::test]
+fn tasks_that_cannot_be_read_are_not_shown_as_none(cx: &mut TestAppContext) {
+    for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = on_tasks(cx, &tmp, locale, BIG);
+        fail_to_read(&mut app);
+        assert_eq!(app.label("tasks-unknown"), text::tasks_unknown(language));
+        assert!(app.present("notice"));
+        assert!(!app.present("tasks-count"));
+        assert!(!app.present("tasks-empty"));
+        // The next read that works puts the screen back.
+        click(&mut app, "nav-home");
+        click(&mut app, "nav-tasks");
+        assert!(app.present("tasks-empty"));
+        assert!(app.present("tasks-count"));
+        assert!(!app.present("tasks-unknown"));
+        assert!(!app.present("notice"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_failed_read_keeps_what_was_read_before(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add(&mut app, "Uno");
+    fail_to_read(&mut app);
+    assert_eq!(titles(&mut app, false), ["Uno"]);
+    assert!(app.present("tasks-pending"));
+    assert_eq!(app.label("tasks-count"), "1 pendiente");
+    assert!(!app.present("tasks-unknown"));
+    assert!(
+        app.label("notice")
+            .starts_with("No se pudieron leer las tareas")
+    );
+}
+
 #[gpui_kit::test]
 fn a_task_that_cannot_be_saved_is_told_and_the_text_stays(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
