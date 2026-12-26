@@ -13,6 +13,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use uuid::Uuid;
 
 use crate::device::Device;
+use crate::task::{self, Task, TaskError, TaskId};
 use crate::workspace::Workspace;
 
 mod arrival;
@@ -23,14 +24,17 @@ mod lock;
 mod publish;
 #[cfg(test)]
 mod scenarios;
+#[cfg(test)]
+mod tasks_tests;
 
 pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version};
 pub use publish::publish;
 
 /// Migration N is at index N-1 and sets `user_version` to N.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     include_str!("../migrations/0001_setting.sql"),
     include_str!("../migrations/0002_sync.sql"),
+    include_str!("../migrations/0003_task.sql"),
 ];
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
@@ -205,6 +209,44 @@ impl Database {
         })
     }
 
+    /// Trims the title; an empty one is `Err(TaskError::EmptyTitle)`.
+    pub fn add_task(&mut self, title: &str) -> Result<Task, TaskError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(TaskError::EmptyTitle);
+        }
+        let mut added = None;
+        self.apply(|tx| {
+            added = Some(task::insert(tx, title)?);
+            Ok(true)
+        })?;
+        Ok(added.expect("a change that succeeded ran"))
+    }
+
+    /// Pending first, then completed, each by `created_at`; deleted ones are left out.
+    pub fn tasks(&self) -> Result<Vec<Task>, rusqlite::Error> {
+        task::list(&self.conn)
+    }
+
+    /// Completing a completed task (or the reverse) is not a change.
+    pub fn set_task_completed(&mut self, id: &TaskId, completed: bool) -> Result<(), TaskError> {
+        let mut found = false;
+        self.apply(|tx| {
+            let current = task::is_completed(tx, id)?;
+            found = current.is_some();
+            if current.is_none_or(|current| current == completed) {
+                return Ok(false);
+            }
+            task::write_completed(tx, id, completed)?;
+            Ok(true)
+        })?;
+        if found {
+            Ok(())
+        } else {
+            Err(TaskError::NotFound)
+        }
+    }
+
     /// The only way to change data: runs `change` in a transaction and, if it returns `true`,
     /// counts one change for this computer before committing. `false` rolls back.
     ///
@@ -352,7 +394,7 @@ pub(crate) fn merge_counters(conn: &Connection, states: &[&State]) -> rusqlite::
     Ok(())
 }
 
-fn uuid_column(text: &str) -> rusqlite::Result<Uuid> {
+pub(crate) fn uuid_column(text: &str) -> rusqlite::Result<Uuid> {
     Uuid::parse_str(text)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))
 }
@@ -533,7 +575,7 @@ mod tests {
         assert!(!root.join("data/open-productivity.db").exists());
 
         let conn = &db.conn;
-        assert_eq!(user_version(conn).unwrap(), 2);
+        assert_eq!(user_version(conn).unwrap(), 3);
         let fk: bool = conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
@@ -591,7 +633,7 @@ mod tests {
 
         match Database::open(&data, &ws, &device("A")) {
             Err(DatabaseError::NewerSchema { found, supported }) => {
-                assert_eq!((found, supported), (99, 2));
+                assert_eq!((found, supported), (99, 3));
             }
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }

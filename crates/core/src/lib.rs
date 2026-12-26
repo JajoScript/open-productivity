@@ -6,6 +6,7 @@ mod database;
 mod device;
 mod fsutil;
 mod preferences;
+mod task;
 mod week;
 mod workspace;
 
@@ -15,5 +16,6 @@ pub use database::{
 pub use device::{Device, this_device};
 pub use preferences::{Language, MotionPreference, Preferences, RecentWorkspace, ThemePreference};
 pub use rusqlite::Connection;
+pub use task::{Task, TaskError, TaskId};
 pub use week::{Weekday, first_weekday, set_first_weekday};
 pub use workspace::{Workspace, WorkspaceError};
