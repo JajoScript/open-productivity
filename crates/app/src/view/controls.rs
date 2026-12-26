@@ -924,6 +924,10 @@ pub struct IconButton {
     name: SharedString,
     icon: IconName,
     focus: Option<FocusHandle>,
+    /// Side of the square.
+    size: f32,
+    framed: bool,
+    expanded: Option<bool>,
     on_press: Option<OnPress>,
 }
 
@@ -934,6 +938,9 @@ impl IconButton {
             name: name.into(),
             icon,
             focus: None,
+            size: 32.,
+            framed: false,
+            expanded: None,
             on_press: None,
         }
     }
@@ -942,6 +949,23 @@ impl IconButton {
     /// the focus when it does.
     pub fn focus(mut self, handle: FocusHandle) -> Self {
         self.focus = Some(handle);
+        self
+    }
+
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// With a border of ink, for a button joined to a field.
+    pub fn framed(mut self) -> Self {
+        self.framed = true;
+        self
+    }
+
+    /// For a button that opens and closes something.
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
         self
     }
 
@@ -967,10 +991,14 @@ impl RenderOnce for IconButton {
         Pressable::new(self.id)
             .accessibility_label(self.name)
             .track_focus(&handle)
+            .when_some(self.expanded, |this, expanded| this.aria_expanded(expanded))
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_none()
-            .size(px(32.))
+            .size(px(self.size))
+            .when(self.framed, |this| {
+                this.bg(color(p.sheet)).border_1().border_color(ink)
+            })
             .cursor_pointer()
             .text_color(ink)
             .hover(|style| style.bg(hover))
@@ -978,5 +1006,172 @@ impl RenderOnce for IconButton {
             .child(Icon::new(self.icon).size(px(18.)))
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
+    }
+}
+
+/// A small action with its text in a border of ink: the shortcuts of the calendar.
+#[derive(IntoElement)]
+pub struct Chip {
+    id: ElementId,
+    label: SharedString,
+    on_press: Option<OnPress>,
+}
+
+impl Chip {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            on_press: None,
+        }
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for Chip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let handle = focus_handle(&self.id, window, cx);
+        let focused = focus_visible(&handle, window);
+        let ink = color(p.ink);
+        let (hover, pressed) = (color(p.rule_faint), color(p.rule));
+        let on_press = self.on_press;
+
+        Pressable::new(self.id)
+            .accessibility_label(self.label.clone())
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .relative()
+            .flex_none()
+            .h(px(36.))
+            .px(px(12.))
+            .border_1()
+            .border_color(ink)
+            .cursor_pointer()
+            .text_size(px(13.))
+            .text_color(ink)
+            .hover(|style| style.bg(hover))
+            .active(|style| style.bg(pressed))
+            .child(self.label)
+            .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
+    }
+}
+
+/// A day of the calendar. Today is filled with signal, as it is now; the chosen day is
+/// inverted, and if it is today too it keeps the signal inside a frame of ink.
+#[derive(IntoElement)]
+pub struct DayCell {
+    id: ElementId,
+    /// What a screen reader says: the whole date and what the day is.
+    name: SharedString,
+    number: SharedString,
+    today: bool,
+    chosen: bool,
+    other_month: bool,
+    /// Only the day the keyboard is on has one, and is a tab stop.
+    focus: Option<FocusHandle>,
+    on_press: Option<OnPress>,
+}
+
+impl DayCell {
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        number: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            number: number.into(),
+            today: false,
+            chosen: false,
+            other_month: false,
+            focus: None,
+            on_press: None,
+        }
+    }
+
+    pub fn today(mut self, today: bool) -> Self {
+        self.today = today;
+        self
+    }
+
+    pub fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
+        self
+    }
+
+    pub fn other_month(mut self, other_month: bool) -> Self {
+        self.other_month = other_month;
+        self
+    }
+
+    pub fn focus(mut self, handle: Option<FocusHandle>) -> Self {
+        self.focus = handle;
+        self
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for DayCell {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let focused = self
+            .focus
+            .as_ref()
+            .is_some_and(|handle| focus_visible(handle, window));
+        let (ink, paper) = (color(p.ink), color(p.paper));
+        let hover = color(p.rule_faint);
+        let on_press = self.on_press;
+        let (today, chosen) = (self.today, self.chosen);
+        // The focus line must be seen on whatever is under it.
+        let line = if chosen {
+            paper
+        } else if today {
+            color(p.on_signal)
+        } else {
+            ink
+        };
+
+        Pressable::new(self.id)
+            .accessibility_label(self.name)
+            .role(Role::GridCell)
+            .aria_selected(chosen)
+            .tab_stop(self.focus.is_some())
+            .when_some(self.focus, |this, handle| this.track_focus(&handle))
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(40.))
+            .cursor_pointer()
+            .text_size(px(15.))
+            .when(today || chosen, |this| this.font_weight(FontWeight::BOLD))
+            .map(|this| match (today, chosen) {
+                (true, true) => this
+                    .bg(color(p.signal))
+                    .text_color(color(p.on_signal))
+                    .border_4()
+                    .border_color(ink),
+                (true, false) => this.bg(color(p.signal)).text_color(color(p.on_signal)),
+                (false, true) => this.bg(ink).text_color(paper),
+                (false, false) => this
+                    .text_color(if self.other_month {
+                        color(p.ink_soft)
+                    } else {
+                        ink
+                    })
+                    .hover(|style| style.bg(hover)),
+            })
+            .child(self.number)
+            .when(focused, |this| this.child(focus_line(Line::Inside(line))))
     }
 }

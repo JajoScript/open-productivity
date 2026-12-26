@@ -4,6 +4,9 @@ mod background;
 mod cell_field;
 mod conflict;
 mod controls;
+// Only the tests mount these controls until the detail of a task does.
+#[cfg_attr(not(test), allow(dead_code))]
+mod date_picker;
 mod home;
 mod layout;
 mod panel;
