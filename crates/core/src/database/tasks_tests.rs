@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use super::scenarios::{Pc, synced_pair};
+use super::scenarios::{Pc, synced_pair, versions};
 use super::tests::device;
 use super::*;
 use crate::dates::{Date, Time};
@@ -460,4 +460,63 @@ fn task_details_and_deletion_travel_to_another_computer() {
     assert_eq!(tasks[0].note, "two\nlines");
     assert_eq!(tasks[0].due, Some(due(9, Some((21, 30)))));
     assert!(tasks[0].urgent && tasks[0].important);
+}
+
+#[test]
+fn deleting_a_task_on_one_computer_and_editing_it_on_another_is_a_conflict() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = synced_pair(tmp.path());
+    let id = a.db.add_task("one").unwrap().id;
+    a.publish();
+    b.sync_from();
+
+    a.db.delete_task(&id).unwrap();
+    b.db.update_task(&id, TaskChange::Title("edited".into()))
+        .unwrap();
+    a.publish();
+
+    let arrival = b.check();
+    let shown = versions(&arrival.status);
+    assert_eq!(shown.len(), 2);
+    assert!(shown.iter().any(|v| v.device == a.device && !v.local));
+    // Nothing is taken until the person chooses.
+    assert_eq!(titles(&b.db.tasks().unwrap()), ["edited"]);
+    let other = shown.iter().position(|v| !v.local).unwrap();
+    b.db.adopt(&arrival, other).unwrap();
+    assert!(b.db.tasks().unwrap().is_empty());
+}
+
+#[test]
+fn a_date_or_time_that_cannot_be_read_is_left_out_and_the_list_is_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    for title in ["date", "time", "fine"] {
+        let id = a.db.add_task(title).unwrap().id;
+        let change = TaskChange::Due(Some(due(9, Some((21, 30)))));
+        a.db.update_task(&id, change).unwrap();
+    }
+    a.db.conn
+        .execute_batch(
+            "UPDATE task SET due_date = 'x' WHERE title = 'date';
+             UPDATE task SET due_time = '25:99' WHERE title = 'time';",
+        )
+        .unwrap();
+    let state = a.db.state().unwrap();
+
+    let tasks = a.db.tasks().unwrap();
+    assert_eq!(titles(&tasks), ["date", "time", "fine"]);
+    let dues: Vec<_> = tasks.iter().map(|t| t.due).collect();
+    assert_eq!(
+        dues,
+        [None, Some(due(9, None)), Some(due(9, Some((21, 30))))]
+    );
+    // Reading writes nothing.
+    assert_eq!(a.db.state().unwrap(), state);
+    let kept: String =
+        a.db.conn
+            .query_row("SELECT due_date FROM task WHERE title = 'date'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    assert_eq!(kept, "x");
 }

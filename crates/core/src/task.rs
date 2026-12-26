@@ -6,7 +6,6 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
@@ -127,8 +126,8 @@ pub(crate) fn find(conn: &Connection, id: &TaskId) -> rusqlite::Result<Option<Ta
 }
 
 fn from_row(r: &Row) -> rusqlite::Result<Task> {
-    let date: Option<Date> = parsed_column(r, 5)?;
-    let time = parsed_column(r, 6)?;
+    let date: Option<Date> = due_column(r, 5)?;
+    let time = due_column(r, 6)?;
     Ok(Task {
         id: TaskId(uuid_column(&r.get::<_, String>(0)?)?),
         title: r.get(1)?,
@@ -141,18 +140,11 @@ fn from_row(r: &Row) -> rusqlite::Result<Task> {
     })
 }
 
-fn parsed_column<T>(r: &Row, index: usize) -> rusqlite::Result<Option<T>>
-where
-    T: FromStr,
-    T::Err: std::error::Error + Send + Sync + 'static,
-{
-    r.get::<_, Option<String>>(index)?
-        .map(|text| {
-            text.parse().map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(e))
-            })
-        })
-        .transpose()
+/// A date or a time. One that cannot be read, as only an altered copy would have, is taken
+/// as none: the rest of the list has to be shown.
+fn due_column<T: FromStr>(r: &Row, index: usize) -> rusqlite::Result<Option<T>> {
+    let text: Option<String> = r.get(index)?;
+    Ok(text.and_then(|text| text.parse().ok()))
 }
 
 /// `task` with `change` made to it, as it will be read back.
