@@ -371,6 +371,31 @@ fn several_changes_in_a_row_are_published_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn completing_and_taking_back_are_published_on_their_own(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let mut before = Session::start(dirs(&tmp), None);
+        before.create(&tmp.path().join("ws").join("Mine"));
+        assert!(before.add_task("Uno"));
+    }
+    let spy = Spy::default();
+    let mut app = launch(cx, dirs(&tmp), "es", &spy, BIG);
+    app.pass(PUBLISH_DELAY + SECOND);
+    click(&mut app, "nav-tasks");
+    let uno = row(&mut app, "Uno");
+    for completed in [true, false] {
+        let before = spy.started().len();
+        click(&mut app, uno.clone());
+        assert_eq!(titles(&mut app, completed), ["Uno"]);
+        app.pass(PUBLISH_DELAY + SECOND);
+        assert_eq!(spy.started().len(), before + 1, "completed: {completed}");
+        if completed {
+            click(&mut app, "tasks-completed-toggle");
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn a_task_that_cannot_be_saved_is_told_and_the_text_stays(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = on_tasks(cx, &tmp, "es", BIG);

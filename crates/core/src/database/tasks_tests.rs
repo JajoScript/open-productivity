@@ -68,13 +68,16 @@ fn setting_the_state_a_task_already_has_is_not_a_change() {
 #[test]
 fn tasks_created_at_the_same_time_are_listed_by_id() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut a = pc(tmp.path());
-    for title in ["one", "two", "three"] {
-        a.db.add_task(title).unwrap();
+    let a = pc(tmp.path());
+    // Written in the opposite order of their ids, which is not the one they are listed in.
+    for (last, title) in [(3, "three"), (2, "two"), (1, "one")] {
+        a.db.conn
+            .execute(
+                "INSERT INTO task (id, title, created_at, updated_at) VALUES (?1, ?2, 1, 1)",
+                params![format!("00000000-0000-7000-8000-00000000000{last}"), title],
+            )
+            .unwrap();
     }
-    a.db.conn
-        .execute("UPDATE task SET created_at = 1", [])
-        .unwrap();
     assert_eq!(titles(&a.db.tasks().unwrap()), ["one", "two", "three"]);
 }
 
