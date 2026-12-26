@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use gpui_kit::{
     App, Bounds, Div, FocusHandle, FontWeight, Pixels, Role, ScrollHandle, SharedString,
-    Subscription, TestSupportExt as _, Window, canvas, div, fill, img, point, px, relative, size,
+    Subscription, TestSupportExt as _, Window, canvas, div, fill, point, px, relative, size, svg,
 };
 
 use open_productivity_core::Language;
@@ -22,7 +22,7 @@ use gpui_kit::{ElementId, WeakEntity};
 use super::AppView;
 use crate::logo;
 use crate::state::{Notice, NoticeKind};
-use crate::theme::{Palette, color};
+use crate::theme::{self, Palette, color};
 use crate::{fonts, text};
 
 /// Where a thin line of the grid goes, one every this many pixels.
@@ -267,10 +267,15 @@ pub fn breakable_name(name: &str) -> String {
     out
 }
 
+/// The logo the title bar shows with the theme that is on.
+pub(super) fn bar_logo(cx: &App) -> &'static str {
+    logo::bar_path(theme::is_dark(cx))
+}
+
 /// The title bar: the logo and the name, and the controls of the window at the right. The
 /// close button asks the application first, as closing in any other way does: there may be
 /// something to publish.
-pub fn title_bar(window: &Window, app: WeakEntity<AppView>) -> impl IntoElement {
+pub fn title_bar(cx: &App, app: WeakEntity<AppView>) -> impl IntoElement {
     TitleBar::new()
         .on_close_window(move |_, window, cx| {
             let close = app
@@ -288,7 +293,9 @@ pub fn title_bar(window: &Window, app: WeakEntity<AppView>) -> impl IntoElement 
                 .text_size(px(13.))
                 .child(
                     // Decorative: the name next to it already says what it is.
-                    img(logo::path(logo::bar_size(window.scale_factor())))
+                    svg()
+                        .path(bar_logo(cx))
+                        .text_color(color(theme::palette(cx).ink))
                         .size(px(logo::BAR_LOGICAL))
                         .flex_none(),
                 )

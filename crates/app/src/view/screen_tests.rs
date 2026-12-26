@@ -492,6 +492,25 @@ fn the_welcome_shows_the_python_of_each_theme_and_changes_with_it(cx: &mut TestA
     assert_eq!(kind(&mut app), Field::Python { dark: false });
 }
 
+#[gpui_kit::test]
+fn the_title_bar_logo_is_outlined_on_light_filled_on_dark_and_follows_the_theme(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = start(cx, &tmp, "es", None, window_size_of(BIG));
+    let shown = |app: &mut Started| app.cx.update(|_, cx| parts::bar_logo(cx));
+    for (preference, path) in [
+        (ThemePreference::Light, "logos/logo-outlined.svg"),
+        (ThemePreference::Dark, "logos/logo-filled.svg"),
+        (ThemePreference::Light, "logos/logo-outlined.svg"),
+    ] {
+        app.view
+            .update_in(app.cx, |v, window, cx| v.set_theme(preference, window, cx));
+        app.frame();
+        assert_eq!(shown(&mut app), path);
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // The caches: the field advancing must not draw the rest again
 

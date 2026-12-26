@@ -1,39 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The logo of the application: the dark one everywhere, in the PNG that matches the
-//! screen so it is never rescaled.
+//! The logo of the application: the one-color SVGs of the title bar, and the icon of the window.
 
 use std::borrow::Cow;
-
-/// The sizes the title bar picks from, in device pixels.
-const BAR_SIZES: [u32; 5] = [16, 20, 24, 32, 48];
 
 /// The logo is 16 logical pixels wide in the title bar.
 pub const BAR_LOGICAL: f32 = 16.;
 
-/// Where the PNG of `size` is served from.
-pub fn path(size: u32) -> String {
-    format!("logos/icon-dark_{size}x{size}.png")
+/// The logo of the title bar, drawn in the ink of the theme: filled on dark, outlined on light.
+pub fn bar_path(dark: bool) -> &'static str {
+    if dark {
+        "logos/logo-filled.svg"
+    } else {
+        "logos/logo-outlined.svg"
+    }
 }
 
-/// The PNG for a window with this scale factor: the smallest that is not smaller than the
-/// logo on screen.
-pub fn bar_size(scale: f32) -> u32 {
-    let wanted = (BAR_LOGICAL * scale - 0.01).ceil();
-    BAR_SIZES
-        .into_iter()
-        .find(|&s| s as f32 >= wanted)
-        .unwrap_or(BAR_SIZES[BAR_SIZES.len() - 1])
-}
-
-/// The bytes of the PNG served at `path`, if it is one of the logos.
+/// The bytes of the SVG served at `path`, if it is one of the logos.
 pub fn load(path: &str) -> Option<Cow<'static, [u8]>> {
     let bytes: &'static [u8] = match path {
-        "logos/icon-dark_16x16.png" => include_bytes!("../assets/logos/icon-dark_16x16.png"),
-        "logos/icon-dark_20x20.png" => include_bytes!("../assets/logos/icon-dark_20x20.png"),
-        "logos/icon-dark_24x24.png" => include_bytes!("../assets/logos/icon-dark_24x24.png"),
-        "logos/icon-dark_32x32.png" => include_bytes!("../assets/logos/icon-dark_32x32.png"),
-        "logos/icon-dark_48x48.png" => include_bytes!("../assets/logos/icon-dark_48x48.png"),
+        "logos/logo-filled.svg" => include_bytes!("../assets/logos/logo-filled.svg"),
+        "logos/logo-outlined.svg" => include_bytes!("../assets/logos/logo-outlined.svg"),
         _ => return None,
     };
     Some(Cow::Borrowed(bytes))
@@ -58,26 +45,18 @@ mod tests {
     }
 
     #[test]
-    fn the_png_follows_the_scale_of_the_window() {
-        for (scale, size) in [
-            (1., 16),
-            (1.25, 20),
-            (1.5, 24),
-            (2., 32),
-            (3., 48),
-            (4., 48),
-        ] {
-            assert_eq!(bar_size(scale), size, "scale {scale}");
+    fn each_bar_logo_is_served_without_the_background() {
+        for dark in [true, false] {
+            let bytes = load(bar_path(dark)).unwrap_or_else(|| panic!("missing {dark}"));
+            let svg = std::str::from_utf8(&bytes).unwrap().to_lowercase();
+            assert!(svg.contains("viewbox=\"0 0 256 256\""));
+            assert!(svg.contains("<path"));
+            for background in ["1e1e1e", "white", "#fff", "clippath", "<rect"] {
+                assert!(!svg.contains(background), "{dark}: {background}");
+            }
         }
-    }
-
-    #[test]
-    fn each_png_the_bar_can_pick_exists_and_has_the_size_it_says() {
-        for size in BAR_SIZES {
-            let bytes = load(&path(size)).unwrap_or_else(|| panic!("missing {size}"));
-            assert_eq!(png_size(&bytes), (size, size));
-        }
-        assert!(load("logos/icon-dark_17x17.png").is_none());
+        assert_ne!(bar_path(true), bar_path(false));
+        assert!(load("logos/other.svg").is_none());
     }
 
     #[test]

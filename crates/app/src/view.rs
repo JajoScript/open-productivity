@@ -834,7 +834,7 @@ impl Render for AppView {
             .v_flex()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(parts::title_bar(window, cx.weak_entity()))
+            .child(parts::title_bar(cx, cx.weak_entity()))
             .child(body)
     }
 }
