@@ -37,7 +37,7 @@ impl Spy {
         counter.store(time.as_millis() as u64, SeqCst);
     }
 
-    fn started(&self) -> Vec<String> {
+    pub(super) fn started(&self) -> Vec<String> {
         self.started.lock().unwrap().clone()
     }
 

@@ -17,6 +17,69 @@ fn pick(l: Language, es: &'static str, en: &'static str) -> &'static str {
     }
 }
 
+pub fn nav_tasks(l: Language) -> &'static str {
+    pick(l, "Tareas", "Tasks")
+}
+
+pub fn inbox_title(l: Language) -> &'static str {
+    pick(l, "Entrada", "Inbox")
+}
+
+pub fn inbox_note(l: Language) -> &'static str {
+    pick(
+        l,
+        "Lo que anotas para ordenarlo después.",
+        "What you write down to sort out later.",
+    )
+}
+
+pub fn pending_count(l: Language, count: usize) -> String {
+    match (l, count) {
+        (Language::Es, 0) => "Sin pendientes".into(),
+        (Language::En, 0) => "Nothing pending".into(),
+        (Language::Es, 1) => "1 pendiente".into(),
+        (Language::Es, _) => format!("{count} pendientes"),
+        (Language::En, _) => format!("{count} pending"),
+    }
+}
+
+pub fn add_task(l: Language) -> &'static str {
+    pick(l, "Agregar tarea", "Add task")
+}
+
+pub fn add_task_hint(l: Language) -> &'static str {
+    pick(l, "Enter para agregar", "Enter to add")
+}
+
+pub fn pending_tasks(l: Language) -> &'static str {
+    pick(l, "Tareas pendientes", "Pending tasks")
+}
+
+pub fn completed_tasks(l: Language) -> &'static str {
+    pick(l, "Tareas completadas", "Completed tasks")
+}
+
+pub fn completed(l: Language) -> &'static str {
+    pick(l, "Completadas", "Completed")
+}
+
+/// What a screen reader says for the button that opens and closes the completed tasks.
+pub fn completed_toggle(l: Language, count: usize) -> String {
+    format!("{} ({count})", completed(l))
+}
+
+pub fn no_tasks_title(l: Language) -> &'static str {
+    pick(l, "Todavía no hay tareas", "No tasks yet")
+}
+
+pub fn no_tasks_body(l: Language) -> &'static str {
+    pick(
+        l,
+        "Escribe arriba lo que tengas en la cabeza y pulsa Enter. Después lo ordenas.",
+        "Write above whatever is on your mind and press Enter. You can sort it out later.",
+    )
+}
+
 pub fn welcome_title(l: Language) -> &'static str {
     pick(
         l,
@@ -397,6 +460,14 @@ pub fn resolving(l: Language) -> &'static str {
 pub fn cause(l: Language, c: &Cause) -> String {
     let create = create_workspace(l);
     match c {
+        Cause::TaskNotSaved(detail) => match l {
+            Language::Es => format!("No se pudo guardar la tarea: {detail}"),
+            Language::En => format!("Could not save the task: {detail}"),
+        },
+        Cause::TasksNotRead(detail) => match l {
+            Language::Es => format!("No se pudieron leer las tareas: {detail}"),
+            Language::En => format!("Could not read the tasks: {detail}"),
+        },
         Cause::PickerFailed => pick(
             l,
             "No se pudo abrir el selector de carpetas. Escribe la ruta de la carpeta.",

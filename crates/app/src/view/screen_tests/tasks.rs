@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The inbox of the tasks: writing them, completing them and taking it back, with the pointer
+//! and the keyboard, what the list shows, and that they are still there and go to the folder.
+
+use gpui_kit::Role;
+use open_productivity_core::TaskId;
+
+use super::sync::{SECOND, Spy, launch};
+use super::*;
+use crate::state::Section;
+use crate::view::tasks::row_id;
+
+/// A workspace open on its tasks.
+fn on_tasks<'a>(
+    cx: &'a mut TestAppContext,
+    tmp: &tempfile::TempDir,
+    locale: &str,
+    window: (f32, f32),
+) -> Started<'a> {
+    let mut app = start(
+        cx,
+        tmp,
+        locale,
+        Some("Mine"),
+        window_size(window.0, window.1),
+    );
+    app.click("nav-tasks");
+    app.frame();
+    app
+}
+
+/// Writes in the field and presses Enter.
+fn add(app: &mut Started, title: &str) {
+    app.click("task-new");
+    app.cx.update(|window, cx| {
+        window.input(title, cx);
+        window.press("enter", cx);
+    });
+    app.frame();
+}
+
+fn add_all(app: &mut Started, titles: &[&str]) {
+    for title in titles {
+        add(app, title);
+    }
+}
+
+fn row(app: &mut Started, title: &str) -> ElementId {
+    let id: TaskId = app.view.read_with(app.cx, |v, _| {
+        v.session
+            .tasks()
+            .iter()
+            .find(|task| task.title == title)
+            .unwrap_or_else(|| panic!("no task {title:?}"))
+            .id
+    });
+    row_id(id)
+}
+
+/// The titles of the tasks, pending or completed, in the order of the list.
+fn titles(app: &mut Started, completed: bool) -> Vec<String> {
+    app.view.read_with(app.cx, |v, _| {
+        v.session
+            .tasks()
+            .iter()
+            .filter(|task| task.completed_at.is_some() == completed)
+            .map(|task| task.title.clone())
+            .collect()
+    })
+}
+
+fn checked(app: &mut Started, title: &str) -> Option<bool> {
+    let id = row(app, title);
+    app.cx.update(|window, _| window.find(id).checked())
+}
+
+fn has_focus(app: &mut Started, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    app.cx
+        .update(|window, _| window.find(id).focused() == Some(true))
+}
+
+/// The field has the focus; the input of the library does not say so as an element.
+fn typing(app: &mut Started) -> bool {
+    let input = app.view.read_with(app.cx, |v, _| v.task_input.clone());
+    app.cx.update(|window, cx| {
+        use gpui_kit::Focusable as _;
+        input.focus_handle(cx).is_focused(window)
+    })
+}
+
+fn value(app: &mut Started) -> String {
+    let input = app.view.read_with(app.cx, |v, _| v.task_input.clone());
+    input.read_with(app.cx, |input, _| input.value().to_string())
+}
+
+fn key(app: &mut Started, key: &str) {
+    app.press(key);
+    app.frame();
+}
+
+fn click(app: &mut Started, id: impl Into<ElementId>) {
+    app.click(id);
+    app.frame();
+}
+
+#[gpui_kit::test]
+fn the_inbox_is_empty_and_invites_to_write_in_both_languages(cx: &mut TestAppContext) {
+    for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = on_tasks(cx, &tmp, locale, BIG);
+        assert_eq!(app.label("tasks-title"), text::inbox_title(language));
+        assert_eq!(app.label("tasks-count"), text::pending_count(language, 0));
+        app.cx.update(|window, _| {
+            assert_eq!(
+                window.find_by_label(text::nav_tasks(language)).selected(),
+                Some(true)
+            );
+            assert!(window.find("tasks-empty").visible());
+            assert!(window.find("task-new").visible());
+            assert!(window.try_find("tasks-pending").is_none());
+            assert!(window.try_find("tasks-completed-toggle").is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn enter_adds_the_task_and_leaves_the_field_ready(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add(&mut app, "  Comprar tierra  ");
+    assert_eq!(value(&mut app), "");
+    assert!(typing(&mut app));
+    // Without touching the field again.
+    app.cx.update(|window, cx| {
+        window.input("Renovar el pase", cx);
+        window.press("enter", cx);
+    });
+    app.frame();
+    assert_eq!(
+        titles(&mut app, false),
+        ["Comprar tierra", "Renovar el pase"]
+    );
+    assert_eq!(app.label("tasks-count"), "2 pendientes");
+    let (first, second) = (
+        row(&mut app, "Comprar tierra"),
+        row(&mut app, "Renovar el pase"),
+    );
+    app.cx.update(|window, _| {
+        assert!(window.try_find("tasks-empty").is_none());
+        assert!(window.find(first.clone()).bounds().bottom() <= window.find(second).bounds().top());
+        assert_eq!(
+            window.find(first.clone()).label().unwrap(),
+            "Comprar tierra"
+        );
+        assert_eq!(window.find(first.clone()).checked(), Some(false));
+        assert_eq!(window.find_all_by_role(Role::CheckBox).len(), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn an_empty_title_adds_nothing_and_says_nothing(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add(&mut app, "");
+    add(&mut app, "    ");
+    assert!(titles(&mut app, false).is_empty());
+    assert!(app.present("tasks-empty"));
+    assert!(!app.present("notice"));
+}
+
+#[gpui_kit::test]
+fn a_click_completes_and_takes_back_and_the_task_returns_to_its_place(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add_all(&mut app, &["Uno", "Dos", "Tres"]);
+    let dos = row(&mut app, "Dos");
+    click(&mut app, dos.clone());
+    assert_eq!(titles(&mut app, false), ["Uno", "Tres"]);
+    assert_eq!(titles(&mut app, true), ["Dos"]);
+    assert_eq!(app.label("tasks-count"), "2 pendientes");
+    // Closed, with its number: the row is not there.
+    assert_eq!(app.label("tasks-completed-toggle"), "Completadas (1)");
+    assert!(!app.present(dos.clone()));
+    assert!(!app.present("tasks-completed"));
+
+    click(&mut app, "tasks-completed-toggle");
+    assert!(app.present("tasks-completed"));
+    assert_eq!(checked(&mut app, "Dos"), Some(true));
+    click(&mut app, dos.clone());
+    assert_eq!(titles(&mut app, false), ["Uno", "Dos", "Tres"]);
+    assert_eq!(checked(&mut app, "Dos"), Some(false));
+    // With none completed the section is gone.
+    assert!(!app.present("tasks-completed-toggle"));
+}
+
+#[gpui_kit::test]
+fn space_and_enter_complete_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add_all(&mut app, &["Uno", "Dos", "Tres"]);
+    let (uno, dos, tres) = (
+        row(&mut app, "Uno"),
+        row(&mut app, "Dos"),
+        row(&mut app, "Tres"),
+    );
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, uno.clone()));
+    key(&mut app, "space");
+    assert_eq!(titles(&mut app, true), ["Uno"]);
+    assert!(has_focus(&mut app, dos.clone()));
+    key(&mut app, "down");
+    assert!(has_focus(&mut app, tres.clone()));
+    // The last one: the focus goes to the one before.
+    key(&mut app, "enter");
+    assert!(has_focus(&mut app, dos.clone()));
+    // None left and the completed closed: back to the field.
+    key(&mut app, "enter");
+    assert!(titles(&mut app, false).is_empty());
+    assert!(typing(&mut app));
+
+    // The header opens with the keyboard, and a task is taken back with it.
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, "tasks-completed-toggle"));
+    key(&mut app, "enter");
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, uno.clone()));
+    key(&mut app, "space");
+    assert_eq!(titles(&mut app, false), ["Uno"]);
+    assert!(has_focus(&mut app, dos.clone()));
+    key(&mut app, "space");
+    key(&mut app, "space");
+    assert_eq!(titles(&mut app, false), ["Uno", "Dos", "Tres"]);
+}
+
+#[gpui_kit::test]
+fn tab_goes_from_the_field_to_the_rows_and_the_arrows_move_between_them(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add_all(&mut app, &["Uno", "Dos", "Tres"]);
+    let tres = row(&mut app, "Tres");
+    click(&mut app, tres.clone());
+    click(&mut app, "task-new");
+    let (uno, dos) = (row(&mut app, "Uno"), row(&mut app, "Dos"));
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, uno.clone()));
+    key(&mut app, "up");
+    assert!(has_focus(&mut app, uno.clone()));
+    key(&mut app, "down");
+    assert!(has_focus(&mut app, dos.clone()));
+    // Closed, the completed are not walked into.
+    key(&mut app, "down");
+    assert!(has_focus(&mut app, dos.clone()));
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, "tasks-completed-toggle"));
+    key(&mut app, "space");
+    key(&mut app, "shift-tab");
+    assert!(has_focus(&mut app, dos.clone()));
+    key(&mut app, "down");
+    assert!(has_focus(&mut app, tres));
+    key(&mut app, "up");
+    assert!(has_focus(&mut app, dos));
+}
+
+#[gpui_kit::test]
+fn a_long_title_wraps_inside_its_row(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", (560., 760.));
+    let words = "Revisar el contrato del arriendo antes de firmarlo y anotar las preguntas";
+    let word = "x".repeat(200);
+    add_all(&mut app, &["Corta", words, &word]);
+    let short = row(&mut app, "Corta");
+    for title in [words, word.as_str()] {
+        let id = row(&mut app, title);
+        app.cx.update(|window, _| {
+            let list = window.find("tasks-list").bounds();
+            let long = window.find(id).bounds();
+            let short = window.find(short.clone()).bounds();
+            assert!(long.size.height > short.size.height, "{long:?}");
+            assert!(long.left() >= list.left() && long.right() <= list.right());
+            assert_eq!(long.size.width, short.size.width);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_list_scrolls_and_the_header_and_the_field_stay(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", SMALL);
+    let names: Vec<String> = (1..=12).map(|i| format!("Tarea {i}")).collect();
+    for name in &names {
+        add(&mut app, name);
+    }
+    app.frame();
+    let last = row(&mut app, "Tarea 12");
+    let first = row(&mut app, "Tarea 1");
+    // The one just written is in view.
+    let (field, header) = app.cx.update(|window, _| {
+        let list = window.find("tasks-list").bounds();
+        assert!(window.find(last.clone()).bounds().bottom() <= list.bottom());
+        assert!(window.find(first.clone()).bounds().top() < list.top());
+        (
+            window.find("task-field").bounds(),
+            window.find("tasks-header").bounds(),
+        )
+    });
+    app.cx.update(|window, cx| {
+        window.scroll(
+            "tasks-list",
+            ScrollDelta::Pixels(point(px(0.), px(2000.))),
+            cx,
+        );
+    });
+    app.frame();
+    app.cx.update(|window, _| {
+        let list = window.find("tasks-list").bounds();
+        assert!(window.find(first.clone()).bounds().top() >= list.top());
+        assert_eq!(window.find("task-field").bounds(), field);
+        assert_eq!(window.find("tasks-header").bounds(), header);
+    });
+    // The keyboard brings the row it reaches into view.
+    click(&mut app, "task-new");
+    key(&mut app, "tab");
+    for _ in 1..names.len() {
+        key(&mut app, "down");
+    }
+    app.frame();
+    app.cx.update(|window, _| {
+        let list = window.find("tasks-list").bounds();
+        let row = window.find(last.clone()).bounds();
+        assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+    });
+}
+
+#[gpui_kit::test]
+fn the_tasks_are_there_when_the_application_is_opened_again(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let mut app = on_tasks(cx, &tmp, "es", BIG);
+        add_all(&mut app, &["Uno", "Dos"]);
+        let uno = row(&mut app, "Uno");
+        click(&mut app, uno);
+    }
+    let mut session = Session::start(dirs(&tmp), Some("es".into()));
+    assert_eq!(session.section, Section::Home);
+    session.go_to(Section::Tasks);
+    let found: Vec<(&str, bool)> = session
+        .tasks()
+        .iter()
+        .map(|t| (t.title.as_str(), t.completed_at.is_some()))
+        .collect();
+    assert_eq!(found, [("Dos", false), ("Uno", true)]);
+}
+
+#[gpui_kit::test]
+fn several_changes_in_a_row_are_published_once(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    Session::start(dirs(&tmp), None).create(&tmp.path().join("ws").join("Mine"));
+    let spy = Spy::default();
+    let mut app = launch(cx, dirs(&tmp), "es", &spy, BIG);
+    app.pass(PUBLISH_DELAY + SECOND);
+    let before = spy.started().len();
+    click(&mut app, "nav-tasks");
+    add_all(&mut app, &["Uno", "Dos"]);
+    let uno = row(&mut app, "Uno");
+    click(&mut app, uno);
+    assert_eq!(spy.started().len(), before, "not on every change");
+    app.pass(PUBLISH_DELAY + SECOND);
+    assert_eq!(spy.started().len(), before + 1);
+}
+
+#[gpui_kit::test]
+fn a_task_that_cannot_be_saved_is_told_and_the_text_stays(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    // A folder where the lock of the database goes: no change can be made.
+    let workspaces = tmp.path().join("data").join("workspaces");
+    let own = std::fs::read_dir(workspaces)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let lock = own.join("apply.lock");
+    let _ = std::fs::remove_file(&lock);
+    std::fs::create_dir(&lock).unwrap();
+    add(&mut app, "Uno");
+    assert_eq!(value(&mut app), "Uno");
+    assert!(titles(&mut app, false).is_empty());
+    assert!(
+        app.label("notice")
+            .starts_with("No se pudo guardar la tarea")
+    );
+    // Once it can be saved, the notice goes.
+    std::fs::remove_dir(&lock).unwrap();
+    key(&mut app, "enter");
+    assert_eq!(titles(&mut app, false), ["Uno"]);
+    assert!(!app.present("notice"));
+}

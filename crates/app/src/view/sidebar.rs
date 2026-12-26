@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use gpui_kit::component::{IconName, StyledExt as _};
+use gpui_kit::component::{Icon, IconName, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, FocusHandle, FontWeight, Role, TestSupportExt as _, WeakEntity, Window, div,
@@ -14,6 +14,9 @@ use super::controls::{IconButton, NAV_ITEM_HEIGHT, NavItem};
 use crate::state::Section;
 use crate::theme::{self, color};
 use crate::{fonts, text};
+
+/// A box with a check. Written here: the icons the application carries do not have it.
+const TASKS_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18"/><path d="m7 12 3.5 3.5L17 8.5"/></svg>"#;
 
 #[derive(Clone, PartialEq)]
 pub struct SidebarProps {
@@ -137,6 +140,16 @@ pub fn build(
                         collapsed,
                     )
                     .on_press(go(Section::Home)),
+                )
+                .child(
+                    NavItem::new(
+                        "nav-tasks",
+                        text::nav_tasks(l),
+                        Icon::default().data(TASKS_ICON),
+                        props.section == Section::Tasks,
+                        collapsed,
+                    )
+                    .on_press(go(Section::Tasks)),
                 ),
         )
         .child(div().flex_1())

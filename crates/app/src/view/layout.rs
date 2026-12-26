@@ -302,6 +302,49 @@ pub fn welcome_recent(w: f32, h: f32) -> WelcomeRecent {
     }
 }
 
+/// Under this width the tasks use the small margins.
+const TASKS_NARROW: f32 = 640.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tasks {
+    pub pad_x: f32,
+    pub head_pad_top: f32,
+    pub head_pad_bottom: f32,
+    pub title_px: f32,
+    pub field_pad_y: f32,
+    pub list_pad_top: f32,
+    pub list_pad_bottom: f32,
+    /// Whether the field has room to say that Enter adds.
+    pub hint: bool,
+}
+
+/// `w` is the width right of the sidebar.
+pub fn tasks(w: f32) -> Tasks {
+    if w < TASKS_NARROW {
+        Tasks {
+            pad_x: 24.,
+            head_pad_top: 24.,
+            head_pad_bottom: 20.,
+            title_px: 37.,
+            field_pad_y: 16.,
+            list_pad_top: 20.,
+            list_pad_bottom: 24.,
+            hint: false,
+        }
+    } else {
+        Tasks {
+            pad_x: 48.,
+            head_pad_top: 32.,
+            head_pad_bottom: 28.,
+            title_px: 44.,
+            field_pad_y: 20.,
+            list_pad_top: 24.,
+            list_pad_bottom: 32.,
+            hint: true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Home {
     /// Clock over the field, instead of beside it.
@@ -409,6 +452,20 @@ pub fn conflict(w: f32, h: f32) -> Conflict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tasks_have_small_margins_and_no_hint_when_narrow() {
+        let wide = tasks(996.);
+        assert_eq!((wide.pad_x, wide.title_px, wide.hint), (48., 44., true));
+        // 560 px of window with the sidebar collapsed, as in the design.
+        let narrow = tasks(content(560., 760., true).0);
+        assert_eq!(
+            (narrow.pad_x, narrow.title_px, narrow.hint),
+            (24., 37., false)
+        );
+        assert_eq!(tasks(TASKS_NARROW - 1.).pad_x, 24.);
+        assert_eq!(tasks(TASKS_NARROW).pad_x, 48.);
+    }
 
     /// The sizes the application has to work at, as window sizes, and the sidebar states.
     const WINDOWS: [(f32, f32); 3] = [(1200., 760.), (800., 600.), (720., 480.)];

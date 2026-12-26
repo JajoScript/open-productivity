@@ -18,6 +18,7 @@ use gpui_kit::{
     Role, SharedString, Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
 };
 
+use super::parts::{label_text, title};
 use crate::fonts;
 use crate::theme::{self, Palette, color};
 
@@ -471,6 +472,229 @@ impl RenderOnce for RecentRow {
                     .child(self.shortcut),
             )
             .when(focused, |this| this.child(focus_line(Line::Inside(paper))))
+    }
+}
+
+/// A task: a box and its title, which breaks into as many lines as it needs. The whole row
+/// is a checkbox, inverted under the cursor or with the keyboard focus.
+#[derive(IntoElement)]
+pub struct TaskRow {
+    id: ElementId,
+    /// What a screen reader says.
+    title: SharedString,
+    /// What is drawn, with the places where it may be broken.
+    shown: SharedString,
+    completed: bool,
+    focus: FocusHandle,
+    /// The rows the up and down arrows go to.
+    previous: Option<FocusHandle>,
+    next: Option<FocusHandle>,
+    on_press: Option<OnPress>,
+}
+
+impl TaskRow {
+    pub fn new(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        shown: impl Into<SharedString>,
+        completed: bool,
+        focus: FocusHandle,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            shown: shown.into(),
+            completed,
+            focus,
+            previous: None,
+            next: None,
+            on_press: None,
+        }
+    }
+
+    pub fn neighbours(mut self, previous: Option<FocusHandle>, next: Option<FocusHandle>) -> Self {
+        self.previous = previous;
+        self.next = next;
+        self
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for TaskRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let focused = focus_visible(&self.focus, window);
+        // Kept here and not left to a hover style: the box and the title change color too.
+        let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
+        let inverted = focused || *hovered.read(cx);
+        let paper = color(p.paper);
+        let quiet = if theme::is_dark(cx) {
+            p.rule
+        } else {
+            p.rule_faint
+        };
+        let (ink, soft) = if inverted {
+            (paper, color(quiet))
+        } else {
+            (color(p.ink), color(p.ink_soft))
+        };
+        let fill = color(p.ink);
+        let completed = self.completed;
+        let (previous, next) = (self.previous, self.next);
+        let on_press = self.on_press;
+
+        let mark = div()
+            .flex_none()
+            .size(px(20.))
+            .mt(px(1.))
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .map(|this| {
+                if completed {
+                    this.bg(soft).child(
+                        Icon::new(IconName::Check)
+                            .size(px(14.))
+                            .text_color(if inverted { fill } else { paper }),
+                    )
+                } else {
+                    this.border_2().border_color(ink)
+                }
+            });
+
+        Pressable::new(self.id)
+            .accessibility_label(self.title)
+            .role(Role::CheckBox)
+            .aria_toggled(if completed {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .track_focus(&self.focus)
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .on_key_down(move |event, window, cx| {
+                let target = match event.keystroke.key.as_str() {
+                    "up" => &previous,
+                    "down" => &next,
+                    _ => return,
+                };
+                if let Some(target) = target {
+                    target.focus(window, cx);
+                }
+                cx.stop_propagation();
+            })
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                })
+            })
+            .relative()
+            .w_full()
+            .min_w_0()
+            .justify_start()
+            .items_start()
+            .gap(px(16.))
+            .px(px(12.))
+            .py(px(14.))
+            .cursor_pointer()
+            .text_color(ink)
+            .when(inverted, |this| this.bg(fill))
+            .child(mark)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(15.))
+                    .line_height(relative(1.4))
+                    .map(|this| {
+                        if completed {
+                            this.text_color(soft).line_through()
+                        } else {
+                            this.font_weight(FontWeight::SEMIBOLD)
+                        }
+                    })
+                    .child(self.shown),
+            )
+            .when(focused, |this| this.child(focus_line(Line::Inside(paper))))
+    }
+}
+
+/// The heading of a part of a list that can be opened and closed, with how much is in it.
+#[derive(IntoElement)]
+pub struct Disclosure {
+    id: ElementId,
+    name: SharedString,
+    label: SharedString,
+    count: usize,
+    open: bool,
+    on_press: Option<OnPress>,
+}
+
+impl Disclosure {
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        count: usize,
+        open: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            label: label.into(),
+            count,
+            open,
+            on_press: None,
+        }
+    }
+
+    pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
+        self
+    }
+}
+
+impl RenderOnce for Disclosure {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let handle = focus_handle(&self.id, window, cx);
+        let focused = focus_visible(&handle, window);
+        let ink = color(p.ink);
+        let hover = color(p.rule_faint);
+        let on_press = self.on_press;
+        let chevron = if self.open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+
+        Pressable::new(self.id)
+            .accessibility_label(self.name)
+            .aria_expanded(self.open)
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(px(44.))
+            .justify_start()
+            .gap(px(10.))
+            .px(px(12.))
+            .border_t_1()
+            .border_b_1()
+            .border_color(color(p.rule))
+            .cursor_pointer()
+            .text_color(ink)
+            .hover(|style| style.bg(hover))
+            .child(Icon::new(chevron).size(px(14.)).flex_none())
+            .child(title(15.).child(self.label))
+            .child(label_text(p).child(self.count.to_string()))
+            .when(focused, |this| this.child(focus_line(Line::Inside(ink))))
     }
 }
 

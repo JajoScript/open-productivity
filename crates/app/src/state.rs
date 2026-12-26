@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
     ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Device, Language,
-    MotionPreference, Preferences, RecentWorkspace, ThemePreference, Version, Weekday, Workspace,
-    WorkspaceError, first_weekday, set_first_weekday, this_device,
+    MotionPreference, Preferences, RecentWorkspace, Task, TaskError, TaskId, ThemePreference,
+    Version, Weekday, Workspace, WorkspaceError, first_weekday, set_first_weekday, this_device,
 };
 
 use crate::clock::{Moment, Stamp};
@@ -111,6 +111,8 @@ pub enum Cause {
     LastWorkspaceNotSaved(String),
     SettingNotSaved(String),
     FirstWeekdayNotSaved(String),
+    TaskNotSaved(String),
+    TasksNotRead(String),
     /// Another computer's changes were loaded when the workspace was opened.
     Loaded {
         device: String,
@@ -165,6 +167,7 @@ impl Cause {
             Cause::LastWorkspaceNotSaved(_)
                 | Cause::SettingNotSaved(_)
                 | Cause::FirstWeekdayNotSaved(_)
+                | Cause::TaskNotSaved(_)
         )
     }
 }
@@ -333,6 +336,7 @@ pub enum Screen {
 pub enum Section {
     #[default]
     Home,
+    Tasks,
     Settings,
 }
 
@@ -347,6 +351,8 @@ pub struct Session {
     pub section: Section,
     // Open while the workspace is; holds its per-workspace settings.
     database: Option<Database>,
+    /// The tasks of the open workspace, as read when they were last shown or changed.
+    tasks: Vec<Task>,
     opening: Option<Opening>,
     next_token: u64,
     last_tried: bool,
@@ -436,6 +442,67 @@ impl Session {
 
     pub fn go_to(&mut self, section: Section) {
         self.section = section;
+        if section == Section::Tasks {
+            self.read_tasks();
+        }
+    }
+
+    /// Pending first, then completed, each in the order they were written.
+    pub fn tasks(&self) -> &[Task] {
+        &self.tasks
+    }
+
+    /// `true` if the task was added. A title with nothing but spaces is not one, and is
+    /// not an error.
+    pub fn add_task(&mut self, title: &str) -> bool {
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        match db.add_task(title) {
+            Ok(_) => {
+                self.task_saved();
+                true
+            }
+            Err(TaskError::EmptyTitle) => false,
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
+        }
+    }
+
+    pub fn set_task_completed(&mut self, id: &TaskId, completed: bool) {
+        let Some(db) = &mut self.database else { return };
+        match db.set_task_completed(id, completed) {
+            Ok(()) => self.task_saved(),
+            Err(e) => self.task_failed(&e),
+        }
+    }
+
+    fn task_saved(&mut self) {
+        self.clear_save_failure();
+        self.dirty = true;
+        self.read_tasks();
+    }
+
+    fn task_failed(&mut self, error: &TaskError) {
+        self.show(Notice::warning(Cause::TaskNotSaved(error.to_string())));
+        self.read_tasks();
+    }
+
+    fn read_tasks(&mut self) {
+        let Some(db) = &self.database else { return };
+        match db.tasks() {
+            Ok(tasks) => {
+                self.tasks = tasks;
+                self.notices
+                    .retain(|n| !matches!(n.cause, Cause::TasksNotRead(_)));
+            }
+            Err(e) => {
+                self.tasks.clear();
+                self.show(Notice::warning(Cause::TasksNotRead(e.to_string())));
+            }
+        }
     }
 
     pub fn notices(&self) -> &[Notice] {
@@ -515,6 +582,7 @@ impl Session {
             notices: Vec::new(),
             section: Section::Home,
             database: None,
+            tasks: Vec::new(),
             opening: None,
             next_token: 0,
             last_tried: false,

@@ -10,10 +10,11 @@ mod panel;
 mod parts;
 mod settings;
 mod sidebar;
+mod tasks;
 mod welcome;
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -30,7 +31,7 @@ use gpui_kit::{
     div, px,
 };
 
-use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
+use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
 
 use self::background::Work;
 use self::cell_field::{CellField, DEFAULT_FPS, Tones};
@@ -98,6 +99,17 @@ pub struct AppView {
     /// The typed path was used and the workspace it named is open: the field is emptied
     /// on the next frame, which has the window.
     clear_path: bool,
+    /// The field where a task is written.
+    task_input: Entity<InputState>,
+    /// Another workspace is open: what was typed for the one before is dropped.
+    clear_task: bool,
+    task_scroll: ScrollHandle,
+    /// The focus handle of each task's row, kept while the task is there.
+    task_focus: HashMap<TaskId, FocusHandle>,
+    /// The place of a row just added, to be scrolled into view when it is drawn.
+    task_reveal: Option<usize>,
+    /// Whether the completed tasks are shown. Not saved.
+    completed_open: bool,
     work: Work,
     /// Where the list of versions of a conflict is scrolled to.
     versions_scroll: ScrollHandle,
@@ -125,6 +137,7 @@ pub struct AppView {
     axis: Entity<Panel<home::AxisProps>>,
     logo: Entity<Panel<welcome::LogoProps>>,
     _subscription: Subscription,
+    _task_entry: Subscription,
     _appearance: Subscription,
     _activation: Subscription,
     _clock: Task<()>,
@@ -162,6 +175,13 @@ impl AppView {
         let subscription = cx.subscribe_in(&path_input, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.submit_typed(window, cx);
+            }
+        });
+        let task_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(text::add_task(language)));
+        let task_entry = cx.subscribe_in(&task_input, window, |this, _, event, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.add_task(window, cx);
             }
         });
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
@@ -278,6 +298,12 @@ impl AppView {
             recent_checks: Vec::new(),
             picking: false,
             clear_path: false,
+            task_input,
+            clear_task: false,
+            task_scroll: ScrollHandle::default(),
+            task_focus: HashMap::new(),
+            task_reveal: None,
+            completed_open: false,
             work,
             versions_scroll: ScrollHandle::default(),
             welcome_scroll: ScrollHandle::default(),
@@ -296,6 +322,7 @@ impl AppView {
             axis,
             logo,
             _subscription: subscription,
+            _task_entry: task_entry,
             _appearance: appearance,
             _activation: activation,
             _clock: ticker,
@@ -545,6 +572,9 @@ impl AppView {
             if self.manual.take().is_some() {
                 self.clear_path = true;
             }
+            self.clear_task = true;
+            self.completed_open = false;
+            self.task_scroll.set_offset(Point::default());
             // Data that is in no copy yet goes out at once.
             self.publish_now(cx);
         }
@@ -752,6 +782,9 @@ impl AppView {
         self.path_input.update(cx, |input, cx| {
             input.set_placeholder(text::path_placeholder(language), window, cx)
         });
+        self.task_input.update(cx, |input, cx| {
+            input.set_placeholder(text::add_task(language), window, cx)
+        });
         cx.notify();
     }
 
@@ -805,6 +838,11 @@ impl Render for AppView {
         if self.clear_path {
             self.clear_path = false;
             self.path_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if self.clear_task {
+            self.clear_task = false;
+            self.task_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
         let l = self.session.language();
@@ -878,6 +916,10 @@ impl Render for AppView {
                                 )
                             });
                             self.home_screen(w, h, &name, &root, window, cx)
+                        }
+                        Section::Tasks => {
+                            self.drive_field(None, window, cx);
+                            self.tasks_screen(w, window, cx)
                         }
                         Section::Settings => {
                             self.drive_field(None, window, cx);
@@ -1390,7 +1432,7 @@ mod nav_tests {
     }
 
     #[gpui_kit::test]
-    fn the_sidebar_lists_the_workspace_home_and_settings_only(cx: &mut TestAppContext) {
+    fn the_sidebar_lists_the_workspace_home_tasks_and_settings_only(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (handle, _view) = open_in_workspace(cx, &tmp);
         cx.update_window(handle.into(), |_, window, cx| {
@@ -1398,10 +1440,11 @@ mod nav_tests {
             assert_eq!(window.find("workspace-name").label().unwrap(), "Mine");
             assert_eq!(
                 window.find_all_by_role(Role::TreeItem).len(),
-                2,
+                3,
                 "no modules that do not exist yet"
             );
             assert_eq!(window.find_by_label("Inicio").selected(), Some(true));
+            assert_eq!(window.find_by_label("Tareas").selected(), Some(false));
             assert_eq!(
                 window.find_by_label("Configuración").selected(),
                 Some(false)
@@ -1675,6 +1718,10 @@ mod nav_tests {
             assert_eq!(window.find_by_label("Configuración").selected(), Some(true));
             window.press("shift-tab", cx);
             window.press("enter", cx);
+            assert!(window.try_find("tasks").is_some());
+            window.press("shift-tab", cx);
+            window.press("enter", cx);
+            assert!(window.try_find("tasks").is_none());
             assert!(!settings_open(window));
             // The toggle button, with Enter and with Space.
             tab_to(window, "collapse", cx);
