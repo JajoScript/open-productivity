@@ -102,13 +102,26 @@ pub fn recent_count(count: usize) -> String {
     }
 }
 
+/// The shortcut of the row at `index`, as drawn and as said.
+pub fn recent_shortcut(index: usize) -> String {
+    format!("Ctrl+{}", index + 1)
+}
+
+/// What is said of a workspace whose folder is not there.
+pub fn folder_missing(l: Language) -> &'static str {
+    pick(l, "No se encuentra la carpeta", "Folder not found")
+}
+
 /// What a screen reader says for a row of the list: the whole path, even when it is drawn
-/// shortened.
-pub fn recent_open(l: Language, name: &str, path: &str) -> String {
-    match l {
-        Language::Es => format!("Abrir {name}, {path}"),
-        Language::En => format!("Open {name}, {path}"),
-    }
+/// shortened, that the folder is gone if it is, and the shortcut.
+pub fn recent_open(l: Language, name: &str, path: &str, missing: bool, index: usize) -> String {
+    let open = pick(l, "Abrir", "Open");
+    let gone = if missing {
+        format!(", {}", folder_missing(l))
+    } else {
+        String::new()
+    };
+    format!("{open} {name}, {path}{gone}, {}", recent_shortcut(index))
 }
 
 /// The button next to each row. The name tells which one it is.
@@ -628,8 +641,10 @@ mod tests {
     fn the_recent_list_is_written_in_both_languages() {
         for l in Language::ALL {
             assert!(!recent_title(l).is_empty() && !recent_list(l).is_empty());
-            assert!(recent_open(l, "Mine", "/a/b").contains("Mine"));
-            assert!(recent_open(l, "Mine", "/a/b").contains("/a/b"));
+            let said = recent_open(l, "Mine", "/a/b", false, 1);
+            assert!(said.contains("Mine") && said.contains("/a/b") && said.ends_with("Ctrl+2"));
+            assert!(!said.contains(folder_missing(l)));
+            assert!(recent_open(l, "Mine", "/a/b", true, 0).contains(folder_missing(l)));
             assert!(recent_forget(l, "Mine").contains("Mine"));
         }
         assert_ne!(

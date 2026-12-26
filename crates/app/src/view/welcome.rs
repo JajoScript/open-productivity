@@ -497,6 +497,7 @@ impl AppView {
             .enumerate()
             .map(|(index, entry)| {
                 let path = entry.path.display().to_string();
+                let missing = self.recent_missing.contains(&entry.path);
                 let (open, forget) = (cx.weak_entity(), cx.weak_entity());
                 let focus = focus_to
                     .as_ref()
@@ -522,11 +523,13 @@ impl AppView {
                     .child(
                         RecentRow::new(
                             index,
-                            text::recent_open(l, &entry.name, &path),
+                            text::recent_open(l, &entry.name, &path, missing, index),
                             breakable_name(&entry.name),
                             split_path(&path),
                             path,
+                            text::recent_shortcut(index),
                         )
+                        .missing(missing.then(|| text::folder_missing(l)))
                         .autofocus(focus)
                         .on_press(move |_, cx| {
                             open.update(cx, |this, cx| this.open_recent(index, cx)).ok();

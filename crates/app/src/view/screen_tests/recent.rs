@@ -71,6 +71,9 @@ fn name_of(i: usize) -> ElementId {
 fn path_of(i: usize) -> ElementId {
     ("recent-path", i).into()
 }
+fn missing_of(i: usize) -> ElementId {
+    ("recent-missing", i).into()
+}
 fn head_of(i: usize) -> ElementId {
     ("recent-path-head", i).into()
 }
@@ -179,7 +182,10 @@ fn each_row_has_the_name_the_whole_path_and_a_button_to_take_it_off(cx: &mut Tes
             .enumerate()
         {
             let path = roots[root].display().to_string();
-            assert_eq!(app.label(row(index)), text::recent_open(l, name, &path));
+            assert_eq!(
+                app.label(row(index)),
+                text::recent_open(l, name, &path, false, index)
+            );
             assert_eq!(app.label(forget(index)), text::recent_forget(l, name));
         }
         app.cx.update(|window, _| {
@@ -214,8 +220,8 @@ fn a_screen_reader_is_given_every_row_and_every_button(cx: &mut TestAppContext) 
     assert_in_tree(
         &tree,
         &[
-            &text::recent_open(l, "Second", &path(1)),
-            &text::recent_open(l, "First", &path(0)),
+            &text::recent_open(l, "Second", &path(1), false, 0),
+            &text::recent_open(l, "First", &path(0), false, 1),
             &text::recent_forget(l, "Second"),
             &text::recent_forget(l, "First"),
             text::recent_list(l),
@@ -248,10 +254,17 @@ fn assert_list_fits(app: &mut Started, count: usize, window: (f32, f32), what: &
                 row.left() >= list.left() - px(1.) && forget.right() <= list.right() + px(1.),
                 "{what}: row {index} {row:?} {forget:?} out of {list:?}"
             );
-            let (name, path) = (
-                win.find(name_of(index)).bounds(),
-                win.find(path_of(index)).bounds(),
-            );
+            let name = win.find(name_of(index)).bounds();
+            // A folder that is gone says so where the path would be.
+            if win.try_find(path_of(index)).is_none() {
+                let gone = win.find(missing_of(index)).bounds();
+                assert!(
+                    gone.right() <= row.right() + px(1.) && name.bottom() <= gone.top() + px(1.),
+                    "{what}: {gone:?} {row:?}"
+                );
+                continue;
+            }
+            let path = win.find(path_of(index)).bounds();
             let tail = win.find(tail_of(index)).bounds();
             for part in [name, path, tail] {
                 assert!(
@@ -297,7 +310,7 @@ fn the_list_fits_at_the_three_sizes_in_both_languages_with_one_and_five_rows(
 }
 
 #[gpui_kit::test]
-fn a_long_path_loses_its_middle_and_keeps_its_end_and_says_all_of_it(cx: &mut TestAppContext) {
+fn a_long_path_is_cut_before_its_last_folder_and_says_all_of_it(cx: &mut TestAppContext) {
     for window in [BIG, SMALL] {
         let tmp = tempfile::tempdir().unwrap();
         let (mut app, roots) = on_welcome(cx, &tmp, "es", window, 1, true, &Spy::default());
@@ -747,4 +760,153 @@ fn the_keyboard_scrolls_the_page_to_every_row_and_button_it_reaches(cx: &mut Tes
             "{window:?}: {b:?}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// The numbered rows
+
+/// Whether the fill of the row is painted: a quad of `fill` over the whole of `id`.
+fn filled(app: &mut Started, id: ElementId, fill: u32) -> bool {
+    app.cx.update(|win, _| {
+        let row = win.find(id).bounds();
+        let scale = win.scale_factor();
+        win.painted_quads().iter().any(|quad| {
+            quad.background == theme::color(fill).into()
+                && (quad.bounds.size.width.0 - f32::from(row.size.width) * scale).abs() < 1.
+                && (quad.bounds.origin.y.0 - f32::from(row.top()) * scale).abs() < 1.
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn a_row_is_inverted_with_the_focus_and_under_the_cursor(cx: &mut TestAppContext) {
+    for (preference, palette) in [
+        (ThemePreference::Light, theme::LIGHT),
+        (ThemePreference::Dark, theme::DARK),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, _) = on_welcome(cx, &tmp, "es", BIG, 3, false, &Spy::default());
+        app.cx.update(|window, cx| {
+            app.view
+                .update(cx, |v, cx| v.set_theme(preference, window, cx));
+        });
+        app.frame();
+        assert!(!filled(&mut app, row(0), palette.ink), "{preference:?}");
+
+        tab_to(&mut app, row(0));
+        app.frame();
+        assert!(filled(&mut app, row(0), palette.ink), "{preference:?}");
+        assert!(!filled(&mut app, row(1), palette.ink), "{preference:?}");
+
+        app.cx.update(|win, cx| win.hover(row(1), cx));
+        app.cx.run_until_parked();
+        app.frame();
+        assert!(filled(&mut app, row(1), palette.ink), "{preference:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn each_row_has_its_number_and_its_shortcut_at_the_two_ends(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, _) = on_welcome(cx, &tmp, "es", BIG, 5, false, &Spy::default());
+    app.cx.update(|win, _| {
+        for index in 0..5 {
+            let row = win.find(row(index)).bounds();
+            let number = win.find(("recent-number", index)).bounds();
+            let name = win.find(name_of(index)).bounds();
+            let key = win.find(("recent-key", index)).bounds();
+            assert!(number.left() >= row.left() && number.right() <= name.left());
+            assert!(name.right() <= key.left() && key.right() <= row.right());
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn ctrl_and_a_number_opens_the_workspace_of_that_row(cx: &mut TestAppContext) {
+    for (index, name) in ["Fifth", "Fourth", "Third", "Second", "First"]
+        .iter()
+        .enumerate()
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, _) = on_welcome(cx, &tmp, "es", BIG, 5, false, &Spy::default());
+        app.press(&format!("ctrl-{}", index + 1));
+        app.cx.run_until_parked();
+        app.frame();
+        assert_eq!(open_name(&mut app), *name);
+    }
+}
+
+#[gpui_kit::test]
+fn a_number_without_a_row_does_nothing_and_neither_do_they_away_from_the_welcome(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, _) = on_welcome(cx, &tmp, "es", BIG, 2, false, &Spy::default());
+    app.press("ctrl-3");
+    app.cx.run_until_parked();
+    app.frame();
+    assert!(app.on_welcome());
+    assert!(!app.present("notice"));
+
+    app.press("ctrl-1");
+    app.cx.run_until_parked();
+    app.frame();
+    assert_eq!(open_name(&mut app), "Second");
+    app.press("ctrl-2");
+    app.cx.run_until_parked();
+    app.frame();
+    assert_eq!(open_name(&mut app), "Second");
+}
+
+#[gpui_kit::test]
+fn a_folder_that_is_gone_is_said_once_it_was_looked_for(cx: &mut TestAppContext) {
+    for (locale, l) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, roots) = on_welcome(cx, &tmp, locale, BIG, 2, false, &Spy::default());
+        fs::remove_dir_all(&roots[0]).unwrap();
+        app.click(row(0));
+        app.cx.run_until_parked();
+        leave(&mut app);
+        // Back on the welcome: the path is drawn while nobody has answered yet.
+        app.view.update(app.cx, |v, cx| {
+            v.forget_recent_checks();
+            cx.notify();
+        });
+        app.cx.update(|win, cx| win.draw(cx).clear(cx));
+        assert!(app.present(path_of(1)), "{locale}");
+        app.cx.run_until_parked();
+        app.frame();
+        assert!(!app.present(path_of(1)), "{locale}");
+        assert!(app.present(missing_of(1)), "{locale}");
+        assert!(app.present(path_of(0)), "{locale}");
+        let path = roots[0].display().to_string();
+        assert_eq!(
+            app.label(row(1)),
+            text::recent_open(l, "First", &path, true, 1)
+        );
+        assert_list_fits(&mut app, 2, BIG, "gone");
+
+        app.click(forget(1));
+        app.frame();
+        assert_eq!(listed(&mut app), ["Second"], "{locale}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_shortcut_of_a_folder_that_is_gone_warns_as_the_click_does(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, roots) = on_welcome(cx, &tmp, "es", BIG, 2, false, &Spy::default());
+    fs::remove_dir_all(&roots[0]).unwrap();
+    app.press("ctrl-2");
+    app.cx.run_until_parked();
+    app.frame();
+    app.cx.run_until_parked();
+    app.frame();
+    assert!(app.on_welcome());
+    assert!(
+        app.label("notice")
+            .contains(&roots[0].display().to_string())
+    );
+    assert!(app.present(missing_of(1)));
+    assert_eq!(listed(&mut app), ["Second", "First"]);
 }

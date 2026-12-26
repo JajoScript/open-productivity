@@ -158,7 +158,7 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
 }
 
 /// Height of a row of the recent workspaces with a one-line name, its line included.
-pub const RECENT_ROW: f32 = 67.;
+pub const RECENT_ROW: f32 = 70.;
 /// Height of the title over the list.
 const RECENT_HEAD: f32 = 21.;
 /// Characters of the sentence over the actions, in the longer of its translations.

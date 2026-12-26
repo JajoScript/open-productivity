@@ -13,7 +13,8 @@ mod sidebar;
 mod welcome;
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -24,8 +25,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, ElementId, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels, Point,
-    ScrollHandle, StyleRefinement, Subscription, Task, Window, WindowAppearance, actions, div, px,
+    Action, App, Context, ElementId, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels,
+    Point, ScrollHandle, StyleRefinement, Subscription, Task, Window, WindowAppearance, actions,
+    div, px,
 };
 
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
@@ -51,12 +53,26 @@ const CLOSE_POLL: Duration = Duration::from_millis(50);
 
 actions!(open_productivity, [ToggleSidebar, OpenSettings]);
 
+/// Opens the recent workspace at this row of the welcome.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = open_productivity, no_json)]
+struct OpenRecent(usize);
+
+/// As many shortcuts as recent workspaces are kept.
+const RECENT_SHORTCUTS: [&str; 5] = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5"];
+
 /// Key bindings that work wherever the focus is. Call once per application.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
     ]);
+    cx.bind_keys(
+        RECENT_SHORTCUTS
+            .iter()
+            .enumerate()
+            .map(|(index, key)| KeyBinding::new(key, OpenRecent(index), None)),
+    );
 }
 
 /// Where the time comes from. The application reads the machine's clock; tests give their own.
@@ -72,6 +88,11 @@ pub struct AppView {
     /// Where the focus goes the next time the welcome is drawn, after a workspace was taken
     /// off the list of recent ones: it had the focus and it is gone.
     focus_after_forget: Cell<Option<ElementId>>,
+    /// The recent workspaces whose folder was found to be gone.
+    recent_missing: HashSet<PathBuf>,
+    /// The list that was last looked for on disk, while the welcome stays.
+    recent_checked: Option<Vec<PathBuf>>,
+    recent_checks: Vec<Task<()>>,
     /// The system dialog for choosing a folder is open: a second one must not open.
     picking: bool,
     /// The typed path was used and the workspace it named is open: the field is emptied
@@ -154,6 +175,13 @@ impl AppView {
             let view = view.clone();
             move |_: &ToggleSidebar, cx| {
                 view.update(cx, |this, cx| this.toggle_sidebar(cx)).ok();
+            }
+        });
+        App::on_action(cx, {
+            let view = view.clone();
+            move |action: &OpenRecent, cx| {
+                view.update(cx, |this, cx| this.open_recent_shortcut(action.0, cx))
+                    .ok();
             }
         });
         App::on_action(cx, {
@@ -245,6 +273,9 @@ impl AppView {
             path_input,
             focus_pending: false,
             focus_after_forget: Cell::new(None),
+            recent_missing: HashSet::new(),
+            recent_checked: None,
+            recent_checks: Vec::new(),
             picking: false,
             clear_path: false,
             work,
@@ -382,6 +413,60 @@ impl AppView {
         }
     }
 
+    /// The shortcuts work only while the list is on screen.
+    fn open_recent_shortcut(&mut self, index: usize, cx: &mut Context<Self>) {
+        if matches!(self.session.screen, Screen::Welcome) && self.session.opening().is_none() {
+            self.open_recent(index, cx);
+        }
+    }
+
+    /// Looks for the folders of the list, once for each list the welcome shows. Away from the
+    /// interface thread: one of them may be on a slow network drive.
+    fn check_recent(&mut self, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = self
+            .session
+            .recent_workspaces()
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        if self.recent_checked.as_ref() == Some(&paths) {
+            return;
+        }
+        // One task each, so a slow folder does not hold back what is known of the others.
+        self.recent_checks = paths
+            .iter()
+            .map(|path| {
+                let path = path.clone();
+                cx.spawn(async move |this, cx| {
+                    let looked = path.clone();
+                    let gone = cx
+                        .background_executor()
+                        .spawn(async move { folder_is_gone(&looked) })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        let changed = if gone {
+                            this.recent_missing.insert(path)
+                        } else {
+                            this.recent_missing.remove(&path)
+                        };
+                        if changed {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+            })
+            .collect();
+        self.recent_checked = Some(paths);
+    }
+
+    /// Away from the welcome nothing is kept: it looks again when it comes back.
+    fn forget_recent_checks(&mut self) {
+        self.recent_checked = None;
+        self.recent_checks.clear();
+        self.recent_missing.clear();
+    }
+
     /// Takes row `index` off the list of recent ones; the folder is not touched. The focus
     /// goes to the row that takes its place, or the one before, or "Create workspace".
     pub fn forget_recent(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -445,6 +530,8 @@ impl AppView {
         if self.session.finish_open(token, opened, &now) {
             self.entered(cx);
         }
+        // An opening that failed may be how a folder turns out to be gone.
+        self.recent_checked = None;
         cx.notify();
     }
 
@@ -587,6 +674,15 @@ impl AppView {
     }
 }
 
+/// Only what is certainly not a folder: an error of another kind, as a drive that does not
+/// answer, says nothing about it.
+fn folder_is_gone(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(found) => !found.is_dir(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 fn locale(language: Language) -> &'static str {
     match language {
         Language::Es => "es",
@@ -716,6 +812,7 @@ impl Render for AppView {
         let (window_w, window_h) = inner_size(window);
         // The welcome starts at its top each time it comes back.
         if !matches!(self.session.screen, Screen::Welcome) {
+            self.forget_recent_checks();
             for scroll in [&self.welcome_scroll, &self.recent_scroll] {
                 if scroll.offset() != Point::default() {
                     scroll.set_offset(Point::default());
@@ -734,6 +831,7 @@ impl Render for AppView {
                     parts::fill_space(self.conflict_screen(w, h, window, cx)).into_any_element()
                 }
                 Screen::Welcome => {
+                    self.check_recent(cx);
                     let h = (window_h - layout::TITLE_BAR).max(0.);
                     let props = welcome::logo_props(
                         l,
