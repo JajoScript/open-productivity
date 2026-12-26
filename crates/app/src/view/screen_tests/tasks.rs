@@ -3,7 +3,7 @@
 //! The inbox of the tasks: writing them, completing them and taking it back, with the pointer
 //! and the keyboard, what the list shows, and that they are still there and go to the folder.
 
-use gpui_kit::Role;
+use gpui_kit::{ClipboardItem, Role};
 use open_productivity_core::TaskId;
 
 use super::sync::{SECOND, Spy, launch};
@@ -393,6 +393,22 @@ fn completing_and_taking_back_are_published_on_their_own(cx: &mut TestAppContext
             click(&mut app, "tasks-completed-toggle");
         }
     }
+}
+
+#[gpui_kit::test]
+fn a_pasted_text_of_several_lines_is_saved_in_one_with_its_words_apart(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    click(&mut app, "task-new");
+    app.cx.update(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            "comprar pan\nllamar\r\nfin".into(),
+        ));
+    });
+    key(&mut app, "secondary-v");
+    assert_eq!(value(&mut app), "comprar pan llamar fin");
+    key(&mut app, "enter");
+    assert_eq!(titles(&mut app, false), ["comprar pan llamar fin"]);
 }
 
 #[gpui_kit::test]

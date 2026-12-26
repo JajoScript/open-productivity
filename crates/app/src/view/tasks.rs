@@ -5,13 +5,13 @@
 
 use gpui_kit::component::{
     Icon, IconName, StyledExt as _,
-    input::Input,
+    input::{Input, InputState},
     scroll::{Scrollbar, ScrollbarAxis},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, ElementId, FocusHandle, Role, TestSupportExt as _, Window, canvas,
-    div, px, relative,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Role,
+    TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
 use open_productivity_core::{Task, TaskId};
@@ -175,7 +175,8 @@ impl AppView {
                             Input::new(&self.task_input)
                                 .id("task-new")
                                 .aria_label(text::add_task(l))
-                                .appearance(false),
+                                .appearance(false)
+                                .on_paste(paste_in_one_line(self.task_input.clone())),
                         ),
                     )
                     .when(lay.hint, |this| {
@@ -394,4 +395,53 @@ fn no_tasks(l: open_productivity_core::Language, p: Palette, lay: &layout::Tasks
                         .child(text::no_tasks_body(l)),
                 ),
         )
+}
+
+/// The field takes a single line and the library drops the breaks, which would join the
+/// words around them: a pasted text with any of them is put in one line first.
+fn paste_in_one_line(
+    input: Entity<InputState>,
+) -> impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool {
+    move |clipboard, window, cx| {
+        let Some(pasted) = clipboard.text().filter(|text| text.contains(BREAKS)) else {
+            return false;
+        };
+        input.update(cx, |input, cx| input.replace(one_line(&pasted), window, cx));
+        true
+    }
+}
+
+const BREAKS: [char; 3] = ['\n', '\r', '\t'];
+
+/// Each run of line breaks, returns and tabs becomes one space.
+fn one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    let mut broken = false;
+    for c in text.chars() {
+        if !BREAKS.contains(&c) {
+            line.push(c);
+        } else if !broken {
+            line.push(' ');
+        }
+        broken = BREAKS.contains(&c);
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_line;
+
+    #[test]
+    fn each_run_of_breaks_and_tabs_becomes_one_space() {
+        for (text, line) in [
+            ("comprar pan\nllamar\r\nfin", "comprar pan llamar fin"),
+            ("a\t\tb\r\r\n\n\tc", "a b c"),
+            ("\na\n", " a "),
+            ("a  b", "a  b"),
+            ("", ""),
+        ] {
+            assert_eq!(one_line(text), line, "{text:?}");
+        }
+    }
 }
