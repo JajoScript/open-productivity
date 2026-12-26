@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use uuid::Uuid;
 
 use crate::device::Device;
-use crate::task::{self, Task, TaskError, TaskId};
+use crate::task::{self, Task, TaskChange, TaskError, TaskId};
 use crate::workspace::Workspace;
 
 mod arrival;
@@ -31,10 +31,11 @@ pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version}
 pub use publish::publish;
 
 /// Migration N is at index N-1 and sets `user_version` to N.
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     include_str!("../migrations/0001_setting.sql"),
     include_str!("../migrations/0002_sync.sql"),
     include_str!("../migrations/0003_task.sql"),
+    include_str!("../migrations/0004_task_detail.sql"),
 ];
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
@@ -241,6 +242,45 @@ impl Database {
             Ok(true)
         })?;
         if found {
+            Ok(())
+        } else {
+            Err(TaskError::NotFound)
+        }
+    }
+
+    /// One change; saving what is already there is not a change. Empty title: `EmptyTitle`.
+    pub fn update_task(&mut self, id: &TaskId, change: TaskChange) -> Result<Task, TaskError> {
+        let change = match change {
+            TaskChange::Title(title) => match title.trim() {
+                "" => return Err(TaskError::EmptyTitle),
+                title => TaskChange::Title(title.to_string()),
+            },
+            other => other,
+        };
+        let mut saved = None;
+        self.apply(|tx| {
+            let Some(current) = task::find(tx, id)? else {
+                return Ok(false);
+            };
+            let new = task::changed(&current, change);
+            let differs = new != current;
+            if differs {
+                task::write_detail(tx, &new)?;
+            }
+            saved = Some(new);
+            Ok(differs)
+        })?;
+        saved.ok_or(TaskError::NotFound)
+    }
+
+    /// Sets `deleted_at`; it no longer appears in `tasks`.
+    pub fn delete_task(&mut self, id: &TaskId) -> Result<(), TaskError> {
+        let mut deleted = false;
+        self.apply(|tx| {
+            deleted = task::mark_deleted(tx, id)?;
+            Ok(deleted)
+        })?;
+        if deleted {
             Ok(())
         } else {
             Err(TaskError::NotFound)
@@ -575,7 +615,7 @@ mod tests {
         assert!(!root.join("data/open-productivity.db").exists());
 
         let conn = &db.conn;
-        assert_eq!(user_version(conn).unwrap(), 3);
+        assert_eq!(user_version(conn).unwrap(), 4);
         let fk: bool = conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
@@ -633,7 +673,7 @@ mod tests {
 
         match Database::open(&data, &ws, &device("A")) {
             Err(DatabaseError::NewerSchema { found, supported }) => {
-                assert_eq!((found, supported), (99, 3));
+                assert_eq!((found, supported), (99, 4));
             }
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }
