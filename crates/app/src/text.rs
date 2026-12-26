@@ -3,6 +3,7 @@
 //! Every user-facing string, in both languages. Each function takes the language and
 //! must give both versions, so a missing translation does not compile.
 
+use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Language, Weekday};
 
 use crate::clock::Stamp;
@@ -385,6 +386,120 @@ pub fn weekday_short(l: Language, day: Weekday) -> &'static str {
     }
 }
 
+fn weekday_of(date: Date) -> Weekday {
+    Weekday::ALL[date.weekday().to_monday_zero_offset() as usize]
+}
+
+/// The day of the week and the date: "viernes 2027-01-01". Numbers are always `YYYY-MM-DD`.
+pub fn date_long(l: Language, date: Date) -> String {
+    let day = weekday_name(l, weekday_of(date));
+    match l {
+        Language::Es => format!("{} {date}", day.to_lowercase()),
+        Language::En => format!("{day} {date}"),
+    }
+}
+
+/// 24 hours in Spanish, 12 in English.
+pub fn time_of_day(l: Language, time: Time) -> String {
+    let (hour, minute) = (time.hour(), time.minute());
+    match l {
+        Language::Es => format!("{hour:02}:{minute:02}"),
+        Language::En => {
+            let half = if hour < 12 { "AM" } else { "PM" };
+            let hour = (hour + 11) % 12 + 1;
+            format!("{hour}:{minute:02} {half}")
+        }
+    }
+}
+
+/// When a task is due, as a row of a list says it: "hoy", "mañana" or "vie 2027-01-01",
+/// with the time after it if there is one.
+// The rows of the list do not show it yet.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn due_short(l: Language, date: Date, time: Option<Time>, today: Date) -> String {
+    let day = if date == today {
+        self::today(l).to_string()
+    } else if today.tomorrow().is_ok_and(|next| next == date) {
+        tomorrow(l).to_lowercase()
+    } else {
+        format!("{} {date}", weekday_short(l, weekday_of(date)))
+    };
+    match time {
+        Some(time) => format!("{day} · {}", time_of_day(l, time)),
+        None => day,
+    }
+}
+
+pub fn date_label(l: Language) -> &'static str {
+    pick(l, "Fecha", "Date")
+}
+
+pub fn time_label(l: Language) -> &'static str {
+    pick(l, "Hora", "Time")
+}
+
+pub fn no_date(l: Language) -> &'static str {
+    pick(l, "Sin fecha", "No date")
+}
+
+pub fn no_time(l: Language) -> &'static str {
+    pick(l, "Sin hora", "No time")
+}
+
+pub fn date_not_understood(l: Language) -> &'static str {
+    pick(l, "No se entiende la fecha", "Date not understood")
+}
+
+pub fn time_not_understood(l: Language) -> &'static str {
+    pick(l, "No se entiende la hora", "Time not understood")
+}
+
+/// The shortcuts of the calendar.
+pub fn today_shortcut(l: Language) -> &'static str {
+    pick(l, "Hoy", "Today")
+}
+
+pub fn tomorrow(l: Language) -> &'static str {
+    pick(l, "Mañana", "Tomorrow")
+}
+
+pub fn open_calendar(l: Language) -> &'static str {
+    pick(l, "Abrir el calendario", "Open the calendar")
+}
+
+pub fn choose_date(l: Language) -> &'static str {
+    pick(l, "Elegir fecha", "Choose date")
+}
+
+pub fn previous_month(l: Language) -> &'static str {
+    pick(l, "Mes anterior", "Previous month")
+}
+
+pub fn next_month(l: Language) -> &'static str {
+    pick(l, "Mes siguiente", "Next month")
+}
+
+pub fn month_title(l: Language, date: Date) -> String {
+    format!(
+        "{} {}",
+        month_name(l, date.month().unsigned_abs()),
+        date.year()
+    )
+}
+
+/// What a screen reader says for a day of the calendar.
+pub fn calendar_day(l: Language, date: Date, today: bool, chosen: bool) -> String {
+    let mut said = date_long(l, date);
+    if today {
+        said.push_str(", ");
+        said.push_str(self::today(l));
+    }
+    if chosen {
+        said.push_str(pick(l, ", elegido", ", chosen"));
+    }
+    said
+}
+
 /// A moment of the past, or a plain word if there is no date.
 pub fn stamp(l: Language, when: Option<Stamp>) -> String {
     when.map_or_else(
@@ -750,6 +865,50 @@ mod tests {
         }
         assert_eq!(weekday_name(Language::Es, Weekday::Wednesday), "Miércoles");
         assert_eq!(weekday_short(Language::En, Weekday::Wednesday), "Wed");
+    }
+
+    #[test]
+    fn a_due_date_is_written_short_for_a_row_in_both_languages() {
+        use open_productivity_core::dates::{Date, Time};
+        let today = Date::constant(2026, 12, 31);
+        let evening = Some(Time::constant(18, 0, 0, 0));
+        for (date, time, es, en) in [
+            (today, None, "hoy", "today"),
+            (today, evening, "hoy · 18:00", "today · 6:00 PM"),
+            (Date::constant(2027, 1, 1), None, "mañana", "tomorrow"),
+            (
+                Date::constant(2027, 1, 8),
+                None,
+                "vie 2027-01-08",
+                "Fri 2027-01-08",
+            ),
+            (
+                Date::constant(2026, 12, 30),
+                evening,
+                "mié 2026-12-30 · 18:00",
+                "Wed 2026-12-30 · 6:00 PM",
+            ),
+        ] {
+            assert_eq!(due_short(Language::Es, date, time, today), es);
+            assert_eq!(due_short(Language::En, date, time, today), en);
+        }
+        assert_eq!(date_long(Language::Es, today), "jueves 2026-12-31");
+        assert_eq!(date_long(Language::En, today), "Thursday 2026-12-31");
+    }
+
+    #[test]
+    fn the_time_is_24_hours_in_spanish_and_12_in_english() {
+        use open_productivity_core::dates::Time;
+        for (hour, minute, es, en) in [
+            (0, 0, "00:00", "12:00 AM"),
+            (9, 5, "09:05", "9:05 AM"),
+            (12, 0, "12:00", "12:00 PM"),
+            (21, 30, "21:30", "9:30 PM"),
+        ] {
+            let time = Time::constant(hour, minute, 0, 0);
+            assert_eq!(time_of_day(Language::Es, time), es);
+            assert_eq!(time_of_day(Language::En, time), en);
+        }
     }
 
     #[test]
