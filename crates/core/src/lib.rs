@@ -3,6 +3,7 @@
 //! Rules and data for Open Productivity. No UI dependencies: every path is a parameter.
 
 mod database;
+pub mod dates;
 mod device;
 mod fsutil;
 mod preferences;

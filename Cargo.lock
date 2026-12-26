@@ -5152,6 +5152,7 @@ dependencies = [
 name = "open-productivity-core"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.1",
  "rusqlite",
  "serde",
  "serde_json",
