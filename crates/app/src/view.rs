@@ -20,7 +20,7 @@ use std::time::Duration;
 use gpui_kit::component::{
     ActiveTheme as _, StyledExt as _,
     input::{InputEvent, InputState},
-    window_paddings,
+    window_corner_radii, window_paddings,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -829,9 +829,16 @@ impl Render for AppView {
             }
         };
 
+        // The library clips with a rectangle, so what touches a window corner rounds it itself.
+        let radii = window_corner_radii(window, cx);
         div()
             .size_full()
             .v_flex()
+            .overflow_hidden()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(parts::title_bar(cx, cx.weak_entity()))

@@ -14,6 +14,10 @@ use crate::fonts;
 const THEME_NAME_LIGHT: &str = "Open Productivity Light";
 const THEME_NAME_DARK: &str = "Open Productivity Dark";
 
+/// Same radius as the corners of a Windows 11 window. Only the window is round: controls and
+/// panels stay square. The library applies it only where the app draws its own frame.
+pub const WINDOW_RADIUS: usize = 8;
+
 /// The colors of the design for one mode. `signal` and `on_signal` are the same in both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
@@ -106,7 +110,7 @@ fn config(mode: ThemeMode, font_loaded: bool) -> ThemeConfig {
     }
     config.radius = Some(0);
     config.radius_lg = Some(0);
-    config.window_radius = Some(0);
+    config.window_radius = Some(WINDOW_RADIUS);
     config.shadow = Some(false);
     config.colors = colors(p, mode.is_dark());
     config
@@ -366,6 +370,7 @@ mod tests {
                 let theme = Theme::global(cx);
                 assert_eq!(theme.radius, gpui_kit::px(0.));
                 assert_eq!(theme.radius_lg, gpui_kit::px(0.));
+                assert_eq!(theme.window_radius, gpui_kit::px(8.));
                 assert!(!theme.shadow);
                 assert_eq!(theme.font_family, fonts::BODY);
                 assert_eq!(hex(theme.background), palette.paper);

@@ -1210,6 +1210,56 @@ fn the_welcome_fits_inside_the_frame_the_application_draws(cx: &mut TestAppConte
     });
 }
 
+/// The corners of the window: round where the application draws its frame, square where the
+/// window touches an edge it is docked to or the system draws the frame.
+#[gpui_kit::test]
+fn the_window_corners_are_round_unless_they_touch_a_docked_edge(cx: &mut TestAppContext) {
+    use gpui_kit::component::window_corner_radii;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = start(cx, &tmp, "es", None, window_size_of(BIG));
+    let window = app.cx.update(|win, _| win.window_handle());
+    let r = px(8.);
+    let corners = |app: &mut Started| {
+        app.frame();
+        app.cx.update(|win, cx| {
+            let c = window_corner_radii(win, cx);
+            [c.top_left, c.top_right, c.bottom_left, c.bottom_right]
+        })
+    };
+    // The system draws the frame: nothing to round.
+    assert_eq!(corners(&mut app), [px(0.); 4]);
+    for (tiling, expected) in [
+        (Tiling::default(), [r; 4]),
+        (Tiling::tiled(), [px(0.); 4]),
+        (
+            Tiling {
+                left: true,
+                ..Tiling::default()
+            },
+            [px(0.), r, px(0.), r],
+        ),
+        (
+            Tiling {
+                top: true,
+                ..Tiling::default()
+            },
+            [px(0.), px(0.), r, r],
+        ),
+        (
+            Tiling {
+                bottom: true,
+                right: true,
+                ..Tiling::default()
+            },
+            [r, px(0.), px(0.), px(0.)],
+        ),
+    ] {
+        app.cx
+            .simulate_window_decorations_change(window, Decorations::Client { tiling });
+        assert_eq!(corners(&mut app), expected, "{tiling:?}");
+    }
+}
+
 #[cfg(test)]
 mod choose;
 #[cfg(test)]
