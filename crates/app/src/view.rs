@@ -83,6 +83,8 @@ pub struct AppView {
     /// Where the welcome is scrolled to: its list of recent workspaces may reach below the
     /// window.
     welcome_scroll: ScrollHandle,
+    /// Where the list of recent workspaces is scrolled to, on its own.
+    recent_scroll: ScrollHandle,
     /// The opening in the background. Dropping it throws its result away.
     open_task: Option<Task<()>>,
     reveal_task: Option<Task<()>>,
@@ -207,6 +209,9 @@ impl AppView {
                     body_px: 0.,
                     pad_top: 0.,
                     pad_bottom: 0.,
+                    pad_left: 0.,
+                    pad_right: 0.,
+                    small: false,
                 },
                 view.clone(),
                 welcome::build_logo,
@@ -245,6 +250,7 @@ impl AppView {
             work,
             versions_scroll: ScrollHandle::default(),
             welcome_scroll: ScrollHandle::default(),
+            recent_scroll: ScrollHandle::default(),
             open_task: None,
             reveal_task: None,
             publishing: PublishQueue::default(),
@@ -709,10 +715,12 @@ impl Render for AppView {
         let p = theme::palette(cx);
         let (window_w, window_h) = inner_size(window);
         // The welcome starts at its top each time it comes back.
-        if !matches!(self.session.screen, Screen::Welcome)
-            && self.welcome_scroll.offset() != Point::default()
-        {
-            self.welcome_scroll.set_offset(Point::default());
+        if !matches!(self.session.screen, Screen::Welcome) {
+            for scroll in [&self.welcome_scroll, &self.recent_scroll] {
+                if scroll.offset() != Point::default() {
+                    scroll.set_offset(Point::default());
+                }
+            }
         }
 
         let body = if self.session.opening().is_some() {
@@ -726,31 +734,18 @@ impl Render for AppView {
                     parts::fill_space(self.conflict_screen(w, h, window, cx)).into_any_element()
                 }
                 Screen::Welcome => {
-                    let recent = !self.session.recent_workspaces().is_empty();
-                    let lay =
-                        layout::welcome(window_w, (window_h - layout::TITLE_BAR).max(0.), recent);
-                    self.logo.update(cx, |logo, cx| {
-                        logo.set(
-                            welcome::LogoProps {
-                                language: l,
-                                logo_h: lay.logo_h,
-                                wordmark_h: lay.wordmark_h,
-                                body_px: lay.body_px,
-                                pad_top: lay.pad_top,
-                                pad_bottom: lay.pad_bottom,
-                            },
-                            cx,
-                        )
-                    });
+                    let h = (window_h - layout::TITLE_BAR).max(0.);
+                    let props = welcome::logo_props(
+                        l,
+                        window_w,
+                        h,
+                        !self.session.recent_workspaces().is_empty(),
+                    );
+                    self.logo.update(cx, |logo, cx| logo.set(props, cx));
                     let dark = theme::is_dark(cx);
                     self.drive_field(Some(Field::Python { dark }), window, cx);
-                    parts::fill_space(self.welcome_screen(
-                        window_w,
-                        (window_h - layout::TITLE_BAR).max(0.),
-                        window,
-                        cx,
-                    ))
-                    .into_any_element()
+                    parts::fill_space(self.welcome_screen(window_w, h, window, cx))
+                        .into_any_element()
                 }
                 Screen::Workspace(ws) => {
                     let (name, root) = (ws.name.clone(), ws.root.clone());

@@ -85,16 +85,23 @@ fn leave(app: &mut Started) {
     app.frame();
 }
 
-fn row_ids(count: usize) -> Vec<ElementId> {
-    let mut ids = ids(&["create", "open"]);
-    if count > 0 {
-        ids.push("recent-title".into());
-    }
-    for index in 0..count {
-        ids.push(row(index));
-        ids.push(forget(index));
-    }
-    ids
+/// What is around the rows: the rows themselves may be cut by the list, which scrolls.
+const AROUND: [&str; 4] = ["create", "open", "recent-title", "recent-list"];
+
+/// Low and narrow windows, where everything goes one over the other, and the smallest one.
+const STACKED: [(f32, f32); 4] = [(600., 500.), (480., 800.), (1200., 520.), SMALL];
+
+/// Turns the wheel over `id`, downwards if `by` is negative.
+fn wheel(app: &mut Started, id: &'static str, by: f32) {
+    app.cx.update(|win, cx| {
+        win.scroll(id, ScrollDelta::Pixels(point(px(0.), px(by))), cx);
+    });
+    app.frame();
+}
+
+fn bounds(app: &mut Started, id: impl Into<ElementId>) -> Bounds<Pixels> {
+    let id = id.into();
+    app.cx.update(|win, _| win.find(id).bounds())
 }
 
 /// Scrolls the welcome with the wheel until `id` is on screen.
@@ -222,9 +229,13 @@ fn a_screen_reader_is_given_every_row_and_every_button(cx: &mut TestAppContext) 
 
 /// The row of every workspace is whole, its path ends in view and nothing is out of reach.
 fn assert_list_fits(app: &mut Started, count: usize, window: (f32, f32), what: &str) {
-    assert_laid_out(app, "welcome", &row_ids(count), window, what);
+    assert_laid_out(app, "welcome", &ids(&AROUND), window, what);
     app.cx.update(|win, _| {
-        let side = win.find("welcome-side").bounds();
+        let list = win.find("recent-list").bounds();
+        assert!(
+            win.find("recent-title").bounds().bottom() <= list.top(),
+            "{what}: the title is under the list"
+        );
         for index in 0..count {
             let row = win.find(row(index)).bounds();
             let forget = win.find(forget(index)).bounds();
@@ -234,8 +245,8 @@ fn assert_list_fits(app: &mut Started, count: usize, window: (f32, f32), what: &
                 "{what}: {row:?} {forget:?}"
             );
             assert!(
-                row.left() >= side.left() - px(1.) && forget.right() <= side.right() + px(1.),
-                "{what}: row {index} {row:?} {forget:?} out of {side:?}"
+                row.left() >= list.left() - px(1.) && forget.right() <= list.right() + px(1.),
+                "{what}: row {index} {row:?} {forget:?} out of {list:?}"
             );
             let (name, path) = (
                 win.find(name_of(index)).bounds(),
@@ -257,6 +268,15 @@ fn assert_list_fits(app: &mut Started, count: usize, window: (f32, f32), what: &
             assert!(name.bottom() <= path.top() + px(1.), "{what}: row {index}");
         }
     });
+    reveal(app, "recent-list".into());
+    // A list with room for all its rows leaves the wheel to the page.
+    let list = bounds(app, "recent-list");
+    if bounds(app, row(count - 1)).bottom() > list.bottom() {
+        wheel(app, "recent-list", -100_000.);
+        let last = bounds(app, row(count - 1));
+        assert!(last.bottom() <= list.bottom() + px(1.), "{what}: {last:?}");
+        wheel(app, "recent-list", 100_000.);
+    }
 }
 
 #[gpui_kit::test]
@@ -309,7 +329,7 @@ fn the_list_fits_with_a_notice_and_with_the_typed_path(cx: &mut TestAppContext) 
             app.cx.run_until_parked();
             app.frame();
             assert!(app.present("notice"), "{what}");
-            let mut ids = row_ids(5);
+            let mut ids = ids(&AROUND);
             ids.push("notice".into());
             assert_laid_out(&mut app, "welcome", &ids, window, &format!("{what} notice"));
             app.view.update(app.cx, |v, cx| {
@@ -340,21 +360,109 @@ fn the_list_fits_with_a_notice_and_with_the_typed_path(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn the_length_of_the_list_moves_neither_the_buttons_nor_the_face(cx: &mut TestAppContext) {
-    for (window, counts) in [(BIG, [0, 5]), (MEDIUM, [1, 5]), (SMALL, [1, 5])] {
+fn the_length_of_the_list_moves_neither_the_buttons_nor_the_right_side(cx: &mut TestAppContext) {
+    for window in [BIG, MEDIUM, SMALL] {
         let mut seen = Vec::new();
-        for count in counts {
+        for count in [1, 5] {
             let tmp = tempfile::tempdir().unwrap();
             let (app, _) = on_welcome(cx, &tmp, "es", window, count, true, &Spy::default());
             seen.push(app.cx.update(|win, _| {
                 ["create", "open", "python", "logo", "welcome-body"].map(|id| win.find(id).bounds())
             }));
         }
-        assert_eq!(seen[0], seen[1], "{window:?}");
+        if window == SMALL {
+            // Stacked, the logotype and Python come after the list.
+            assert_eq!(seen[0][..2], seen[1][..2], "{window:?}");
+        } else {
+            assert_eq!(seen[0], seen[1], "{window:?}");
+        }
     }
 }
 
-/// In a low window the list goes under the buttons: the page makes room so that it shows.
+#[gpui_kit::test]
+fn the_list_scrolls_on_its_own_and_nothing_else_moves(cx: &mut TestAppContext) {
+    for window in [(800., 600.), (1200., 600.), (1200., 520.), SMALL] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, _) = on_welcome(cx, &tmp, "es", window, 5, true, &Spy::default());
+        let still = ["create", "open", "recent-title", "python", "logo"];
+        let before = still.map(|id| bounds(&mut app, id));
+        let list = bounds(&mut app, "recent-list");
+        assert!(
+            bounds(&mut app, row(4)).bottom() > list.bottom(),
+            "{window:?}: the five rows fit, there is nothing to scroll"
+        );
+        let first = bounds(&mut app, row(0)).top();
+        wheel(&mut app, "recent-list", -120.);
+        assert!(bounds(&mut app, row(0)).top() < first, "{window:?}");
+        assert_eq!(before, still.map(|id| bounds(&mut app, id)), "{window:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn low_and_narrow_windows_stack_and_show_a_row_without_scrolling(cx: &mut TestAppContext) {
+    for locale in ["es", "en-US"] {
+        for window in STACKED {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut app, _) = on_welcome(cx, &tmp, locale, window, 5, false, &Spy::default());
+            let what = format!("{locale} {window:?}");
+            let (create, open) = (bounds(&mut app, "create"), bounds(&mut app, "open"));
+            assert!(!overlaps(create, open), "{what}");
+            let list = bounds(&mut app, "recent-list");
+            let first = bounds(&mut app, row(0));
+            assert!(
+                first.bottom() <= list.bottom() + px(1.) && list.bottom() <= px(window.1),
+                "{what}: {first:?} {list:?}"
+            );
+            // One over the other: actions, list, logotype, Python.
+            let logo = bounds(&mut app, "logo");
+            assert!(create.bottom() <= list.top(), "{what}");
+            assert!(list.bottom() <= logo.top(), "{what}: {list:?} {logo:?}");
+            assert!(
+                bounds(&mut app, "welcome-body").bottom() <= bounds(&mut app, "python").top(),
+                "{what}"
+            );
+            assert_list_fits(&mut app, 5, window, &what);
+            assert_laid_out(
+                &mut app,
+                "welcome",
+                &ids(&["logo", "welcome-body", "python"]),
+                window,
+                &what,
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn side_by_side_the_logotype_and_python_are_right_of_the_list(cx: &mut TestAppContext) {
+    for window in [BIG, MEDIUM] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, _) = on_welcome(cx, &tmp, "es", window, 4, false, &Spy::default());
+        let left = bounds(&mut app, "welcome");
+        assert!((f32::from(left.size.width) - (window.0 * 0.48).round()).abs() < 1.);
+        for id in ["logo", "welcome-body", "python"] {
+            let b = bounds(&mut app, id);
+            assert!(
+                b.left() >= left.right() && b.right() <= px(window.0),
+                "{id}: {b:?}"
+            );
+            assert!(b.bottom() <= px(window.1), "{id}: {b:?}");
+        }
+        assert!(bounds(&mut app, "welcome-body").bottom() <= bounds(&mut app, "python").top());
+    }
+}
+
+#[gpui_kit::test]
+fn the_title_of_the_list_says_how_many_workspaces_it_has(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, _) = on_welcome(cx, &tmp, "es", BIG, 2, false, &Spy::default());
+    assert_eq!(app.label("recent-count"), "2 workspaces");
+    app.click(forget(0));
+    app.frame();
+    assert_eq!(app.label("recent-count"), "1 workspace");
+}
+
+/// In a low window the list goes under the buttons: it shows without scrolling the page.
 #[gpui_kit::test]
 fn the_first_row_is_seen_without_scrolling(cx: &mut TestAppContext) {
     for window in [BIG, MEDIUM, SMALL] {
@@ -605,9 +713,9 @@ fn each_workspace_keeps_its_data_when_going_back_and_forth_even_with_a_publicati
 
 #[gpui_kit::test]
 fn the_keyboard_scrolls_the_page_to_every_row_and_button_it_reaches(cx: &mut TestAppContext) {
-    for window in [BIG, MEDIUM, SMALL] {
+    for window in [BIG, MEDIUM, SMALL, (600., 500.), (1200., 520.)] {
         let tmp = tempfile::tempdir().unwrap();
-        let (mut app, _) = on_welcome(cx, &tmp, "es", window, 5, false, &Spy::default());
+        let (mut app, _) = on_welcome(cx, &tmp, "es", window, 5, true, &Spy::default());
         let height = px(window.1);
         let mut reached = Vec::new();
         for index in 0..5 {
@@ -618,6 +726,11 @@ fn the_keyboard_scrolls_the_page_to_every_row_and_button_it_reaches(cx: &mut Tes
                 assert!(
                     b.top() >= px(layout::TITLE_BAR - 1.) && b.bottom() <= height + px(1.),
                     "{window:?}: {id:?} has the focus but is out of view: {b:?}"
+                );
+                let list = bounds(&mut app, "recent-list");
+                assert!(
+                    b.top() >= list.top() - px(1.) && b.bottom() <= list.bottom() + px(1.),
+                    "{window:?}: {id:?} {b:?} is outside the list {list:?}"
                 );
                 reached.push(id);
             }

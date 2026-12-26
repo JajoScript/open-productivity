@@ -85,6 +85,23 @@ pub fn recent_list(l: Language) -> &'static str {
     pick(l, "Workspaces recientes", "Recent workspaces")
 }
 
+/// The sentence over the two actions when there is a list under them.
+pub fn recent_intro(l: Language) -> &'static str {
+    pick(
+        l,
+        "Crea un workspace nuevo o abre una carpeta que ya tengas.",
+        "Create a new workspace or open a folder you already have.",
+    )
+}
+
+/// How many workspaces the list has. Both languages use the same words.
+pub fn recent_count(count: usize) -> String {
+    match count {
+        1 => "1 workspace".to_string(),
+        _ => format!("{count} workspaces"),
+    }
+}
+
 /// What a screen reader says for a row of the list: the whole path, even when it is drawn
 /// shortened.
 pub fn recent_open(l: Language, name: &str, path: &str) -> String {
@@ -620,6 +637,9 @@ mod tests {
             recent_forget(Language::En, "x")
         );
         assert_eq!(recent_title(Language::Es), "Recientes");
+        assert_ne!(recent_intro(Language::Es), recent_intro(Language::En));
+        assert_eq!(recent_count(1), "1 workspace");
+        assert_eq!(recent_count(4), "4 workspaces");
     }
 
     #[test]

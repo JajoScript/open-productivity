@@ -794,7 +794,7 @@ fn the_welcome_fits_at_the_three_sizes_in_both_languages(cx: &mut TestAppContext
             );
 
             // The text stays inside its cell, over the line that closes the top row.
-            let lay = layout::welcome(window.0, window.1 - layout::TITLE_BAR, false);
+            let lay = layout::welcome(window.0, window.1 - layout::TITLE_BAR);
             app.cx.update(|win, _| {
                 let body = win.find("welcome-body").bounds();
                 let logo = win.find("logo").bounds();

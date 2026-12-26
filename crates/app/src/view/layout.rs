@@ -92,12 +92,8 @@ pub struct Welcome {
     pub pad_bottom: f32,
 }
 
-/// Room for the title of the recent workspaces and the first of them.
-const RECENT_PEEK: f32 = 124.;
-
-/// `w` × `h` is the area under the title bar. `recent`: there is a list of recent workspaces,
-/// which in a low window goes under the actions and must be seen without scrolling.
-pub fn welcome(w: f32, h: f32, recent: bool) -> Welcome {
+/// `w` × `h` is the area under the title bar. The welcome without recent workspaces.
+pub fn welcome(w: f32, h: f32) -> Welcome {
     let stacked = w < 720.;
     let left_w = if stacked { w } else { (w * 0.5333).round() };
     let compact = !stacked && h < 640.;
@@ -110,8 +106,7 @@ pub fn welcome(w: f32, h: f32, recent: bool) -> Welcome {
     };
     // The line under the top row takes a pixel of the compact window's height.
     let top_h = if compact {
-        let below = if recent { RECENT_PEEK } else { 0. };
-        (h - actions_h - 1. - below).max(200.)
+        (h - actions_h - 1.).max(200.)
     } else {
         (h - actions_h).max(330.)
     };
@@ -159,6 +154,151 @@ pub fn welcome(w: f32, h: f32, recent: bool) -> Welcome {
         actions_pad: (actions_h - actions_rows) / 2.,
         pad_top,
         pad_bottom,
+    }
+}
+
+/// Height of a row of the recent workspaces with a one-line name, its line included.
+pub const RECENT_ROW: f32 = 67.;
+/// Height of the title over the list.
+const RECENT_HEAD: f32 = 21.;
+/// Characters of the sentence over the actions, in the longer of its translations.
+const INTRO_CHARS: f32 = 57.;
+/// The narrowest an action is side by side with the other one.
+const ACTION_MIN: f32 = 200.;
+const ACTION_MAX: f32 = 264.;
+const ACTION_GAP: f32 = 14.;
+
+/// The welcome when there are recent workspaces: the actions and the list at the left, the
+/// logotype and the face at the right. Where that does not fit, the four go one over the
+/// other, in that order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WelcomeRecent {
+    pub stacked: bool,
+    /// Width of the column with the actions and the list, and of the one with the logotype.
+    pub left_w: f32,
+    pub right_w: f32,
+    /// Space at the sides of the left column.
+    pub pad_x: f32,
+    pub actions_pad_top: f32,
+    pub actions_pad_bottom: f32,
+    /// Between the sentence and the buttons.
+    pub actions_gap: f32,
+    pub button_w: f32,
+    pub side_by_side: bool,
+    /// Estimated height of the cell with the actions, its line included.
+    pub actions_h: f32,
+    pub list_pad_top: f32,
+    pub list_pad_bottom: f32,
+    /// Between the title and the list.
+    pub list_gap: f32,
+    /// The least the block of the list takes: its title and one row.
+    pub recent_min_h: f32,
+    /// Stacked, the most the rows take before they scroll; side by side they get what is left.
+    pub list_max_h: Option<f32>,
+    /// Height of the cell with the logotype, fixed because it is a cached view.
+    pub top_h: f32,
+    pub logo_pad_x: f32,
+    pub logo_pad_top: f32,
+    pub logo_pad_bottom: f32,
+    pub logo_h: f32,
+    pub wordmark_h: f32,
+    pub body_px: f32,
+    /// Height of the cell with the face; side by side it takes what the logotype leaves.
+    pub face_cell_h: f32,
+    pub face: f32,
+    pub face_h: f32,
+}
+
+/// `w` × `h` is the area under the title bar.
+pub fn welcome_recent(w: f32, h: f32) -> WelcomeRecent {
+    let stacked = w < 720. || h < 520.;
+    let low = h < 640.;
+    let left_w = if stacked { w } else { (w * 0.48).round() };
+    let right_w = if stacked { w } else { w - left_w };
+    let pad_x = if left_w >= 560. { 48. } else { 24. };
+    // The line that separates the columns takes a pixel of the left one.
+    let avail = (left_w - 2. * pad_x - if stacked { 0. } else { 1. }).max(0.);
+
+    let half = ((avail - ACTION_GAP) / 2.).floor();
+    let side_by_side = half >= ACTION_MIN;
+    let button_w = if side_by_side { half } else { avail }.min(ACTION_MAX);
+    let buttons_h = if side_by_side {
+        ACTION_HEIGHT
+    } else {
+        2. * ACTION_HEIGHT + ACTION_GAP
+    };
+    let (actions_pad_top, actions_pad_bottom, actions_gap) = if low {
+        (20., 20., 12.)
+    } else {
+        (40., 32., 20.)
+    };
+    let intro_lines = (INTRO_CHARS / (avail / (15. * 0.6)).floor().max(1.)).ceil();
+    let actions_h =
+        actions_pad_top + intro_lines * 21. + actions_gap + buttons_h + actions_pad_bottom + 1.;
+
+    let (list_pad_top, list_pad_bottom, list_gap) = if low {
+        (16., 16., 10.)
+    } else {
+        (28., 32., 14.)
+    };
+    let around_rows = list_pad_top + RECENT_HEAD + list_gap + list_pad_bottom;
+    let list_max_h = stacked.then(|| (h - actions_h - around_rows).max(RECENT_ROW));
+
+    let (logo_pad_top, logo_pad_bottom) = if low { (24., 20.) } else { (40., 28.) };
+    let logo_pad_x = if right_w >= 480. { 40. } else { 24. };
+    let logo_avail = (right_w - 2. * logo_pad_x).max(0.);
+    let widest = (logo_ratio() * LOGO_PER_WORDMARK).max(wordmark_ratio());
+    let wordmark_h = (logo_avail / widest)
+        .min(if low { 32. } else { 40. })
+        .max(24.)
+        .floor();
+    let logo_h = (wordmark_h * LOGO_PER_WORDMARK).round();
+    let body_px = 15.;
+    let top_h = logo_pad_top
+        + logo_h
+        + (wordmark_h * WORDMARK_GAP).round()
+        + wordmark_h
+        + 14.
+        + body_lines(logo_avail.min(440.), body_px) * 21.
+        + logo_pad_bottom;
+
+    let face = if stacked {
+        (w - 48.).min(240.)
+    } else {
+        (right_w - 48.)
+            .min((h - top_h - 48.) / FACE_RATIO)
+            .min(330.)
+    }
+    .max(120.)
+    .floor();
+    let face_h = face * FACE_RATIO;
+
+    WelcomeRecent {
+        stacked,
+        left_w,
+        right_w,
+        pad_x,
+        actions_pad_top,
+        actions_pad_bottom,
+        actions_gap,
+        button_w,
+        side_by_side,
+        actions_h,
+        list_pad_top,
+        list_pad_bottom,
+        list_gap,
+        recent_min_h: around_rows + RECENT_ROW + 1.,
+        list_max_h,
+        top_h,
+        logo_pad_x,
+        logo_pad_top,
+        logo_pad_bottom,
+        logo_h,
+        wordmark_h,
+        body_px,
+        face_cell_h: if stacked { face_h + 48. } else { h - top_h },
+        face,
+        face_h,
     }
 }
 
@@ -293,7 +433,7 @@ mod tests {
 
     #[test]
     fn at_the_approved_size_the_numbers_are_the_ones_of_the_drawing() {
-        let w = welcome(1200., 726., false);
+        let w = welcome(1200., 726.);
         assert!(!w.stacked);
         assert_eq!((w.left_w, w.top_h, w.body_px), (640., 540., 22.));
         assert_eq!((w.wordmark_h, w.logo_h), (92., 200.));
@@ -317,7 +457,7 @@ mod tests {
     #[test]
     fn the_lettering_shrinks_with_the_window_and_never_overflows_its_cell() {
         for w in [1200., 1000., 900., 800., 720., 640.] {
-            let welcome = welcome(w, 566., false);
+            let welcome = welcome(w, 566.);
             let avail = welcome.left_w - 72.;
             let logo_w = welcome.logo_h * logo_ratio();
             let word_w = welcome.wordmark_h * wordmark_ratio();
@@ -337,11 +477,71 @@ mod tests {
 
     #[test]
     fn the_welcome_stacks_only_below_720() {
-        assert!(!welcome(720., 446., false).stacked);
-        assert!(welcome(719., 446., false).stacked);
-        let narrow = welcome(600., 600., false);
+        assert!(!welcome(720., 446.).stacked);
+        assert!(welcome(719., 446.).stacked);
+        let narrow = welcome(600., 600.);
         assert_eq!((narrow.left_w, narrow.face_cell_w), (600., 600.));
         assert!(narrow.face <= 300.);
+    }
+
+    /// Areas under the title bar: wide, low, narrow and the smallest window.
+    const RECENT_AREAS: [(f32, f32); 9] = [
+        (1200., 726.),
+        (1200., 566.),
+        (1200., 486.),
+        (900., 620.),
+        (800., 566.),
+        (720., 520.),
+        (720., 446.),
+        (600., 466.),
+        (480., 766.),
+    ];
+
+    #[test]
+    fn with_recent_workspaces_the_approved_size_is_the_one_of_the_drawing() {
+        let w = welcome_recent(1200., 726.);
+        assert!(!w.stacked);
+        assert_eq!((w.left_w, w.right_w, w.pad_x), (576., 624., 48.));
+        assert!(w.side_by_side);
+        assert_eq!(w.button_w, 232.);
+        assert_eq!((w.wordmark_h, w.face), (40., 330.));
+        assert_eq!(w.list_max_h, None);
+    }
+
+    #[test]
+    fn with_recent_workspaces_narrow_or_low_windows_stack() {
+        assert!(!welcome_recent(720., 520.).stacked);
+        assert!(welcome_recent(719., 726.).stacked);
+        assert!(welcome_recent(1200., 519.).stacked);
+    }
+
+    #[test]
+    fn with_recent_workspaces_everything_fits_its_cell_and_a_row_is_seen() {
+        for (w, h) in RECENT_AREAS {
+            let l = welcome_recent(w, h);
+            let what = format!("{w}x{h}: {l:?}");
+            let avail = l.left_w - 2. * l.pad_x;
+            let buttons = if l.side_by_side {
+                2. * l.button_w + ACTION_GAP
+            } else {
+                l.button_w
+            };
+            assert!(buttons <= avail, "{what}");
+            assert!(l.button_w >= ACTION_MIN, "{what}");
+            // The title and one row are on the first screen, under the actions.
+            assert!(l.actions_h + l.recent_min_h <= h, "{what}");
+            if let Some(max) = l.list_max_h {
+                assert!(max >= RECENT_ROW, "{what}");
+            }
+            let logo_avail = l.right_w - 2. * l.logo_pad_x;
+            assert!(l.logo_h * logo_ratio() <= logo_avail + 1., "{what}");
+            assert!(l.wordmark_h * wordmark_ratio() <= logo_avail + 1., "{what}");
+            assert!(l.face <= l.right_w - 48., "{what}");
+            if !l.stacked {
+                assert!(l.face_h + 48. <= l.face_cell_h, "{what}");
+                assert!(l.left_w + l.right_w <= w, "{what}");
+            }
+        }
     }
 
     #[test]
