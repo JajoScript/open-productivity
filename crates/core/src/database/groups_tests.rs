@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use super::scenarios::{Pc, synced_pair};
+use super::scenarios::{Pc, synced_pair, versions};
 use super::tests::device;
 use super::*;
 use crate::dates::Date;
@@ -463,5 +463,24 @@ fn loading_a_copy_from_schema_4_migrates_it() {
     write_schema_4(&shared.join(format!("{}.db", old.id)), &b.ws, &old);
 
     b.sync_from();
+    assert_migrated(&b.db);
+}
+
+#[test]
+fn a_copy_from_schema_4_in_a_conflict_is_reviewed_and_loaded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Pc::new(tmp.path(), "B", &tmp.path().join("ws"));
+    add(&mut b, "of B", None);
+    let old = device("Old");
+    let shared = b.ws.root.join("data");
+    fs::create_dir_all(&shared).unwrap();
+    write_schema_4(&shared.join(format!("{}.db", old.id)), &b.ws, &old);
+
+    let arrival = b.check();
+    assert!(arrival.problems.is_empty());
+    let shown = versions(&arrival.status);
+    assert_eq!(shown.len(), 2);
+    let other = shown.iter().position(|v| !v.local).unwrap();
+    b.db.adopt(&arrival, other).unwrap();
     assert_migrated(&b.db);
 }
