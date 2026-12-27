@@ -455,6 +455,10 @@ impl AppView {
         let fixed = layout::panel_fixed(w);
         if fixed {
             self.panel.overlay = false;
+            // Beside the list the panel needs no button: the focus would go with it.
+            if self.panel.button.is_focused(window) {
+                window.blur(cx);
+            }
         } else if !self.panel.overlay && self.panel.focus.contains_focused(window, cx) {
             // What had the focus is put away with the panel.
             self.panel.button.focus(window, cx);
