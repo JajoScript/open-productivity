@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Which task goes in each fixed list, and in what order. They take what `Database::tasks`
-//! returns.
+//! Which task goes in each list, and in what order. They take what `Database::tasks` and
+//! `Database::groups` return.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -10,12 +10,14 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::dates::Date;
-use crate::task::Task;
+use crate::group::{Group, GroupId};
+use crate::task::{Task, TaskId};
 
 pub struct TodayList<'a> {
     /// Pending, from the oldest date to the newest.
     pub overdue: Vec<&'a Task>,
-    /// Pending: those with a time first, by time; then the rest by creation.
+    /// Pending: those with a time first, by time; then the rest. Ties
+    /// are in manual order.
     pub today: Vec<&'a Task>,
     /// The most recently completed first.
     pub completed_today: Vec<&'a Task>,
@@ -65,17 +67,68 @@ pub fn scheduled(tasks: &[Task], _today: Date) -> Vec<(Date, Vec<&Task>)> {
     for day in days.values_mut() {
         day.sort_by_key(|t| {
             let time = t.due.and_then(|due| due.time);
-            (time.is_none(), time, t.created_at, t.id)
+            (time.is_none(), time, manual(t))
         });
     }
     days.into_iter().collect()
 }
 
-/// The pending tasks without a group. There are no groups yet, so it is every pending task.
-pub fn inbox(tasks: &[Task]) -> Vec<&Task> {
-    all(tasks)
+/// The manual order. Positions repeat between groups, and then the older task goes first.
+fn manual(task: &Task) -> (i64, i64, TaskId) {
+    (task.position, task.created_at, task.id)
 }
 
+/// The pending tasks of a group (`None`: the inbox), in manual order.
+fn pending_of(tasks: &[Task], group: Option<GroupId>) -> Vec<&Task> {
+    let mut found = all(tasks);
+    found.retain(|t| t.group == group);
+    found.sort_by_key(|t| manual(t));
+    found
+}
+
+/// The pending tasks without a group, in manual order.
+pub fn inbox(tasks: &[Task]) -> Vec<&Task> {
+    pending_of(tasks, None)
+}
+
+pub struct GroupList<'a> {
+    /// The pending tasks of the group itself.
+    pub tasks: Vec<&'a Task>,
+    /// Every subgroup in order, with or without pending tasks.
+    pub subgroups: Vec<(&'a Group, Vec<&'a Task>)>,
+}
+
+pub fn group_list<'a>(tasks: &'a [Task], groups: &'a [Group], id: GroupId) -> GroupList<'a> {
+    GroupList {
+        tasks: pending_of(tasks, Some(id)),
+        subgroups: subgroups(groups, Some(id))
+            .map(|g| (g, pending_of(tasks, Some(g.id))))
+            .collect(),
+    }
+}
+
+/// The pending tasks of each container: the inbox (`None`) first, then every group followed
+/// by its subgroups. The ones without pending tasks are left out.
+pub fn all_by_group<'a>(
+    tasks: &'a [Task],
+    groups: &'a [Group],
+) -> Vec<(Option<&'a Group>, Vec<&'a Task>)> {
+    let mut sections = vec![(None, inbox(tasks))];
+    for top in subgroups(groups, None) {
+        for group in std::iter::once(top).chain(subgroups(groups, Some(top.id))) {
+            sections.push((Some(group), pending_of(tasks, Some(group.id))));
+        }
+    }
+    sections.retain(|(_, tasks)| !tasks.is_empty());
+    sections
+}
+
+/// The groups right under `parent`, in order, as `Database::groups` gives them.
+fn subgroups(groups: &[Group], parent: Option<GroupId>) -> impl Iterator<Item = &Group> {
+    groups.iter().filter(move |g| g.parent == parent)
+}
+
+/// Every pending task, in the order given.
 pub fn all(tasks: &[Task]) -> Vec<&Task> {
     tasks.iter().filter(|t| t.completed_at.is_none()).collect()
 }
@@ -87,7 +140,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::task::{Due, TaskId};
+    use crate::task::Due;
 
     const TODAY: Date = date(2026, 12, 30);
 
@@ -163,6 +216,8 @@ mod tests {
             task("first", 1, Some((TODAY, None))),
         ];
         tasks[0].id = TaskId(Uuid::from_u128(2));
+        tasks[0].position = 0;
+        tasks[1].position = 0;
         assert_eq!(
             titles(&today_list(&tasks, TODAY).today),
             ["first", "second"]
@@ -231,5 +286,99 @@ mod tests {
             ["today 23:59", "today 00:00"]
         );
         assert!(list.today.is_empty() && list.overdue.is_empty());
+    }
+
+    fn group(n: u128, parent: Option<u128>, position: i64) -> Group {
+        Group {
+            id: GroupId(Uuid::from_u128(n)),
+            name: format!("g{n}"),
+            parent: parent.map(|p| GroupId(Uuid::from_u128(p))),
+            position,
+        }
+    }
+
+    fn placed(title: &str, created_at: i64, group: Option<u128>, position: i64) -> Task {
+        Task {
+            group: group.map(|g| GroupId(Uuid::from_u128(g))),
+            position,
+            ..task(title, created_at, None)
+        }
+    }
+
+    /// As `Database::groups` gives them: the top level, then the subgroups by parent. Group 2
+    /// goes before group 1, which has two subgroups and no task of its own.
+    fn tree() -> Vec<Group> {
+        vec![
+            group(2, None, 0),
+            group(1, None, 1),
+            group(4, Some(1), 0),
+            group(3, Some(1), 1),
+        ]
+    }
+
+    fn in_groups() -> Vec<Task> {
+        let mut tasks = vec![
+            placed("inbox second", 1, None, 1),
+            placed("in 3", 2, Some(3), 0),
+            placed("inbox first", 3, None, 0),
+            placed("in 2, second", 4, Some(2), 1),
+            placed("in 2, first", 5, Some(2), 0),
+            placed("done", 6, Some(2), 2),
+        ];
+        tasks[5].completed_at = Some(0);
+        tasks
+    }
+
+    #[test]
+    fn inbox_has_no_grouped_task_and_is_in_manual_order() {
+        assert_eq!(
+            titles(&inbox(&in_groups())),
+            ["inbox first", "inbox second"]
+        );
+    }
+
+    #[test]
+    fn a_group_lists_its_own_tasks_and_each_subgroup() {
+        let (tasks, groups) = (in_groups(), tree());
+        let list = group_list(&tasks, &groups, groups[0].id);
+        assert_eq!(titles(&list.tasks), ["in 2, first", "in 2, second"]);
+        assert!(list.subgroups.is_empty());
+
+        let list = group_list(&tasks, &groups, groups[1].id);
+        assert!(list.tasks.is_empty());
+        let shown: Vec<_> = list
+            .subgroups
+            .iter()
+            .map(|(g, t)| (g.name.as_str(), titles(t)))
+            .collect();
+        assert_eq!(shown, [("g4", vec![]), ("g3", vec!["in 3"])]);
+    }
+
+    #[test]
+    fn all_by_group_goes_through_the_inbox_and_then_the_tree() {
+        let (tasks, groups) = (in_groups(), tree());
+        let shown: Vec<_> = all_by_group(&tasks, &groups)
+            .iter()
+            .map(|(g, t)| (g.map(|g| g.name.as_str()), titles(t)))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (None, vec!["inbox first", "inbox second"]),
+                (Some("g2"), vec!["in 2, first", "in 2, second"]),
+                (Some("g3"), vec!["in 3"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_same_date_and_time_is_in_manual_order() {
+        let mut tasks = vec![
+            task("older", 1, Some((TODAY, None))),
+            task("newer", 2, Some((TODAY, None))),
+        ];
+        tasks[0].position = 5;
+        assert_eq!(titles(&today_list(&tasks, TODAY).today), ["newer", "older"]);
+        assert_eq!(titles(&scheduled(&tasks, TODAY)[0].1), ["newer", "older"]);
     }
 }
