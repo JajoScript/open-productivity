@@ -10,14 +10,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Role, TestSupportExt as _,
-    Window, canvas, div, px, relative,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _, Role,
+    TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
 use open_productivity_core::{Language, Task, TaskId};
 
 use super::AppView;
-use super::controls::{Disclosure, RowDetail, RowFocus, TaskRow};
+use super::controls::{Disclosure, RowDetail, RowFocus, TaskRow, framed_field_focus};
 use super::layout;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use super::scale::*;
@@ -165,6 +165,8 @@ impl AppView {
                 )
             });
 
+        // Its border is always the wide one, so the focus needs a line of its own.
+        let writing = self.task_input.focus_handle(cx).is_focused(window);
         let field = div()
             .flex_none()
             .bg(color(p.sheet))
@@ -176,6 +178,7 @@ impl AppView {
                 div()
                     .id("task-field")
                     .test_support()
+                    .relative()
                     .h_flex()
                     .items_center()
                     .h(px(FIELD_HEIGHT))
@@ -195,7 +198,8 @@ impl AppView {
                     )
                     .when(lay.hint, |this| {
                         this.child(label_text(p).flex_none().child(text::add_task_hint(l)))
-                    }),
+                    })
+                    .when(writing, |this| this.child(framed_field_focus(color(p.ink)))),
             );
 
         let body = if unknown {

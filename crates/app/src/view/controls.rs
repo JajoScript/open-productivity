@@ -55,15 +55,16 @@ fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
 /// Where the focus line goes.
 #[derive(Clone, Copy)]
 enum Line {
-    /// 2 px thick, with 2 px of space between it and the edge of the control.
-    Outside(Hsla),
+    /// 2 px thick, with 2 px of space between it and the edge of the control, whose border
+    /// is as wide as the second value: the line is placed from inside of it.
+    Outside(Hsla, f32),
     /// For a control that touches its neighbours: inside it, 2 px from the edge.
     Inside(Hsla),
 }
 
 fn focus_line(line: Line) -> impl IntoElement {
     let (color, inset) = match line {
-        Line::Outside(color) => (color, -4.),
+        Line::Outside(color, border) => (color, -4. - border),
         Line::Inside(color) => (color, 2.),
     };
     div()
@@ -76,6 +77,11 @@ fn focus_line(line: Line) -> impl IntoElement {
         .bottom(px(inset))
         .border_2()
         .border_color(color)
+}
+
+/// The line around a field that already has a border of 2 px while it is not focused.
+pub fn framed_field_focus(ink: Hsla) -> impl IntoElement {
+    focus_line(Line::Outside(ink, 2.))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +206,13 @@ impl RenderOnce for Action {
         let cut = self.kind == Kind::Primary && !self.disabled;
         // The corner is hidden with the color of the cell the action sits in.
         let cover = color(p.sheet);
+        // The primary action has no border: one in the color of the fill would outline
+        // the corner that is cut away.
+        let border = if self.kind != Kind::Primary || self.disabled {
+            1.
+        } else {
+            0.
+        };
         let (hover, pressed) = (colors.hover, colors.pressed);
         let on_press = self.on_press.filter(|_| !self.disabled);
         let weight = if self.kind == Kind::Primary {
@@ -220,9 +233,7 @@ impl RenderOnce for Action {
             .px(px(BLOCK_GAP))
             .gap(px(CONTROL_GAP))
             .justify_between()
-            // The primary action has no border: one in the color of the fill would outline
-            // the corner that is cut away.
-            .when(self.kind != Kind::Primary || self.disabled, |this| {
+            .when(border > 0., |this| {
                 this.border_1().border_color(colors.border)
             })
             .bg(colors.fill)
@@ -240,7 +251,7 @@ impl RenderOnce for Action {
             })
             .when(cut, |this| this.child(corner(cover)))
             .when(focused, |this| {
-                this.child(focus_line(Line::Outside(color(p.ink))))
+                this.child(focus_line(Line::Outside(color(p.ink), border)))
             })
     }
 }
@@ -599,7 +610,7 @@ fn walk(
 /// checkbox that completes it, and the rest of the row a button that opens its detail: two
 /// controls, so a screen reader can do either. The row is drawn as one, inverted under the
 /// cursor, with the keyboard focus on either or while its detail is open. Space completes it
-/// from both.
+/// from both, and Enter from the box; with the keyboard on the box, a line goes around it.
 #[derive(IntoElement)]
 pub struct TaskRow {
     id: ElementId,
@@ -680,8 +691,8 @@ impl TaskRow {
 impl RenderOnce for TaskRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme::palette(cx);
-        let focused =
-            focus_visible(&self.focus.check, window) || focus_visible(&self.focus.body, window);
+        let on_box = focus_visible(&self.focus.check, window);
+        let focused = on_box || focus_visible(&self.focus.body, window);
         // Kept here and not left to a hover style: the box and the title change color too.
         let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
         let inverted = self.open || focused || *hovered.read(cx);
@@ -721,6 +732,15 @@ impl RenderOnce for TaskRow {
                 } else {
                     this.border_2().border_color(ink)
                 }
+            });
+        // The row looks the same with the focus on either control: the box says it is its.
+        // Around a square of its own, so the border of the box does not move the line.
+        let mark = div()
+            .relative()
+            .flex_none()
+            .child(mark)
+            .when(on_box, |this| {
+                this.child(focus_line(Line::Outside(ink, 0.)))
             });
         let due = detail.due.map(|(said, past)| {
             let tint = if past && !inverted { error } else { soft };
@@ -768,14 +788,9 @@ impl RenderOnce for TaskRow {
             .track_focus(&self.focus.check)
             .when_some(on_press.clone(), |this, toggle| {
                 let for_reader = toggle.clone();
-                this.on_click(move |event, window, cx| {
+                this.on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    // Enter does not check a checkbox.
-                    if !matches!(event, ClickEvent::Keyboard(key)
-                        if matches!(key.button, KeyboardButton::Enter))
-                    {
-                        toggle(window, cx)
-                    }
+                    toggle(window, cx)
                 })
                 .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                     for_reader(window, cx)
@@ -1231,6 +1246,7 @@ impl RenderOnce for IconButton {
         let (hover, pressed) = (color(p.rule_faint), color(p.rule));
         let on_press = self.on_press;
         let name = self.name.clone();
+        let border = if self.framed { 1. } else { 0. };
 
         Pressable::new(self.id)
             .accessibility_label(self.name)
@@ -1249,7 +1265,9 @@ impl RenderOnce for IconButton {
             .active(|style| style.bg(pressed))
             .child(Icon::new(self.icon).size(px(ICON)))
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-            .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
+            .when(focused, |this| {
+                this.child(focus_line(Line::Outside(ink, border)))
+            })
     }
 }
 
@@ -1325,6 +1343,11 @@ impl RenderOnce for Chip {
         let ink = color(p.ink);
         let (hover, pressed) = (color(p.rule_faint), color(p.rule));
         let on_press = self.on_press;
+        let border = if self.look == ChipLook::Framed {
+            1.
+        } else {
+            0.
+        };
 
         Pressable::new(self.id)
             .accessibility_label(self.label.clone())
@@ -1355,7 +1378,9 @@ impl RenderOnce for Chip {
             })
             .when_some(self.glyph, |this, glyph| this.child(glyph.draw(ink)))
             .child(self.label)
-            .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
+            .when(focused, |this| {
+                this.child(focus_line(Line::Outside(ink, border)))
+            })
     }
 }
 
@@ -1465,6 +1490,7 @@ impl RenderOnce for CheckBox {
         let focused = focus_visible(&handle, window);
         let ink = color(p.ink);
         let on_press = self.on_press;
+        let border = if self.checked { 0. } else { 2. };
 
         Pressable::new(self.id)
             .accessibility_label(self.name)
@@ -1491,7 +1517,9 @@ impl RenderOnce for CheckBox {
                     this.border_2().border_color(ink)
                 }
             })
-            .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
+            .when(focused, |this| {
+                this.child(focus_line(Line::Outside(ink, border)))
+            })
     }
 }
 

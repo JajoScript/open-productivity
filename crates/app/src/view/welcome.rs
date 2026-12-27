@@ -8,8 +8,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Role, TestSupportExt as _, WeakEntity, Window,
-    canvas, div, px, relative,
+    AnyElement, App, Context, Div, ElementId, Focusable as _, Role, TestSupportExt as _,
+    WeakEntity, Window, canvas, div, px, relative,
 };
 
 use open_productivity_core::Language;
@@ -233,7 +233,9 @@ impl AppView {
         // The notice and the typed path go in the empty cell next to the actions: nothing
         // above moves when they appear.
         let notices = notices(self.session.notices(), l, p);
-        let field = self.manual.map(|create| self.path_entry(create, cx));
+        let field = self
+            .manual
+            .map(|create| self.path_entry(create, window, cx));
         let has_side = notices.is_some() || field.is_some();
         let side = grid_cell(p)
             .id("welcome-side")
@@ -391,7 +393,9 @@ impl AppView {
             );
 
         let notices = notices(self.session.notices(), l, p);
-        let field = self.manual.map(|create| self.path_entry(create, cx));
+        let field = self
+            .manual
+            .map(|create| self.path_entry(create, window, cx));
         let side = (notices.is_some() || field.is_some()).then(|| {
             div()
                 .id("welcome-side")
@@ -651,7 +655,12 @@ impl AppView {
     }
 
     /// The field where a path is typed, with its label and its button.
-    fn path_entry(&self, create: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn path_entry(
+        &self,
+        create: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let l = self.session.language();
         let p = theme::palette(cx);
         let label = if create {
@@ -660,6 +669,9 @@ impl AppView {
             text::open_workspace(l)
         };
         let app = cx.weak_entity();
+        // The border of the other fields, and its wider one with the focus, instead of the
+        // library's halo.
+        let writing = self.path_input.focus_handle(cx).is_focused(window);
         div()
             .v_flex()
             .gap(px(INLINE_GAP))
@@ -671,10 +683,31 @@ impl AppView {
                     .gap(px(CONTROL_GAP))
                     .child(
                         div()
+                            .id("path-box")
+                            .test_support()
                             .flex_1()
                             .min_w_0()
+                            .h_flex()
+                            .items_center()
+                            .h(px(BUTTON_HEIGHT))
                             .bg(color(p.sheet))
-                            .child(Input::new(&self.path_input).id("path").h(px(BUTTON_HEIGHT))),
+                            .map(|this| {
+                                // The border takes its width from the padding.
+                                if writing {
+                                    this.border_2().px(px(ROW_PAD - 2.))
+                                } else {
+                                    this.border_1().px(px(ROW_PAD - 1.))
+                                }
+                            })
+                            .border_color(color(p.ink))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.path_input)
+                                        .id("path")
+                                        .appearance(false)
+                                        .text_size(px(TEXT)),
+                                ),
+                            ),
                     )
                     .child(Action::new("path-submit", Kind::Secondary, label).on_press(
                         move |window, cx| {

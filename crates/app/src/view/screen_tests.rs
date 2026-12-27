@@ -625,6 +625,28 @@ fn the_focus_line_shows_for_the_keyboard_and_not_for_the_pointer(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn the_typed_path_has_the_border_of_a_field_with_the_focus(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = start(cx, &tmp, "es", None, window_size_of(BIG));
+    app.view.update(app.cx, |view, cx| {
+        view.manual = Some(true);
+        cx.notify();
+    });
+    app.frame();
+    // The text sits at the same place with either border.
+    let inside = |app: &mut Started| {
+        app.cx.update(|window, _| {
+            let edge = window.find("path-box").bounds();
+            window.find("path").bounds().left() - edge.left()
+        })
+    };
+    let before = inside(&mut app);
+    app.click("path");
+    app.frame();
+    assert_eq!(inside(&mut app), before);
+}
+
+#[gpui_kit::test]
 fn an_action_answers_enter_and_space_and_the_pointer(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     for key in ["enter", "space"] {

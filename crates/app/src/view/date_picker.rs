@@ -552,6 +552,13 @@ impl Render for DateField {
     }
 }
 
+/// Whether Tab stops at the field. The library's keeps being a stop while disabled, where
+/// nothing would show that the focus is on it.
+fn stop_at(input: &Entity<InputState>, enabled: bool, cx: &App) {
+    // The setting is kept by the handle's id, not only by this copy.
+    let _ = input.focus_handle(cx).tab_stop(enabled);
+}
+
 /// The value as the field writes it.
 fn written_date(value: Option<Date>) -> String {
     value.map_or_else(String::new, |date| date.to_string())
@@ -613,6 +620,7 @@ impl TimeField {
                 InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit(window, cx),
                 InputEvent::Change | InputEvent::Focus => cx.notify(),
             });
+        stop_at(&input, enabled, cx);
         Self {
             typed: Typed {
                 input,
@@ -651,6 +659,7 @@ impl TimeField {
         }
         self.language = language;
         self.enabled = enabled;
+        stop_at(&self.typed.input, enabled, cx);
         cx.notify();
     }
 

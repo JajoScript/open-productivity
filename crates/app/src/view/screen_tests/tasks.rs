@@ -9,6 +9,7 @@ use open_productivity_core::TaskId;
 use super::sync::{SECOND, Spy, launch};
 use super::*;
 use crate::state::Section;
+use crate::view::scale::CHECK_ROW;
 use crate::view::tasks::{box_id, row_id};
 
 /// A workspace open on its tasks.
@@ -325,12 +326,11 @@ fn a_row_is_a_box_that_completes_and_a_button_that_opens(cx: &mut TestAppContext
         key(&mut app, "shift-tab");
         assert!(has_focus(&mut app, dos_box.clone()));
 
-        // Enter does not check a box; Space does, and the focus goes to the box that is left.
+        // Enter and Space check the box, without opening, and the focus goes to the box
+        // that is left.
         key(&mut app, "enter");
-        assert!(titles(&mut app, true).is_empty());
-        assert!(!app.present("detail"));
-        key(&mut app, "space");
         assert_eq!(titles(&mut app, true), ["Dos"]);
+        assert!(!app.present("detail"));
         assert!(has_focus(&mut app, uno_box.clone()));
 
         key(&mut app, "tab");
@@ -570,4 +570,82 @@ fn a_task_that_cannot_be_saved_is_told_and_the_text_stays(cx: &mut TestAppContex
     key(&mut app, "enter");
     assert_eq!(titles(&mut app, false), ["Uno"]);
     assert!(!app.present("notice"));
+}
+
+/// Whether the line is around the control, with its 2 px of space and its 2 px of width
+/// outside its edge.
+fn line_is_around(app: &mut Started, control: impl Into<ElementId>) -> bool {
+    let control = control.into();
+    app.cx.update(|window, _| {
+        let edge = window.find(control.clone()).bounds();
+        let line = window.within(control).find("focus-line").bounds();
+        line.left() == edge.left() - px(4.)
+            && line.top() == edge.top() - px(4.)
+            && line.right() == edge.right() + px(4.)
+            && line.bottom() == edge.bottom() + px(4.)
+    })
+}
+
+#[gpui_kit::test]
+fn the_box_of_a_row_shows_that_the_keyboard_is_on_it(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add_all(&mut app, &["Uno"]);
+    let (uno, uno_box) = (row(&mut app, "Uno"), mark(&mut app, "Uno"));
+    let lined = |app: &mut Started, id: ElementId| {
+        app.cx
+            .update(|window, _| window.within(id).try_find("focus-line").is_some())
+    };
+
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, uno_box.clone()));
+    assert!(lined(&mut app, uno_box.clone()));
+    // Around the 16 px square with space between them, within what can be pressed.
+    app.cx.update(|window, _| {
+        let target = window.find(uno_box.clone()).bounds();
+        let line = window.within(uno_box.clone()).find("focus-line").bounds();
+        assert_eq!(line.size, size(px(CHECK_ROW + 8.), px(CHECK_ROW + 8.)));
+        assert_eq!(line.center(), target.center());
+    });
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, uno.clone()));
+    assert!(!lined(&mut app, uno_box.clone()));
+
+    // Not under the cursor, nor after a click.
+    click(&mut app, "task-new");
+    app.cx
+        .update(|window, cx| window.hover(uno_box.clone(), cx));
+    app.frame();
+    assert!(!lined(&mut app, uno_box.clone()));
+    click(&mut app, uno_box.clone());
+    let completed = mark(&mut app, "Uno");
+    assert!(!app.present("tasks-pending") && !app.present(completed));
+}
+
+#[gpui_kit::test]
+fn the_focus_line_is_outside_the_border_of_the_control(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add_all(&mut app, &["Uno"]);
+
+    // The field where tasks are written, which has the wide border at all times.
+    assert!(line_is_around(&mut app, "task-field"));
+
+    let uno = row(&mut app, "Uno");
+    click(&mut app, uno);
+    assert!(!has_focus_line(&mut app, "task-field"));
+    // Unchecked it has a border of 2 px, checked none.
+    for _ in 0..2 {
+        tab_to(&mut app, "detail-completed");
+        app.frame();
+        assert!(line_is_around(&mut app, "detail-completed"));
+        key(&mut app, "space");
+    }
+    // A button joined to a field, with a border of 1 px.
+    tab_to(&mut app, "date-calendar");
+    app.frame();
+    assert!(line_is_around(&mut app, "date-calendar"));
+    // Without a date there is no time to write, and Tab does not stop there.
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, "detail-urgent"));
 }
