@@ -891,6 +891,7 @@ pub struct Disclosure {
     label: SharedString,
     count: usize,
     open: bool,
+    ruled_above: bool,
     on_press: Option<OnPress>,
 }
 
@@ -908,8 +909,14 @@ impl Disclosure {
             label: label.into(),
             count,
             open,
+            ruled_above: true,
             on_press: None,
         }
+    }
+
+    pub fn ruled_above(mut self, ruled_above: bool) -> Self {
+        self.ruled_above = ruled_above;
+        self
     }
 
     pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -944,7 +951,7 @@ impl RenderOnce for Disclosure {
             .justify_start()
             .gap(px(CONTROL_GAP))
             .px(px(ROW_PAD))
-            .border_t_1()
+            .when(self.ruled_above, |this| this.border_t_1())
             .border_b_1()
             .border_color(color(p.rule))
             .cursor_pointer()

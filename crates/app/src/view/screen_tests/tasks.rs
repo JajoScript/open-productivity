@@ -649,3 +649,17 @@ fn the_focus_line_is_outside_the_border_of_the_control(cx: &mut TestAppContext) 
     key(&mut app, "tab");
     assert!(has_focus(&mut app, "detail-urgent"));
 }
+
+#[gpui_kit::test]
+fn the_list_starts_without_a_rule_of_its_own(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    add_all(&mut app, &["Uno", "Dos"]);
+    let uno = row(&mut app, "Uno");
+    app.cx.update(|window, _| {
+        assert_eq!(
+            window.find(uno).bounds().top(),
+            window.find("tasks-pending").bounds().top()
+        );
+    });
+}

@@ -381,8 +381,7 @@ impl AppView {
                     .role(Role::List)
                     .aria_label(text::pending_tasks(l))
                     .v_flex()
-                    .border_t_1()
-                    .border_color(color(p.ink))
+                    // No rule above the first row: the edge of the field is just over it.
                     .children(rows),
             );
         }
@@ -400,6 +399,8 @@ impl AppView {
                             done_count,
                             open,
                         )
+                        // At the start of the list the edge of the field is just over it.
+                        .ruled_above(!pending.is_empty())
                         .on_press(move |_, cx| {
                             app.update(cx, |this, cx| {
                                 this.completed_open = !this.completed_open;
