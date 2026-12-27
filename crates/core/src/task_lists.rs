@@ -104,6 +104,8 @@ mod tests {
             }),
             urgent: false,
             important: false,
+            group: None,
+            position: created_at,
         }
     }
 

@@ -6,6 +6,7 @@ mod database;
 pub mod dates;
 mod device;
 mod fsutil;
+mod group;
 mod preferences;
 mod task;
 pub mod task_lists;
@@ -16,6 +17,7 @@ pub use database::{
     Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Version, publish,
 };
 pub use device::{Device, this_device};
+pub use group::{Group, GroupError, GroupId};
 pub use preferences::{Language, MotionPreference, Preferences, RecentWorkspace, ThemePreference};
 pub use rusqlite::Connection;
 pub use task::{Due, Task, TaskChange, TaskError, TaskId};

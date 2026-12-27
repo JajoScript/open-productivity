@@ -160,7 +160,7 @@ fn a_database_from_0_1_is_migrated_and_keeps_its_settings() {
     write_0_1(&dir.join(DB_FILE), &ws, &author);
 
     let db = Database::open(&data, &ws, &author).unwrap();
-    assert_eq!(user_version(&db.conn).unwrap(), 4);
+    assert_eq!(user_version(&db.conn).unwrap(), 5);
     assert_eq!(db.get_setting("k").unwrap().as_deref(), Some("from 0.1"));
     assert!(db.tasks().unwrap().is_empty());
     // Migrating is not a change of the user's.
@@ -198,7 +198,7 @@ fn loading_a_copy_from_0_1_leaves_the_new_schema() {
     let before = fs::read(&copy).unwrap();
 
     b.sync_from();
-    assert_eq!(user_version(&b.db.conn).unwrap(), 4);
+    assert_eq!(user_version(&b.db.conn).unwrap(), 5);
     assert_eq!(b.get().as_deref(), Some("from 0.1"));
     assert!(b.db.tasks().unwrap().is_empty());
     b.db.add_task("new").unwrap();
@@ -413,7 +413,7 @@ fn a_database_from_schema_3_keeps_its_tasks() {
     write_schema_3(&dir.join(DB_FILE), &ws, &author);
 
     let db = Database::open(&data, &ws, &author).unwrap();
-    assert_eq!(user_version(&db.conn).unwrap(), 4);
+    assert_eq!(user_version(&db.conn).unwrap(), 5);
     assert_migrated_tasks(&db.tasks().unwrap());
     assert_eq!(db.state().unwrap().counters[&author.id], 1);
 }
@@ -429,7 +429,7 @@ fn loading_a_copy_from_schema_3_migrates_it() {
     write_schema_3(&copy, &b.ws, &old);
 
     b.sync_from();
-    assert_eq!(user_version(&b.db.conn).unwrap(), 4);
+    assert_eq!(user_version(&b.db.conn).unwrap(), 5);
     assert_migrated_tasks(&b.db.tasks().unwrap());
 }
 
@@ -603,7 +603,7 @@ fn a_task_added_with_a_date_is_one_change() {
     let mut a = pc(tmp.path());
     let date = Date::constant(2027, 1, 9);
     let due = Some(Due { date, time: None });
-    let task = a.db.add_task_due(" milk ", due).unwrap();
+    let task = a.db.add_task_in(" milk ", None, due).unwrap();
     assert_eq!(task.title, "milk");
     assert_eq!(task.due, due);
     assert_eq!(changes(&a), 1);

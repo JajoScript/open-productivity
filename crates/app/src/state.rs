@@ -488,7 +488,7 @@ impl Session {
     pub fn add_task_on(&mut self, title: &str, date: Option<Date>) -> Option<TaskId> {
         let db = self.database.as_mut()?;
         let due = date.map(|date| Due { date, time: None });
-        let added = match db.add_task_due(title, due) {
+        let added = match db.add_task_in(title, None, due) {
             Ok(task) => task.id,
             Err(TaskError::EmptyTitle) => return None,
             Err(e) => {

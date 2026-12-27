@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::database::{now_millis, uuid_column};
 use crate::dates::{Date, Time};
+use crate::group::GroupId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(pub(crate) Uuid);
@@ -31,6 +32,10 @@ pub struct Task {
     pub due: Option<Due>,
     pub urgent: bool,
     pub important: bool,
+    /// `None`: in the inbox.
+    pub group: Option<GroupId>,
+    /// The manual order within its group or the inbox.
+    pub position: i64,
 }
 
 /// Local, without a time zone. Times are kept to the minute.
@@ -54,7 +59,7 @@ pub enum TaskChange {
 #[derive(Debug)]
 pub enum TaskError {
     EmptyTitle,
-    /// There is no such task, or it was deleted.
+    /// There is no such task or group, or it was deleted.
     NotFound,
     Sqlite(rusqlite::Error),
 }
@@ -63,7 +68,7 @@ impl fmt::Display for TaskError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyTitle => write!(f, "the task has no title"),
-            Self::NotFound => write!(f, "the task does not exist"),
+            Self::NotFound => write!(f, "the task or the group does not exist"),
             Self::Sqlite(e) => write!(f, "database error: {e}"),
         }
     }
@@ -84,8 +89,19 @@ impl From<rusqlite::Error> for TaskError {
     }
 }
 
-/// A new pending task with `title` as given: the caller has already checked it.
-pub(crate) fn insert(tx: &Transaction, title: &str) -> rusqlite::Result<Task> {
+/// A new pending task at the end of `group`, with `title` and `group` as given: the caller
+/// has already checked them.
+pub(crate) fn insert(
+    tx: &Transaction,
+    title: &str,
+    group: Option<GroupId>,
+) -> rusqlite::Result<Task> {
+    let position: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM task
+         WHERE group_id IS ?1 AND deleted_at IS NULL",
+        [group.map(|g| g.to_string())],
+        |r| r.get(0),
+    )?;
     let task = Task {
         id: TaskId(Uuid::now_v7()),
         title: title.to_string(),
@@ -95,16 +111,25 @@ pub(crate) fn insert(tx: &Transaction, title: &str) -> rusqlite::Result<Task> {
         due: None,
         urgent: false,
         important: false,
+        group,
+        position,
     };
     tx.execute(
-        "INSERT INTO task (id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-        params![task.id.to_string(), task.title, task.created_at],
+        "INSERT INTO task (id, title, created_at, updated_at, group_id, position)
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
+        params![
+            task.id.to_string(),
+            task.title,
+            task.created_at,
+            task.group.map(|g| g.to_string()),
+            task.position
+        ],
     )?;
     Ok(task)
 }
 
-const COLUMNS: &str =
-    "id, title, created_at, completed_at, note, due_date, due_time, urgent, important";
+const COLUMNS: &str = "id, title, created_at, completed_at, note, due_date, due_time, urgent, \
+     important, group_id, position";
 
 pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     let mut stmt = conn.prepare(&format!(
@@ -128,6 +153,7 @@ pub(crate) fn find(conn: &Connection, id: &TaskId) -> rusqlite::Result<Option<Ta
 fn from_row(r: &Row) -> rusqlite::Result<Task> {
     let date: Option<Date> = due_column(r, 5)?;
     let time = due_column(r, 6)?;
+    let group: Option<String> = r.get(9)?;
     Ok(Task {
         id: TaskId(uuid_column(&r.get::<_, String>(0)?)?),
         title: r.get(1)?,
@@ -137,6 +163,8 @@ fn from_row(r: &Row) -> rusqlite::Result<Task> {
         due: date.map(|date| Due { date, time }),
         urgent: r.get(7)?,
         important: r.get(8)?,
+        group: group.map(|id| uuid_column(&id)).transpose()?.map(GroupId),
+        position: r.get(10)?,
     })
 }
 
@@ -219,5 +247,45 @@ pub(crate) fn write_completed(
         "UPDATE task SET completed_at = ?2, updated_at = ?3 WHERE id = ?1",
         params![id.to_string(), completed.then_some(now), now],
     )?;
+    Ok(())
+}
+
+/// A task as far as the manual order is concerned.
+pub(crate) struct Placed {
+    pub id: TaskId,
+    pub pending: bool,
+}
+
+/// The tasks of a group (or the inbox) that are not deleted, completed ones included, in
+/// manual order.
+pub(crate) fn in_group(conn: &Connection, group: Option<GroupId>) -> rusqlite::Result<Vec<Placed>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, completed_at IS NULL FROM task WHERE group_id IS ?1 AND deleted_at IS NULL
+         ORDER BY position, created_at, id",
+    )?;
+    let tasks = stmt.query_map([group.map(|g| g.to_string())], |r| {
+        Ok(Placed {
+            id: TaskId(uuid_column(&r.get::<_, String>(0)?)?),
+            pending: r.get(1)?,
+        })
+    })?;
+    tasks.collect()
+}
+
+/// Puts `tasks`, in this order, in `group`; only the ones that move are written.
+pub(crate) fn place(
+    tx: &Transaction,
+    tasks: &[Placed],
+    group: Option<GroupId>,
+) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(
+        "UPDATE task SET group_id = ?2, position = ?3, updated_at = ?4
+         WHERE id = ?1 AND (group_id IS NOT ?2 OR position <> ?3)",
+    )?;
+    let group = group.map(|g| g.to_string());
+    let now = now_millis();
+    for (position, task) in tasks.iter().enumerate() {
+        stmt.execute(params![task.id.to_string(), group, position as i64, now])?;
+    }
     Ok(())
 }

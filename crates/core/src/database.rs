@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::dates::Date;
 use crate::device::Device;
+use crate::group::{self, Group, GroupError, GroupId};
 use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
 use crate::workspace::Workspace;
 
@@ -21,6 +22,8 @@ mod arrival;
 mod backup;
 #[cfg(test)]
 mod fixes;
+#[cfg(test)]
+mod groups_tests;
 mod lock;
 mod publish;
 #[cfg(test)]
@@ -32,11 +35,12 @@ pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version}
 pub use publish::publish;
 
 /// Migration N is at index N-1 and sets `user_version` to N.
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 5] = [
     include_str!("../migrations/0001_setting.sql"),
     include_str!("../migrations/0002_sync.sql"),
     include_str!("../migrations/0003_task.sql"),
     include_str!("../migrations/0004_task_detail.sql"),
+    include_str!("../migrations/0005_task_group.sql"),
 ];
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
@@ -213,26 +217,172 @@ impl Database {
 
     /// Trims the title; an empty one is `Err(TaskError::EmptyTitle)`.
     pub fn add_task(&mut self, title: &str) -> Result<Task, TaskError> {
-        self.add_task_due(title, None)
+        self.add_task_in(title, None, None)
     }
 
-    /// Like `add_task`, with its due date and time set in the same change.
-    pub fn add_task_due(&mut self, title: &str, due: Option<Due>) -> Result<Task, TaskError> {
+    /// Like `add_task`, at the end of `group` and with its due date and time, all in the
+    /// same change.
+    pub fn add_task_in(
+        &mut self,
+        title: &str,
+        group: Option<GroupId>,
+        due: Option<Due>,
+    ) -> Result<Task, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Err(TaskError::EmptyTitle);
         }
-        let mut added = None;
-        self.apply(|tx| {
-            let mut new = task::insert(tx, title)?;
+        self.try_apply(|tx| {
+            if let Some(id) = group
+                && !group::list(tx)?.iter().any(|g| g.id == id)
+            {
+                return Err(TaskError::NotFound);
+            }
+            let mut new = task::insert(tx, title, group)?;
             if due.is_some() {
                 new = task::changed(&new, TaskChange::Due(due));
                 task::write_detail(tx, &new)?;
             }
-            added = Some(new);
-            Ok(true)
-        })?;
-        Ok(added.expect("a change that succeeded ran"))
+            Ok((new, true))
+        })
+    }
+
+    /// Moves a task to `group` (`None`: the inbox), where it ends up at `index` among the
+    /// pending ones; `None`, or past the last one, puts it at the end. Leaving it where it
+    /// is is not a change, and neither is moving a completed task within its group.
+    pub fn move_task(
+        &mut self,
+        id: &TaskId,
+        group: Option<GroupId>,
+        index: Option<usize>,
+    ) -> Result<Task, TaskError> {
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            if let Some(to) = group
+                && !group::list(tx)?.iter().any(|g| g.id == to)
+            {
+                return Err(TaskError::NotFound);
+            }
+            let same = current.group == group;
+            let pending = current.completed_at.is_none();
+            let mut tasks = task::in_group(tx, group)?;
+            let mut before = 0;
+            if let Some(at) = tasks.iter().position(|t| t.id == *id) {
+                before = tasks[..at].iter().filter(|t| t.pending).count();
+                tasks.remove(at);
+            }
+            let others: Vec<usize> = (0..tasks.len()).filter(|&i| tasks[i].pending).collect();
+            let index = index.map_or(others.len(), |i| i.min(others.len()));
+            if same && (!pending || index == before) {
+                return Ok((current, false));
+            }
+            let at = others.get(index).copied().unwrap_or(tasks.len());
+            tasks.insert(at, task::Placed { id: *id, pending });
+            task::place(tx, &tasks, group)?;
+            if !same {
+                task::place(tx, &task::in_group(tx, current.group)?, current.group)?;
+            }
+            let moved = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            Ok((moved, true))
+        })
+    }
+
+    /// The groups that are not deleted, by parent (the top level first) and then position.
+    pub fn groups(&self) -> Result<Vec<Group>, rusqlite::Error> {
+        group::list(&self.conn)
+    }
+
+    /// Trims the name and puts the group after its siblings.
+    pub fn add_group(&mut self, name: &str, parent: Option<GroupId>) -> Result<Group, GroupError> {
+        let name = group_name(name)?;
+        self.try_apply(|tx| {
+            let groups = group::list(tx)?;
+            if let Some(parent) = parent {
+                let parent = find_group(&groups, parent)?;
+                if parent.parent.is_some() {
+                    return Err(GroupError::TooDeep);
+                }
+            }
+            group::check_name(&groups, name, parent, None)?;
+            Ok((group::insert(tx, &groups, name, parent)?, true))
+        })
+    }
+
+    /// Saving the name it already has is not a change.
+    pub fn rename_group(&mut self, id: GroupId, name: &str) -> Result<Group, GroupError> {
+        let name = group_name(name)?;
+        self.try_apply(|tx| {
+            let groups = group::list(tx)?;
+            let mut renamed = find_group(&groups, id)?.clone();
+            if renamed.name == name {
+                return Ok((renamed, false));
+            }
+            group::check_name(&groups, name, renamed.parent, Some(id))?;
+            group::write_name(tx, id, name)?;
+            renamed.name = name.to_string();
+            Ok((renamed, true))
+        })
+    }
+
+    /// Moves a group under `parent` (`None`: the top level), where it ends up at `index`
+    /// among its new siblings, itself not counted; past the last one puts it at the end.
+    /// Leaving it where it is is not a change.
+    pub fn move_group(
+        &mut self,
+        id: GroupId,
+        parent: Option<GroupId>,
+        index: usize,
+    ) -> Result<(), GroupError> {
+        self.try_apply(|tx| {
+            let groups = group::list(tx)?;
+            let moved = find_group(&groups, id)?;
+            let same = moved.parent == parent;
+            if let Some(to) = parent {
+                if to == id || find_group(&groups, to)?.parent.is_some() {
+                    return Err(GroupError::TooDeep);
+                }
+                if groups.iter().any(|g| g.parent == Some(id)) {
+                    return Err(GroupError::HasSubgroups);
+                }
+            }
+            if !same {
+                group::check_name(&groups, &moved.name, parent, Some(id))?;
+            }
+            let mut siblings = children(&groups, parent);
+            let before = siblings.iter().position(|g| *g == id);
+            siblings.retain(|g| *g != id);
+            let index = index.min(siblings.len());
+            if before == Some(index) {
+                return Ok(((), false));
+            }
+            siblings.insert(index, id);
+            group::place(tx, &siblings, parent)?;
+            if !same {
+                let mut left = children(&groups, moved.parent);
+                left.retain(|g| *g != id);
+                group::place(tx, &left, moved.parent)?;
+            }
+            Ok(((), true))
+        })
+    }
+
+    /// Marks the group and its subgroups as deleted. No task is deleted: theirs go to the
+    /// end of the inbox, the group's own first and then each subgroup's, in their order.
+    pub fn delete_group(&mut self, id: GroupId) -> Result<(), GroupError> {
+        self.try_apply(|tx| {
+            let groups = group::list(tx)?;
+            let parent = find_group(&groups, id)?.parent;
+            let mut inbox = task::in_group(tx, None)?;
+            for gone in std::iter::once(id).chain(children(&groups, Some(id))) {
+                inbox.extend(task::in_group(tx, Some(gone))?);
+                group::mark_deleted(tx, gone)?;
+            }
+            task::place(tx, &inbox, None)?;
+            let mut left = children(&groups, parent);
+            left.retain(|g| *g != id);
+            group::place(tx, &left, parent)?;
+            Ok(((), true))
+        })
     }
 
     /// Pending first, then completed, each by `created_at`; deleted ones are left out.
@@ -362,9 +512,55 @@ impl Database {
         Ok(())
     }
 
+    /// `apply` for a change that can be refused: a refusal is rolled back and not counted.
+    /// `change` returns its result and whether anything changed.
+    fn try_apply<T, E: From<rusqlite::Error>>(
+        &mut self,
+        change: impl FnOnce(&rusqlite::Transaction) -> Result<(T, bool), E>,
+    ) -> Result<T, E> {
+        let mut outcome = None;
+        self.apply(|tx| {
+            Ok(match change(tx) {
+                Ok((value, changed)) => {
+                    outcome = Some(Ok(value));
+                    changed
+                }
+                Err(e) => {
+                    outcome = Some(Err(e));
+                    false
+                }
+            })
+        })?;
+        outcome.expect("a change that succeeded ran")
+    }
+
     pub(crate) fn state(&self) -> rusqlite::Result<State> {
         read_state(&self.conn)
     }
+}
+
+/// The name trimmed; an empty one is refused.
+fn group_name(name: &str) -> Result<&str, GroupError> {
+    match name.trim() {
+        "" => Err(GroupError::EmptyName),
+        name => Ok(name),
+    }
+}
+
+fn find_group(groups: &[Group], id: GroupId) -> Result<&Group, GroupError> {
+    groups
+        .iter()
+        .find(|g| g.id == id)
+        .ok_or(GroupError::NotFound)
+}
+
+/// The groups right under `parent`, in order, as `group::list` gives them.
+fn children(groups: &[Group], parent: Option<GroupId>) -> Vec<GroupId> {
+    groups
+        .iter()
+        .filter(|g| g.parent == parent)
+        .map(|g| g.id)
+        .collect()
 }
 
 fn workspace_dir(data_dir: &Path, ws: &Workspace) -> PathBuf {
@@ -654,7 +850,7 @@ mod tests {
         assert!(!root.join("data/open-productivity.db").exists());
 
         let conn = &db.conn;
-        assert_eq!(user_version(conn).unwrap(), 4);
+        assert_eq!(user_version(conn).unwrap(), 5);
         let fk: bool = conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
@@ -712,7 +908,7 @@ mod tests {
 
         match Database::open(&data, &ws, &device("A")) {
             Err(DatabaseError::NewerSchema { found, supported }) => {
-                assert_eq!((found, supported), (99, 4));
+                assert_eq!((found, supported), (99, 5));
             }
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }
