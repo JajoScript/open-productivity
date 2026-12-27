@@ -213,13 +213,23 @@ impl Database {
 
     /// Trims the title; an empty one is `Err(TaskError::EmptyTitle)`.
     pub fn add_task(&mut self, title: &str) -> Result<Task, TaskError> {
+        self.add_task_due(title, None)
+    }
+
+    /// Like `add_task`, with its due date and time set in the same change.
+    pub fn add_task_due(&mut self, title: &str, due: Option<Due>) -> Result<Task, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Err(TaskError::EmptyTitle);
         }
         let mut added = None;
         self.apply(|tx| {
-            added = Some(task::insert(tx, title)?);
+            let mut new = task::insert(tx, title)?;
+            if due.is_some() {
+                new = task::changed(&new, TaskChange::Due(due));
+                task::write_detail(tx, &new)?;
+            }
+            added = Some(new);
             Ok(true)
         })?;
         Ok(added.expect("a change that succeeded ran"))

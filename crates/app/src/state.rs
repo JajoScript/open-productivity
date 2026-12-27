@@ -487,7 +487,8 @@ impl Session {
     /// is not an error.
     pub fn add_task_on(&mut self, title: &str, date: Option<Date>) -> Option<TaskId> {
         let db = self.database.as_mut()?;
-        let added = match db.add_task(title) {
+        let due = date.map(|date| Due { date, time: None });
+        let added = match db.add_task_due(title, due) {
             Ok(task) => task.id,
             Err(TaskError::EmptyTitle) => return None,
             Err(e) => {
@@ -495,13 +496,6 @@ impl Session {
                 return None;
             }
         };
-        if let Some(date) = date {
-            let due = Some(Due { date, time: None });
-            if let Err(e) = db.update_task(&added, TaskChange::Due(due)) {
-                self.task_failed(&e);
-                return Some(added);
-            }
-        }
         self.task_saved();
         Some(added)
     }

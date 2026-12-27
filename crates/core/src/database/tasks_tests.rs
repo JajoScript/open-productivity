@@ -596,3 +596,16 @@ fn rescheduled_tasks_travel_to_another_computer() {
     b.sync_from();
     assert_eq!(b.db.tasks().unwrap()[0].due, Some(due(12, Some((21, 30)))));
 }
+
+#[test]
+fn a_task_added_with_a_date_is_one_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let date = Date::constant(2027, 1, 9);
+    let due = Some(Due { date, time: None });
+    let task = a.db.add_task_due(" milk ", due).unwrap();
+    assert_eq!(task.title, "milk");
+    assert_eq!(task.due, due);
+    assert_eq!(changes(&a), 1);
+    assert_eq!(a.db.tasks().unwrap(), vec![task]);
+}
