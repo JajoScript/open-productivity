@@ -8,6 +8,7 @@ mod device;
 mod fsutil;
 mod preferences;
 mod task;
+pub mod task_lists;
 mod week;
 mod workspace;
 
