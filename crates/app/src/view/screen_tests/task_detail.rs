@@ -374,7 +374,7 @@ fn beside_the_list_when_wide_and_in_its_place_when_narrow(cx: &mut TestAppContex
     app.cx.update(|window, _| {
         let detail = window.find("detail").bounds();
         let list = window.find("tasks-list").bounds();
-        assert_eq!(detail.size.width, px(400.));
+        assert_eq!(detail.size.width, px(360.));
         assert!(list.right() <= detail.left());
         assert!(window.try_find("detail-back").is_none());
     });
@@ -385,7 +385,7 @@ fn beside_the_list_when_wide_and_in_its_place_when_narrow(cx: &mut TestAppContex
     assert!(!app.present("task-new"));
     assert_eq!(app.label("detail-back"), "Volver a Entrada");
     app.cx.update(|window, _| {
-        assert!(window.find("detail").bounds().size.width > px(400.));
+        assert!(window.find("detail").bounds().size.width > px(360.));
     });
     click(&mut app, "detail-back");
     assert!(!app.present("detail"));

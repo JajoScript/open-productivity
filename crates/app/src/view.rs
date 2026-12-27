@@ -9,6 +9,7 @@ mod home;
 mod layout;
 mod panel;
 mod parts;
+pub(crate) mod scale;
 mod settings;
 mod sidebar;
 mod task_detail;
@@ -940,8 +941,8 @@ impl Render for AppView {
                     let notice = parts::notices(self.session.notices(), l, p).map(|list| {
                         div()
                             .flex_none()
-                            .px(px(28.))
-                            .py(px(14.))
+                            .px(px(scale::MARGIN))
+                            .py(px(scale::ROW_PAD))
                             .border_b_1()
                             .border_color(color(p.rule))
                             .child(list)

@@ -10,6 +10,7 @@ use gpui_kit::{App, Hsla, WindowAppearance, rgb};
 use open_productivity_core::ThemePreference;
 
 use crate::fonts;
+use crate::view::scale;
 
 const THEME_NAME_LIGHT: &str = "Open Productivity Light";
 const THEME_NAME_DARK: &str = "Open Productivity Dark";
@@ -104,7 +105,7 @@ fn config(mode: ThemeMode, font_loaded: bool) -> ThemeConfig {
     .into();
     config.mode = mode;
     config.is_default = false;
-    config.font_size = Some(15.);
+    config.font_size = Some(scale::TEXT);
     if font_loaded {
         config.font_family = Some(fonts::BODY.into());
     }

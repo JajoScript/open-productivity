@@ -19,6 +19,7 @@ use super::controls::{Action, IconButton, Kind, RecentRow};
 use super::layout;
 use super::panel::show;
 use super::parts::{breakable_name, follow, grid_cell, label_text, notices, split_path, title};
+use super::scale::*;
 use crate::lettering::{self, Lettering};
 use crate::text;
 use crate::theme::{self, color};
@@ -62,8 +63,8 @@ pub fn logo_props(language: Language, w: f32, h: f32, recent: bool) -> LogoProps
             body_px: lay.body_px,
             pad_top: lay.pad_top,
             pad_bottom: lay.pad_bottom,
-            pad_left: 48.,
-            pad_right: 24.,
+            pad_left: MARGIN,
+            pad_right: MARGIN,
             small: false,
         }
     }
@@ -83,7 +84,7 @@ pub fn build_logo(
         .v_flex()
         .map(|this| {
             if props.small {
-                this.gap(px(14.))
+                this.gap(px(ROW_PAD))
             } else {
                 this.justify_between()
             }
@@ -123,11 +124,11 @@ pub fn build_logo(
                 .text_size(px(props.body_px))
                 .map(|this| {
                     if props.small {
-                        this.max_w(px(440.))
+                        this.max_w(px(NOTE_WIDTH))
                             .line_height(relative(1.4))
                             .text_color(color(p.ink_soft))
                     } else {
-                        this.max_w(px(500.))
+                        this.max_w(px(LEAD_WIDTH))
                             .line_height(relative(1.32))
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                     }
@@ -198,7 +199,7 @@ impl AppView {
         let focus_create = focus_to
             .as_ref()
             .is_some_and(|id| *id == ElementId::from("create"));
-        let [create, open] = self.folder_actions(focus_create, 264., cx);
+        let [create, open] = self.folder_actions(focus_create, ACTION_WIDTH, cx);
         let actions = div()
             .id("welcome-actions")
             .test_support()
@@ -209,10 +210,14 @@ impl AppView {
             // to this one may grow and the buttons must stay where they are.
             .items_start()
             .content_start()
-            .gap(px(14.))
-            .px(px(48.))
+            .gap(px(ROW_PAD))
+            .px(px(MARGIN))
             .pt(px(lay.actions_pad))
-            .pb(px(if lay.compact { lay.actions_pad } else { 24. }))
+            .pb(px(if lay.compact {
+                lay.actions_pad
+            } else {
+                BLOCK_GAP
+            }))
             .min_h(px(actions_h))
             .bg(color(p.sheet))
             .map(|this| {
@@ -236,7 +241,7 @@ impl AppView {
             .flex_1()
             .min_w_0()
             .when(lay.stacked || lay.compact, |this| {
-                this.border_t_1().min_h(px(96.))
+                this.border_t_1().min_h(px(layout::SIDE_MIN))
             })
             .when(!(lay.stacked || lay.compact), |this| this.border_l_1())
             .border_color(rule)
@@ -244,8 +249,8 @@ impl AppView {
                 div()
                     .relative()
                     .v_flex()
-                    .gap(px(16.))
-                    .p(px(24.))
+                    .gap(px(ITEM_GAP))
+                    .p(px(BLOCK_GAP))
                     .children(notices)
                     .children(field),
             );
@@ -366,7 +371,7 @@ impl AppView {
                 div()
                     .id("welcome-intro")
                     .test_support()
-                    .text_size(px(15.))
+                    .text_size(px(TEXT))
                     .line_height(relative(1.4))
                     .text_color(color(p.ink_soft))
                     .child(text::recent_intro(l)),
@@ -380,7 +385,7 @@ impl AppView {
                             this.v_flex().items_start()
                         }
                     })
-                    .gap(px(14.))
+                    .gap(px(ROW_PAD))
                     .child(create)
                     .child(open),
             );
@@ -393,7 +398,7 @@ impl AppView {
                 .test_support()
                 .flex_none()
                 .v_flex()
-                .gap(px(16.))
+                .gap(px(ITEM_GAP))
                 .px(px(lay.pad_x))
                 .pt(px(lay.list_pad_top))
                 .children(notices)
@@ -536,18 +541,23 @@ impl AppView {
                         }),
                     )
                     .child(
-                        div().flex_none().h_flex().items_center().px(px(8.)).child(
-                            IconButton::new(
-                                ("recent-forget", index),
-                                text::recent_forget(l, &entry.name),
-                                IconName::Close,
-                            )
-                            .on_press(move |_, cx| {
-                                forget
-                                    .update(cx, |this, cx| this.forget_recent(index, cx))
-                                    .ok();
-                            }),
-                        ),
+                        div()
+                            .flex_none()
+                            .h_flex()
+                            .items_center()
+                            .px(px(INLINE_GAP))
+                            .child(
+                                IconButton::new(
+                                    ("recent-forget", index),
+                                    text::recent_forget(l, &entry.name),
+                                    IconName::Close,
+                                )
+                                .on_press(move |_, cx| {
+                                    forget
+                                        .update(cx, |this, cx| this.forget_recent(index, cx))
+                                        .ok();
+                                }),
+                            ),
                     )
             })
             .collect::<Vec<_>>();
@@ -621,7 +631,7 @@ impl AppView {
                     .items_baseline()
                     .justify_between()
                     .child(
-                        title(17.)
+                        title(TEXT_SECTION)
                             .id("recent-title")
                             .test_support()
                             .role(Role::Heading)
@@ -652,19 +662,19 @@ impl AppView {
         let app = cx.weak_entity();
         div()
             .v_flex()
-            .gap(px(8.))
+            .gap(px(INLINE_GAP))
             .child(label_text(p).child(text::path_placeholder(l)))
             .child(
                 div()
                     .h_flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(CONTROL_GAP))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .bg(color(p.sheet))
-                            .child(Input::new(&self.path_input).id("path").h(px(54.))),
+                            .child(Input::new(&self.path_input).id("path").h(px(BUTTON_HEIGHT))),
                     )
                     .child(Action::new("path-submit", Kind::Secondary, label).on_press(
                         move |window, cx| {

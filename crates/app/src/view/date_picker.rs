@@ -28,12 +28,9 @@ use open_productivity_core::{Language, Weekday};
 
 use super::controls::{Chip, DayCell, IconButton};
 use super::parts::title;
+use super::scale::*;
 use crate::text;
 use crate::theme::{self, Palette, color};
-
-const FIELD_HEIGHT: f32 = 44.;
-const TIME_WIDTH: f32 = 120.;
-const CALENDAR_WIDTH: f32 = 344.;
 
 type OnChange<T> = Rc<dyn Fn(Option<T>, &mut Window, &mut App)>;
 
@@ -100,12 +97,13 @@ fn field_box(id: &'static str, focused: bool, enabled: bool, p: Palette) -> Stat
         .h(px(FIELD_HEIGHT))
         .min_w_0()
         .bg(color(p.sheet))
-        .text_size(px(15.))
+        .text_size(px(TEXT))
         .map(|this| {
+            // The border takes its width from the padding, so the text does not move.
             if focused {
-                this.border_2().px(px(10.))
+                this.border_2().px(px(ROW_PAD - 2.))
             } else {
-                this.border_1().px(px(11.))
+                this.border_1().px(px(ROW_PAD - 1.))
             }
         })
         .border_color(color(if enabled { p.ink } else { p.rule }))
@@ -117,7 +115,7 @@ fn under_field(id: &'static str, said: String, understood: bool, p: Palette) -> 
         .id(id)
         .role(Role::Label)
         .aria_label(said.clone())
-        .text_size(px(13.))
+        .text_size(px(TEXT_SECONDARY))
         .text_color(color(if understood { p.ink_soft } else { p.error }))
         .child(said)
 }
@@ -326,7 +324,6 @@ impl DateField {
         let arrow = |id: &'static str, name: &'static str, icon, months: i32| {
             let view = view.clone();
             IconButton::new(id, name, icon)
-                .size(36.)
                 .on_press(move |_, cx| view.update(cx, |this, cx| this.move_months(months, cx)))
         };
         let header = div()
@@ -340,7 +337,7 @@ impl DateField {
                 -1,
             ))
             .child(
-                title(15.)
+                title(TEXT)
                     .id("calendar-month")
                     .test_support()
                     .role(Role::Label)
@@ -358,7 +355,7 @@ impl DateField {
             .id("calendar-weekdays")
             .role(Role::Row)
             .h_flex()
-            .gap(px(2.))
+            .gap(px(HAIR_GAP))
             .children(self.settings.first_weekday.week_from().map(|day| {
                 div()
                     .id(ElementId::Name(format!("weekday-{day:?}").into()))
@@ -367,10 +364,10 @@ impl DateField {
                     .aria_label(text::weekday_name(l, day))
                     .flex_1()
                     .min_w_0()
-                    .h(px(24.))
+                    .h(px(WEEKDAY_HEIGHT))
                     .h_flex()
                     .justify_center()
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_SECONDARY))
                     .text_color(color(p.ink_soft))
                     .child(text::weekday_short(l, day))
             }));
@@ -384,7 +381,7 @@ impl DateField {
                     .id(("calendar-week", week))
                     .role(Role::Row)
                     .h_flex()
-                    .gap(px(2.))
+                    .gap(px(HAIR_GAP))
                     .children(cells),
             );
         }
@@ -394,7 +391,7 @@ impl DateField {
             .role(Role::Grid)
             .aria_label(month)
             .v_flex()
-            .gap(px(2.))
+            .gap(px(HAIR_GAP))
             .on_key_down(cx.listener(Self::key_in_grid))
             .child(weekdays)
             .children(rows);
@@ -408,8 +405,8 @@ impl DateField {
         let today = self.settings.today;
         let shortcuts = div()
             .h_flex()
-            .gap(px(8.))
-            .pt(px(10.))
+            .gap(px(INLINE_GAP))
+            .pt(px(CONTROL_GAP))
             .border_t_1()
             .border_color(color(p.rule))
             .child(shortcut(
@@ -434,10 +431,10 @@ impl DateField {
             .track_focus(&self.calendar)
             .w(px(CALENDAR_WIDTH))
             .v_flex()
-            .gap(px(10.))
-            .px(px(16.))
-            .pt(px(14.))
-            .pb(px(16.))
+            .gap(px(CONTROL_GAP))
+            .px(px(ITEM_GAP))
+            .pt(px(ROW_PAD))
+            .pb(px(ITEM_GAP))
             .bg(color(p.sheet))
             .border_1()
             .border_color(color(p.ink))
@@ -499,7 +496,7 @@ impl Render for DateField {
                                 .id("date-input")
                                 .aria_label(text::date_label(l))
                                 .appearance(false)
-                                .text_size(px(15.)),
+                                .text_size(px(TEXT)),
                         ),
                     ),
             )
@@ -535,14 +532,14 @@ impl Render for DateField {
         let calendar = self.cursor.map(|cursor| self.calendar(cursor, cx));
         let popup = Popup::new("date-popup", row)
             .anchor(Anchor::TopLeft)
-            .offset(px(2.))
+            .offset(px(HAIR_GAP))
             .w_full()
             .when_some(calendar, |this, calendar| this.content(calendar));
 
         div()
             .v_flex()
             .w_full()
-            .gap(px(6.))
+            .gap(px(LABEL_GAP))
             .child(popup)
             .when_some(read, |this, read| {
                 let understood = read.is_some();
@@ -698,7 +695,7 @@ impl Render for TimeField {
         div()
             .v_flex()
             .items_start()
-            .gap(px(6.))
+            .gap(px(LABEL_GAP))
             .child(
                 field_box("time-box", focused, self.enabled, p)
                     .test_support()
@@ -710,7 +707,7 @@ impl Render for TimeField {
                                 .id("time-input")
                                 .aria_label(text::time_label(l))
                                 .appearance(false)
-                                .text_size(px(15.))
+                                .text_size(px(TEXT))
                                 .disabled(!self.enabled),
                         ),
                     ),

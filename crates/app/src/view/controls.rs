@@ -20,18 +20,12 @@ use gpui_kit::{
 };
 
 use super::parts::{label_text, title};
+use super::scale::*;
 use crate::fonts;
 use crate::theme::{self, Palette, color};
 
 /// What a control does when it is pressed, by pointer, by Enter or Space, or by a screen reader.
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// Height of an action and the cut of the primary one.
-pub const ACTION_HEIGHT: f32 = 54.;
-const CUT: f32 = 14.;
-/// Height of a segment of a segmented control.
-pub const SEGMENT_HEIGHT: f32 = 44.;
-pub const NAV_ITEM_HEIGHT: f32 = 42.;
 
 /// The focus handle of a control. It lives as long as the control keeps its id.
 fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
@@ -221,10 +215,10 @@ impl RenderOnce for Action {
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_none()
-            .h(px(ACTION_HEIGHT))
+            .h(px(BUTTON_HEIGHT))
             .when_some(self.width, |this, width| this.w(width))
-            .px(px(20.))
-            .gap(px(12.))
+            .px(px(BLOCK_GAP))
+            .gap(px(CONTROL_GAP))
             .justify_between()
             // The primary action has no border: one in the color of the fill would outline
             // the corner that is cut away.
@@ -233,7 +227,7 @@ impl RenderOnce for Action {
             })
             .bg(colors.fill)
             .text_color(colors.text)
-            .text_size(px(16.))
+            .text_size(px(TEXT))
             .font_weight(weight)
             .when(!self.disabled, |this| {
                 this.cursor_pointer()
@@ -242,7 +236,7 @@ impl RenderOnce for Action {
             })
             .child(div().min_w_0().child(self.label))
             .when_some(self.icon, |this, icon| {
-                this.child(Icon::new(icon).size(px(20.)).flex_none())
+                this.child(Icon::new(icon).size(px(ICON)).flex_none())
             })
             .when(cut, |this| this.child(corner(cover)))
             .when(focused, |this| {
@@ -369,9 +363,13 @@ impl RenderOnce for RecentRow {
                 .w_full()
                 .min_w_0()
                 .h_flex()
-                .gap(px(6.))
+                .gap(px(INLINE_GAP))
                 .text_color(error)
-                .child(Icon::new(IconName::TriangleAlert).size(px(13.)).flex_none())
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(ICON_SMALL))
+                        .flex_none(),
+                )
                 .child(div().min_w_0().child(missing)),
             None => div()
                 .id(("recent-path", index))
@@ -423,9 +421,9 @@ impl RenderOnce for RecentRow {
             .flex_1()
             .min_w_0()
             .justify_start()
-            .gap(px(16.))
-            .px(px(12.))
-            .py(px(14.))
+            .gap(px(ITEM_GAP))
+            .px(px(CONTROL_GAP))
+            .py(px(ROW_PAD))
             .cursor_pointer()
             .text_color(ink)
             .when(inverted, |this| this.bg(fill))
@@ -435,11 +433,11 @@ impl RenderOnce for RecentRow {
                     .id(("recent-number", index))
                     .test_support()
                     .flex_none()
-                    .w(px(52.))
+                    .w(px(NUMBER_WIDTH))
                     .whitespace_nowrap()
                     .font_family(fonts::DISPLAY)
                     .font_weight(FontWeight::EXTRA_BOLD)
-                    .text_size(px(30.))
+                    .text_size(px(TEXT_NUMBER))
                     .text_color(soft)
                     .child(format!("{:02}", index + 1)),
             )
@@ -449,26 +447,30 @@ impl RenderOnce for RecentRow {
                     .min_w_0()
                     .v_flex()
                     .items_start()
-                    .gap(px(3.))
+                    .gap(px(HAIR_GAP))
                     .child(
                         div()
                             .id(("recent-name", index))
                             .test_support()
                             .min_w_0()
-                            .text_size(px(17.))
+                            .text_size(px(TEXT_SECTION))
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_height(relative(1.25))
                             .when(is_missing, |this| this.text_color(soft))
                             .child(self.shown),
                     )
-                    .child(place.text_size(px(13.)).line_height(relative(1.3))),
+                    .child(
+                        place
+                            .text_size(px(TEXT_SECONDARY))
+                            .line_height(relative(1.3)),
+                    ),
             )
             .child(
                 div()
                     .id(("recent-key", index))
                     .test_support()
                     .flex_none()
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_SECONDARY))
                     .text_color(soft)
                     .child(self.shortcut),
             )
@@ -533,7 +535,7 @@ impl Glyph {
             },
         )
         .flex_none()
-        .size(px(16.))
+        .size(px(ICON))
     }
 }
 
@@ -705,7 +707,7 @@ impl RenderOnce for TaskRow {
 
         let mark = div()
             .flex_none()
-            .size(px(20.))
+            .size(px(CHECK_ROW))
             .h_flex()
             .items_center()
             .justify_center()
@@ -713,7 +715,7 @@ impl RenderOnce for TaskRow {
                 if completed {
                     this.bg(soft).child(
                         Icon::new(IconName::Check)
-                            .size(px(14.))
+                            .size(px(ICON_SMALL))
                             .text_color(if inverted { fill } else { paper }),
                     )
                 } else {
@@ -725,8 +727,8 @@ impl RenderOnce for TaskRow {
             div()
                 .h_flex()
                 .items_center()
-                .gap(px(6.))
-                .text_size(px(13.))
+                .gap(px(INLINE_GAP))
+                .text_size(px(TEXT_SECONDARY))
                 .line_height(relative(1.3))
                 .text_color(tint)
                 .when(past, |this| {
@@ -735,7 +737,7 @@ impl RenderOnce for TaskRow {
                             .id("row-overdue")
                             .test_support()
                             .flex_none()
-                            .child(Icon::new(IconName::TriangleAlert).size(px(13.))),
+                            .child(Icon::new(IconName::TriangleAlert).size(px(ICON_SMALL))),
                     )
                 })
                 .child(said)
@@ -744,8 +746,8 @@ impl RenderOnce for TaskRow {
             div()
                 .flex_none()
                 .h_flex()
-                .gap(px(6.))
-                .mt(px(2.))
+                .gap(px(INLINE_GAP))
+                .mt(px(HAIR_GAP))
                 .when_some(detail.urgent, |this, name| {
                     this.child(mark_icon("row-urgent", name, Glyph::Bolt, ink))
                 })
@@ -781,9 +783,10 @@ impl RenderOnce for TaskRow {
             })
             .on_key_down(walk(previous_box, next_box))
             .flex_none()
-            .size(px(36.))
-            .ml(px(4.))
-            .mt(px(7.))
+            .size(px(CHECK_TARGET))
+            // The box it draws sits at the padding of the row, on the first line.
+            .ml(px(ROW_PAD - (CHECK_TARGET - CHECK_ROW) / 2.))
+            .mt(px(ROW_PAD + (TEXT * 1.4 - CHECK_TARGET) / 2.))
             .child(mark);
 
         let body = Pressable::new(self.id.clone())
@@ -811,20 +814,20 @@ impl RenderOnce for TaskRow {
             .min_w_0()
             .justify_start()
             .items_start()
-            .gap(px(16.))
-            .pl(px(8.))
-            .pr(px(12.))
-            .py(px(14.))
+            .gap(px(ITEM_GAP))
+            .pl(px(ITEM_GAP - (CHECK_TARGET - CHECK_ROW) / 2.))
+            .pr(px(ROW_PAD))
+            .py(px(ROW_PAD))
             .text_color(ink)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .v_flex()
-                    .gap(px(3.))
+                    .gap(px(HAIR_GAP))
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(px(TEXT))
                             .line_height(relative(1.4))
                             .map(|this| {
                                 if completed {
@@ -922,18 +925,18 @@ impl RenderOnce for Disclosure {
             .relative()
             .flex_none()
             .w_full()
-            .h(px(44.))
+            .h(px(FIELD_HEIGHT))
             .justify_start()
-            .gap(px(10.))
-            .px(px(12.))
+            .gap(px(CONTROL_GAP))
+            .px(px(ROW_PAD))
             .border_t_1()
             .border_b_1()
             .border_color(color(p.rule))
             .cursor_pointer()
             .text_color(ink)
             .hover(|style| style.bg(hover))
-            .child(Icon::new(chevron).size(px(14.)).flex_none())
-            .child(title(15.).child(self.label))
+            .child(Icon::new(chevron).size(px(ICON_SMALL)).flex_none())
+            .child(title(TEXT).child(self.label))
             .child(label_text(p).child(self.count.to_string()))
             .when(focused, |this| this.child(focus_line(Line::Inside(ink))))
     }
@@ -1031,12 +1034,12 @@ impl RenderOnce for Segment {
                 })
             })
             .relative()
-            .h(px(SEGMENT_HEIGHT))
+            .h(px(FIELD_HEIGHT))
             .flex_1()
             .min_w_0()
-            .px(px(8.))
+            .px(px(CONTROL_GAP))
             .cursor_pointer()
-            .text_size(px(15.))
+            .text_size(px(TEXT))
             .when(!self.first, |this| this.border_l_1().border_color(ink))
             .map(|this| {
                 if chosen {
@@ -1128,11 +1131,11 @@ impl RenderOnce for NavItem {
             .w_full()
             .h(px(NAV_ITEM_HEIGHT))
             .flex_none()
-            .gap(px(12.))
+            .gap(px(ROW_PAD))
             .when(collapsed, |this| this.justify_center())
-            .when(!collapsed, |this| this.px(px(18.)).justify_start())
+            .when(!collapsed, |this| this.px(px(ITEM_GAP)).justify_start())
             .cursor_pointer()
-            .text_size(px(14.))
+            .text_size(px(TEXT))
             .map(|this| {
                 if active {
                     this.bg(ink)
@@ -1144,7 +1147,7 @@ impl RenderOnce for NavItem {
                         .hover(|style| style.bg(hover))
                 }
             })
-            .child(self.icon.size(px(18.)).flex_none())
+            .child(self.icon.size(px(ICON)).flex_none())
             .when(!collapsed, |this| {
                 this.child(div().min_w_0().overflow_hidden().child(self.label))
             })
@@ -1179,7 +1182,7 @@ impl IconButton {
             name: name.into(),
             icon,
             focus: None,
-            size: 32.,
+            size: ICON_BUTTON,
             framed: false,
             expanded: None,
             on_press: None,
@@ -1244,7 +1247,7 @@ impl RenderOnce for IconButton {
             .text_color(ink)
             .hover(|style| style.bg(hover))
             .active(|style| style.bg(pressed))
-            .child(Icon::new(self.icon).size(px(18.)))
+            .child(Icon::new(self.icon).size(px(ICON)))
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             .when(focused, |this| this.child(focus_line(Line::Outside(ink))))
     }
@@ -1329,11 +1332,11 @@ impl RenderOnce for Chip {
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_none()
-            .h(px(36.))
-            .px(px(12.))
-            .gap(px(10.))
+            .h(px(CHIP_HEIGHT))
+            .px(px(CONTROL_GAP))
+            .gap(px(CONTROL_GAP))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(px(TEXT_SECONDARY))
             .text_color(ink)
             .map(|this| match self.look {
                 ChipLook::Framed => this.border_1().border_color(ink),
@@ -1341,14 +1344,14 @@ impl RenderOnce for Chip {
                     .bg(ink)
                     .text_color(color(p.paper))
                     .font_weight(FontWeight::BOLD),
-                ChipLook::Plain => this.text_size(px(15.)),
+                ChipLook::Plain => this.text_size(px(TEXT)),
             })
             .when(self.look != ChipLook::Filled, |this| {
                 this.hover(|style| style.bg(hover))
                     .active(|style| style.bg(pressed))
             })
             .when_some(self.icon, |this, icon| {
-                this.child(Icon::new(icon).size(px(14.)))
+                this.child(Icon::new(icon).size(px(ICON_SMALL)))
             })
             .when_some(self.glyph, |this, glyph| this.child(glyph.draw(ink)))
             .child(self.label)
@@ -1410,12 +1413,12 @@ impl RenderOnce for Toggle {
             .relative()
             .flex_1()
             .min_w_0()
-            .h(px(44.))
-            .gap(px(8.))
+            .h(px(FIELD_HEIGHT))
+            .gap(px(CONTROL_GAP))
             .border_1()
             .border_color(ink)
             .cursor_pointer()
-            .text_size(px(15.))
+            .text_size(px(TEXT))
             .text_color(tint)
             .map(|this| {
                 if self.on {
@@ -1475,13 +1478,13 @@ impl RenderOnce for CheckBox {
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_none()
-            .size(px(22.))
+            .size(px(CHECK_DETAIL))
             .cursor_pointer()
             .map(|this| {
                 if self.checked {
                     this.bg(ink).child(
                         Icon::new(IconName::Check)
-                            .size(px(16.))
+                            .size(px(ICON_SMALL))
                             .text_color(color(p.paper)),
                     )
                 } else {
@@ -1582,9 +1585,9 @@ impl RenderOnce for DayCell {
             .relative()
             .flex_1()
             .min_w_0()
-            .h(px(40.))
+            .h(px(DAY_HEIGHT))
             .cursor_pointer()
-            .text_size(px(15.))
+            .text_size(px(TEXT))
             .when(today || chosen, |this| this.font_weight(FontWeight::BOLD))
             .map(|this| match (today, chosen) {
                 (true, true) => this

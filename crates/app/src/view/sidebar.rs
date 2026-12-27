@@ -10,7 +10,8 @@ use gpui_kit::{
 use open_productivity_core::Language;
 
 use super::AppView;
-use super::controls::{IconButton, NAV_ITEM_HEIGHT, NavItem};
+use super::controls::{IconButton, NavItem};
+use super::scale::*;
 use crate::state::Section;
 use crate::theme::{self, color};
 use crate::{fonts, text};
@@ -83,13 +84,13 @@ pub fn build(
         .text_ellipsis()
         .font_family(fonts::DISPLAY)
         .font_weight(FontWeight::EXTRA_BOLD)
-        .text_size(px(15.))
+        .text_size(px(TEXT))
         .child(shown);
 
     let header = div()
         .h_flex()
         .flex_none()
-        .h(px(56.))
+        .h(px(HEADER_HEIGHT))
         .items_center()
         .border_b_1()
         .border_color(rule)
@@ -97,8 +98,8 @@ pub fn build(
             if collapsed {
                 this.justify_center().child(name.w_full().text_center())
             } else {
-                this.px(px(18.))
-                    .gap(px(8.))
+                this.px(px(ITEM_GAP))
+                    .gap(px(CONTROL_GAP))
                     .child(name.flex_1())
                     .child(toggle())
             }

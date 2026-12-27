@@ -394,7 +394,7 @@ fn the_length_of_the_list_moves_neither_the_buttons_nor_the_right_side(cx: &mut 
 
 #[gpui_kit::test]
 fn the_list_scrolls_on_its_own_and_nothing_else_moves(cx: &mut TestAppContext) {
-    for window in [(800., 600.), (1200., 600.), (1200., 520.), SMALL] {
+    for window in [(800., 600.), (1200., 560.), (600., 500.), SMALL] {
         let tmp = tempfile::tempdir().unwrap();
         let (mut app, _) = on_welcome(cx, &tmp, "es", window, 5, true, &Spy::default());
         let still = ["create", "open", "recent-title", "python", "logo"];

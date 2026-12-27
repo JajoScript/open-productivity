@@ -19,6 +19,7 @@ use super::AppView;
 use super::controls::{Action, Kind};
 use super::layout;
 use super::parts::{breakable_name, display, follow, grid_cell, notices};
+use super::scale::*;
 use crate::clock::Stamp;
 use crate::state::Screen;
 use crate::text;
@@ -41,13 +42,13 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .p(px(24.))
+                    .p(px(BLOCK_GAP))
                     .child(
                         div()
                             .v_flex()
-                            .gap(px(20.))
-                            .max_w(px(520.))
-                            .p(px(28.))
+                            .gap(px(BLOCK_GAP))
+                            .max_w(px(DIALOG_WIDTH))
+                            .p(px(PANEL_PAD))
                             .bg(color(p.sheet))
                             .border_1()
                             .border_color(color(p.rule))
@@ -57,14 +58,14 @@ impl AppView {
                                     .test_support()
                                     .role(Role::Status)
                                     .aria_label(message.clone())
-                                    .text_size(px(18.))
+                                    .text_size(px(TEXT_SECTION))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .line_height(relative(1.3))
                                     .child(super::parts::breakable(&message)),
                             )
                             .child(
                                 Action::new("cancel-open", Kind::Secondary, text::cancel(l))
-                                    .width(px(200.))
+                                    .width(px(ACTION_WIDTH_SHORT))
                                     .on_press(move |_, cx| {
                                         app.update(cx, |this, cx| this.cancel_opening(cx)).ok();
                                     }),
@@ -96,7 +97,7 @@ impl AppView {
         let head = div()
             .flex_none()
             .v_flex()
-            .gap(px(12.))
+            .gap(px(CONTROL_GAP))
             .px(px(lay.pad_x))
             .py(px(lay.pad_y))
             .border_b_1()
@@ -114,8 +115,8 @@ impl AppView {
                 div()
                     .id("conflict-body")
                     .test_support()
-                    .max_w(px(680.))
-                    .text_size(px(15.))
+                    .max_w(px(PARAGRAPH_WIDTH))
+                    .text_size(px(TEXT))
                     .line_height(relative(1.4))
                     .text_color(color(p.ink_soft))
                     .child(text::conflict_body(l)),
@@ -143,9 +144,9 @@ impl AppView {
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap(px(16.))
+                .gap(px(ITEM_GAP))
                 .px(px(lay.pad_x))
-                .py(px(20.))
+                .py(px(ROW_PAD))
                 .border_b_1()
                 .border_color(rule)
                 .bg(color(p.sheet))
@@ -157,22 +158,22 @@ impl AppView {
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(220.))
+                        .min_w(px(ACTION_WIDTH_SHORT))
                         .v_flex()
-                        .gap(px(4.))
+                        .gap(px(LABEL_GAP))
                         .child(
                             div()
                                 .h_flex()
                                 .flex_wrap()
                                 .items_baseline()
-                                .gap(px(10.))
+                                .gap(px(CONTROL_GAP))
                                 .child(
                                     div()
                                         .id(("version-name", index))
                                         .test_support()
                                         .aria_label(device.clone())
                                         .min_w_0()
-                                        .text_size(px(19.))
+                                        .text_size(px(TEXT_SECTION))
                                         .font_weight(FontWeight::BOLD)
                                         .line_height(relative(1.2))
                                         .child(breakable_name(&device)),
@@ -183,11 +184,11 @@ impl AppView {
                                             .id(("version-here", index))
                                             .test_support()
                                             .aria_label(text::this_computer(l))
-                                            .px(px(8.))
-                                            .py(px(2.))
+                                            .px(px(INLINE_GAP))
+                                            .py(px(HAIR_GAP))
                                             .border_1()
                                             .border_color(color(p.ink))
-                                            .text_size(px(12.))
+                                            .text_size(px(TEXT_SECONDARY))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(text::this_computer(l)),
                                     )
@@ -198,7 +199,7 @@ impl AppView {
                                 .id(("version-when", index))
                                 .test_support()
                                 .aria_label(text::last_change(l, stamp))
-                                .text_size(px(14.))
+                                .text_size(px(TEXT_SECONDARY))
                                 .text_color(color(p.ink_soft))
                                 .child(text::last_change(l, stamp)),
                         ),
@@ -211,7 +212,7 @@ impl AppView {
                             text::use_version(l),
                         )
                         .named(text::use_version_of(l, &device, version.local))
-                        .width(px(220.))
+                        .width(px(ACTION_WIDTH_SHORT))
                         .disabled(busy)
                         .on_press(move |window, cx| press(window, cx)),
                     ),
@@ -224,7 +225,7 @@ impl AppView {
                 div().children(notices(self.session.notices(), l, p).map(|list| {
                     div()
                         .px(px(lay.pad_x))
-                        .py(px(16.))
+                        .py(px(ITEM_GAP))
                         .border_b_1()
                         .border_color(rule)
                         .child(list)
@@ -260,7 +261,7 @@ impl AppView {
             .h_flex()
             .flex_wrap()
             .items_center()
-            .gap(px(16.))
+            .gap(px(ITEM_GAP))
             .px(px(lay.pad_x))
             .py(px(lay.pad_y))
             .border_t_1()
@@ -268,7 +269,7 @@ impl AppView {
             .bg(color(p.sheet))
             .child(
                 Action::new("cancel-conflict", Kind::Secondary, text::cancel(l))
-                    .width(px(220.))
+                    .width(px(ACTION_WIDTH_SHORT))
                     .disabled(busy)
                     .on_press(move |_, cx| {
                         app.update(cx, |this, cx| this.cancel_conflict(cx)).ok();
@@ -281,7 +282,7 @@ impl AppView {
                         .test_support()
                         .role(Role::Status)
                         .aria_label(text::resolving(l))
-                        .text_size(px(15.))
+                        .text_size(px(TEXT))
                         .font_weight(FontWeight::MEDIUM)
                         .child(text::resolving(l)),
                 )

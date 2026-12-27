@@ -21,8 +21,8 @@ use open_productivity_core::{Due, Language, Task, TaskChange, TaskId};
 use super::AppView;
 use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
 use super::date_picker::{DateField, DateSettings, TimeField};
-use super::layout;
 use super::parts::label_text;
+use super::scale::*;
 use crate::state::Section;
 use crate::text;
 use crate::theme::{self, Palette, color};
@@ -375,12 +375,12 @@ impl AppView {
 
         let header = div()
             .flex_none()
-            .h(px(56.))
+            .h(px(HEADER_HEIGHT))
             .h_flex()
             .items_center()
             .justify_between()
-            .pl(px(if beside { 28. } else { 12. }))
-            .pr(px(12.))
+            .pl(px(if beside { PANEL_PAD } else { CONTROL_GAP }))
+            .pr(px(INLINE_GAP))
             .border_b_1()
             .border_color(color(p.rule))
             .child(if beside {
@@ -398,12 +398,12 @@ impl AppView {
             })
             .child({
                 let app = app.clone();
-                IconButton::new("detail-close", text::close_detail(l), IconName::Close)
-                    .size(44.)
-                    .on_press(move |window, cx| {
+                IconButton::new("detail-close", text::close_detail(l), IconName::Close).on_press(
+                    move |window, cx| {
                         app.update(cx, |this, cx| this.close_detail(window, cx))
                             .ok();
-                    })
+                    },
+                )
             });
 
         let title_focused = detail.title.focus_handle(cx).is_focused(window);
@@ -424,8 +424,8 @@ impl AppView {
             .flex_none()
             .h_flex()
             .items_start()
-            .gap(px(4.))
-            .child(div().flex_none().mt(px(13.)).child(completed))
+            .gap(px(CONTROL_GAP))
+            .child(div().flex_none().mt(px(ITEM_GAP)).child(completed))
             .child(
                 text_box("detail-title", title_focused, false, p)
                     .test_support()
@@ -434,7 +434,7 @@ impl AppView {
                         Textarea::new(&detail.title)
                             .aria_label(text::title_label(l))
                             .appearance(false)
-                            .text_size(px(22.))
+                            .text_size(px(TEXT_DETAIL_TITLE))
                             .line_height(relative(1.3))
                             .font_bold(),
                     ),
@@ -472,9 +472,9 @@ impl AppView {
 
         let body = div()
             .v_flex()
-            .gap(px(22.))
-            .px(px(28.))
-            .py(px(24.))
+            .gap(px(BLOCK_GAP))
+            .px(px(PANEL_PAD))
+            .py(px(BLOCK_GAP))
             .child(title_row)
             .child(labelled(
                 text::date_label(l),
@@ -505,7 +505,7 @@ impl AppView {
                         Textarea::new(&detail.note)
                             .aria_label(text::note_label(l))
                             .appearance(false)
-                            .text_size(px(15.)),
+                            .text_size(px(TEXT)),
                     )
                     .into_any_element(),
             ));
@@ -517,8 +517,8 @@ impl AppView {
             div()
                 .flex_none()
                 .h_flex()
-                .px(px(16.))
-                .py(px(8.))
+                .px(px(ITEM_GAP))
+                .py(px(INLINE_GAP))
                 .border_t_1()
                 .border_color(color(p.rule))
                 .child(
@@ -548,7 +548,7 @@ impl AppView {
                 .map(|this| {
                     if beside {
                         this.flex_none()
-                            .w(px(layout::DETAIL_WIDTH))
+                            .w(px(DETAIL_WIDTH))
                             .border_l_1()
                             .border_color(color(p.rule))
                     } else {
@@ -602,22 +602,22 @@ impl AppView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(16.))
-            .px(px(28.))
-            .py(px(16.))
+            .gap(px(ITEM_GAP))
+            .px(px(PANEL_PAD))
+            .py(px(ITEM_GAP))
             .bg(color(p.paper))
             .border_t_1()
             .border_color(color(p.ink))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(px(TEXT))
                     .font_bold()
                     .child(text::delete_question(l)),
             )
             .child(
                 div()
                     .h_flex()
-                    .gap(px(10.))
+                    .gap(px(CONTROL_GAP))
                     .child(
                         Chip::new("delete-cancel", text::cancel(l))
                             .focus(detail.cancel.clone())
@@ -657,7 +657,7 @@ fn labelled(label: &'static str, p: Palette, field: AnyElement) -> Div {
     div()
         .flex_none()
         .v_flex()
-        .gap(px(6.))
+        .gap(px(LABEL_GAP))
         .child(label_text(p).child(label))
         .child(field)
 }

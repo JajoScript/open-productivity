@@ -154,7 +154,7 @@ fn the_welcome_has_the_logotype_python_the_sentence_and_the_actions(cx: &mut Tes
         app.cx.update(|window, _| {
             let create = window.find("create").bounds();
             let open = window.find("open").bounds();
-            assert!(create.size.height == px(54.) && open.size.height == px(54.));
+            assert!(create.size.height == px(40.) && open.size.height == px(40.));
             assert!(open.left() > create.right());
             assert!(create.bottom() <= px(760.));
         });
@@ -230,7 +230,7 @@ fn settings_have_every_option_in_both_languages_and_the_real_week(cx: &mut TestA
         let mut app = start(cx, &tmp, locale, Some("Mine"), window_size_of(BIG));
         app.open_settings();
         app.cx.update(|window, _| {
-            assert!(window.find("settings-title").bounds().size.height > px(30.));
+            assert!(window.find("settings-title").bounds().size.height >= px(30.));
             for (id, name) in [
                 ("language-system", text::system_option(language)),
                 ("language-es", "Español"),

@@ -20,6 +20,7 @@ use super::AppView;
 use super::controls::{Disclosure, RowDetail, RowFocus, TaskRow};
 use super::layout;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
+use super::scale::*;
 use crate::text;
 use crate::theme::{self, Palette, color};
 
@@ -113,11 +114,7 @@ impl AppView {
         let beside = layout::detail_beside(w);
         let detail = self.detail_panel(beside, window, cx);
         let shown_beside = beside && detail.is_some();
-        let lay = layout::tasks(if shown_beside {
-            w - layout::DETAIL_WIDTH
-        } else {
-            w
-        });
+        let lay = layout::tasks(if shown_beside { w - DETAIL_WIDTH } else { w });
         let pending = self.pending_count();
         let unknown = self.session.tasks_unknown();
 
@@ -128,7 +125,7 @@ impl AppView {
             .h_flex()
             .items_end()
             .justify_between()
-            .gap(px(24.))
+            .gap(px(BLOCK_GAP))
             .px(px(lay.pad_x))
             .pt(px(lay.head_pad_top))
             .pb(px(lay.head_pad_bottom))
@@ -139,7 +136,7 @@ impl AppView {
                     .v_flex()
                     .items_start()
                     .min_w_0()
-                    .gap(px(8.))
+                    .gap(px(INLINE_GAP))
                     .child(
                         display(lay.title_px, 1.)
                             .id("tasks-title")
@@ -150,7 +147,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(px(TEXT))
                             .line_height(relative(1.4))
                             .text_color(color(p.ink_soft))
                             .child(text::inbox_note(l)),
@@ -181,12 +178,12 @@ impl AppView {
                     .test_support()
                     .h_flex()
                     .items_center()
-                    .h(px(48.))
-                    .gap(px(4.))
-                    .px(px(14.))
+                    .h(px(FIELD_HEIGHT))
+                    .gap(px(LABEL_GAP))
+                    .px(px(ROW_PAD))
                     .border_2()
                     .border_color(color(p.ink))
-                    .child(Icon::new(IconName::Plus).size(px(16.)).flex_none())
+                    .child(Icon::new(IconName::Plus).size(px(ICON)).flex_none())
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.task_input)
@@ -390,7 +387,7 @@ impl AppView {
             body = body.child(
                 div()
                     .flex_none()
-                    .when(!pending.is_empty(), |this| this.mt(px(28.)))
+                    .when(!pending.is_empty(), |this| this.mt(px(PANEL_PAD)))
                     .child(
                         Disclosure::new(
                             "tasks-completed-toggle",
@@ -431,10 +428,10 @@ fn no_tasks(l: Language, p: Palette, lay: &layout::Tasks) -> Div {
         card(p)
             .id("tasks-empty")
             .test_support()
-            .child(title(17.).child(text::no_tasks_title(l)))
+            .child(title(TEXT_SECTION).child(text::no_tasks_title(l)))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(px(TEXT))
                     .line_height(relative(1.4))
                     .text_color(color(p.ink_soft))
                     .child(text::no_tasks_body(l)),
@@ -450,7 +447,7 @@ fn unknown_tasks(l: Language, p: Palette, lay: &layout::Tasks) -> Div {
             .test_support()
             .role(Role::Label)
             .aria_label(text::tasks_unknown(l))
-            .child(title(17.).child(text::tasks_unknown(l))),
+            .child(title(TEXT_SECTION).child(text::tasks_unknown(l))),
     )
 }
 
@@ -461,18 +458,18 @@ fn notice_cell(p: Palette, lay: &layout::Tasks) -> Div {
         .items_center()
         .justify_center()
         .px(px(lay.pad_x))
-        .py(px(32.))
+        .py(px(PANEL_PAD))
 }
 
 fn card(p: Palette) -> Div {
     div()
         .relative()
         .v_flex()
-        .gap(px(8.))
+        .gap(px(INLINE_GAP))
         .w_full()
-        .max_w(px(420.))
-        .px(px(32.))
-        .py(px(28.))
+        .max_w(px(CARD_WIDTH))
+        .px(px(PANEL_PAD))
+        .py(px(PANEL_PAD))
         .bg(color(p.paper))
         .border_1()
         .border_color(color(p.rule))

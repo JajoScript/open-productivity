@@ -15,6 +15,7 @@ use super::AppView;
 use super::controls::{OnPress, Segment, segmented};
 use super::layout;
 use super::parts::{display_title, grid_cell, scrolling, title};
+use super::scale::*;
 use crate::clock::WeekDay;
 use crate::theme::{self, Palette, color};
 use crate::{fonts, text};
@@ -61,9 +62,9 @@ fn choices(
     let ids: Rc<[ElementId]> = choices.iter().map(|c| c.id.clone()).collect();
     let count = choices.len();
     segmented(id, name.to_string(), cx)
-        // Three options of 120 px; narrower if the row is.
+        // Every option as wide as the others; narrower if the row is.
         .when(!fill_width, |this| {
-            this.w(px(120. * count as f32)).max_w_full()
+            this.w(px(SEGMENT_WIDTH * count as f32)).max_w_full()
         })
         .when(fill_width, |this| this.w_full())
         .children(choices.into_iter().enumerate().map(|(index, choice)| {
@@ -88,17 +89,17 @@ fn row(
 ) -> Div {
     let text_block = div()
         .v_flex()
-        .max_w(px(270.))
+        .max_w(px(SETTING_TEXT_WIDTH))
         .child(
             div()
-                .text_size(px(17.))
+                .text_size(px(TEXT_SECTION))
                 .font_weight(FontWeight::BOLD)
                 .child(label.to_string()),
         )
         .child(
             div()
-                .mt(px(4.))
-                .text_size(px(14.))
+                .mt(px(LABEL_GAP))
+                .text_size(px(TEXT_SECONDARY))
                 .line_height(gpui_kit::relative(1.4))
                 .text_color(color(p.ink_soft))
                 .child(description.to_string()),
@@ -106,9 +107,9 @@ fn row(
     div()
         .border_b_1()
         .border_color(color(p.rule))
-        .px(px(28.))
-        .py(px(24.))
-        .gap(px(16.))
+        .px(px(MARGIN))
+        .py(px(BLOCK_GAP))
+        .gap(px(ITEM_GAP))
         .map(|this| {
             if stacked {
                 this.v_flex().child(text_block).child(control)
@@ -116,7 +117,7 @@ fn row(
                 this.h_flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(24.))
+                    .gap(px(BLOCK_GAP))
                     .child(text_block)
                     .child(control)
             }
@@ -136,8 +137,8 @@ fn group(
         .id(SharedString::from(format!("{id}-intro")))
         .test_support()
         .flex_none()
-        .px(px(28.))
-        .py(px(24.))
+        .px(px(MARGIN))
+        .py(px(BLOCK_GAP))
         .map(|this| {
             if lay.stacked_groups {
                 this.border_b_1()
@@ -146,11 +147,11 @@ fn group(
             }
         })
         .border_color(rule)
-        .child(title(19.).child(heading.to_string()))
+        .child(title(TEXT_SECTION).child(heading.to_string()))
         .child(
             div()
-                .mt(px(8.))
-                .text_size(px(14.))
+                .mt(px(INLINE_GAP))
+                .text_size(px(TEXT_SECONDARY))
                 .line_height(gpui_kit::relative(1.4))
                 .text_color(color(p.ink_soft))
                 .child(note.to_string()),
@@ -300,13 +301,13 @@ pub fn build(
     );
 
     let week = div()
-        .px(px(28.))
-        .pt(px(22.))
-        .pb(px(26.))
+        .px(px(MARGIN))
+        .pt(px(BLOCK_GAP))
+        .pb(px(PANEL_PAD))
         .child(
             div()
-                .mb(px(12.))
-                .text_size(px(15.))
+                .mb(px(CONTROL_GAP))
+                .text_size(px(TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(text::week_preview(l)),
         )
@@ -314,7 +315,7 @@ pub fn build(
             div()
                 .id("week")
                 .h_flex()
-                .h(px(64.))
+                .h(px(WEEK_HEIGHT))
                 .border_1()
                 .border_color(rule)
                 .children(props.week.iter().enumerate().map(|(i, day)| {
@@ -329,9 +330,9 @@ pub fn build(
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .pl(px(10.))
-                        .pt(px(8.))
-                        .text_size(px(13.))
+                        .pl(px(CONTROL_GAP))
+                        .pt(px(INLINE_GAP))
+                        .text_size(px(TEXT_SECONDARY))
                         .when(i > 0, |this| this.border_l_1().border_color(rule))
                         .map(|this| {
                             if day.today {
@@ -343,8 +344,7 @@ pub fn build(
                         .child(short)
                         .child(
                             div()
-                                .mt(px(2.))
-                                .text_size(px(19.))
+                                .text_size(px(TEXT_SECTION))
                                 .font_weight(FontWeight::BOLD)
                                 .font_features(fonts::tnum())
                                 .child(day.day.to_string()),
@@ -357,9 +357,9 @@ pub fn build(
         .min_h_full()
         .child(
             div()
-                .px(px(28.))
-                .pt(px(30.))
-                .pb(px(28.))
+                .px(px(MARGIN))
+                .pt(px(PANEL_PAD))
+                .pb(px(BLOCK_GAP))
                 .border_b_1()
                 .border_color(rule)
                 .child(
@@ -427,7 +427,7 @@ pub fn build(
                 .id("settings-grid")
                 .test_support()
                 .flex_1()
-                .min_h(px(24.)),
+                .min_h(px(BLOCK_GAP)),
         );
 
     scrolling("settings", content).into_any_element()

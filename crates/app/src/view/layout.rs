@@ -6,16 +6,20 @@
 //! The rule is the same everywhere: the lettering, the clock and the fields shrink first,
 //! then cells stack, and what still does not fit scrolls. The screens never clip.
 
-use super::controls::ACTION_HEIGHT;
+use super::scale::*;
 use crate::cells::{PYTHON_COLUMNS, PYTHON_ROWS};
 use crate::lettering::{self, CLOCK, LOGO, WORDMARK};
 
 /// The title bar of the window.
 pub const TITLE_BAR: f32 = 34.;
-pub const NAV_WIDTH: f32 = 204.;
-pub const NAV_COLLAPSED: f32 = 56.;
 /// The row of hour labels under the day field.
-pub const AXIS_HEIGHT: f32 = 30.;
+pub const AXIS_HEIGHT: f32 = 24.;
+/// The space around the clock. The digits are measured with the one at its sides.
+pub const CLOCK_PAD_X: f32 = 24.;
+pub const CLOCK_PAD_TOP: f32 = 20.;
+pub const CLOCK_PAD_BOTTOM: f32 = 16.;
+/// The least the cell of notices of the welcome takes under its actions.
+pub const SIDE_MIN: f32 = 72.;
 /// The "open" of the logotype is this much taller than "productivity".
 const LOGO_PER_WORDMARK: f32 = 200. / 92.;
 /// Space between the two words, in units of the wordmark height.
@@ -51,12 +55,12 @@ fn clock_ratio() -> f32 {
 /// Lines the sentence under the logotype takes, counted for the longer of its two
 /// translations (about 100 characters) and letters 0.55 em wide, a little wider than Archivo.
 fn body_lines(width: f32, body_px: f32) -> f32 {
-    let per_line = (width.min(500.) / (body_px * 0.55)).floor().max(1.);
+    let per_line = (width.min(LEAD_WIDTH) / (body_px * 0.55)).floor().max(1.);
     (100. / per_line).ceil().max(2.)
 }
 
 /// Room the two actions of the welcome need side by side, with the margins of their cell.
-const ACTIONS_WIDTH: f32 = 2. * 48. + 2. * 264. + 14.;
+const ACTIONS_WIDTH: f32 = 2. * MARGIN + 2. * ACTION_WIDTH + ROW_PAD;
 /// Height of the face for each pixel of its width.
 const FACE_RATIO: f32 = PYTHON_ROWS as f32 / PYTHON_COLUMNS as f32;
 
@@ -97,8 +101,10 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
     let stacked = w < 720.;
     let left_w = if stacked { w } else { (w * 0.5333).round() };
     let compact = !stacked && h < 640.;
+    // Taller than its buttons need where there is room: the cell beside it, with the
+    // notices and the typed path, has the same height, and the logotype keeps its size.
     let actions_h = if compact {
-        94.
+        70.
     } else if h >= 600. {
         186.
     } else {
@@ -111,16 +117,20 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
         (h - actions_h).max(330.)
     };
     let actions_rows = if !compact && left_w < ACTIONS_WIDTH {
-        2. * ACTION_HEIGHT + 14.
+        2. * BUTTON_HEIGHT + ROW_PAD
     } else {
-        ACTION_HEIGHT
+        BUTTON_HEIGHT
     };
     let (pad_top, pad_bottom) = if compact { (28., 24.) } else { (56., 40.) };
     let face_cell_w = if stacked { w } else { w - left_w };
-    let body_px = if w >= 1000. { 22. } else { 18. };
+    let body_px = if w >= 1000. {
+        TEXT_LEAD_LARGE
+    } else {
+        TEXT_LEAD
+    };
 
-    // The logotype keeps 48 px before it, 24 after, 56 above and 40 below, and leaves room
-    // for the sentence at its widest translation.
+    // The logotype is measured as keeping 48 px before it and 24 after, keeps 56 above and
+    // 40 below, and leaves room for the sentence at its widest translation.
     let avail_w = (left_w - 72.).max(0.);
     let text_h = body_lines(avail_w, body_px) * body_px * 1.32;
     let avail_h = (top_h - pad_top - pad_bottom - text_h - 24.).max(0.);
@@ -158,15 +168,11 @@ pub fn welcome(w: f32, h: f32) -> Welcome {
 }
 
 /// Height of a row of the recent workspaces with a one-line name, its line included.
-pub const RECENT_ROW: f32 = 70.;
+pub const RECENT_ROW: f32 = 59.;
 /// Height of the title over the list.
-const RECENT_HEAD: f32 = 21.;
+const RECENT_HEAD: f32 = 19.;
 /// Characters of the sentence over the actions, in the longer of its translations.
 const INTRO_CHARS: f32 = 57.;
-/// The narrowest an action is side by side with the other one.
-const ACTION_MIN: f32 = 200.;
-const ACTION_MAX: f32 = 264.;
-const ACTION_GAP: f32 = 14.;
 
 /// The welcome when there are recent workspaces: the actions and the list at the left, the
 /// logotype and the face at the right. Where that does not fit, the four go one over the
@@ -215,31 +221,35 @@ pub fn welcome_recent(w: f32, h: f32) -> WelcomeRecent {
     let low = h < 640.;
     let left_w = if stacked { w } else { (w * 0.48).round() };
     let right_w = if stacked { w } else { w - left_w };
-    let pad_x = if left_w >= 560. { 48. } else { 24. };
+    let pad_x = if left_w >= 560. {
+        MARGIN
+    } else {
+        MARGIN_NARROW
+    };
     // The line that separates the columns takes a pixel of the left one.
     let avail = (left_w - 2. * pad_x - if stacked { 0. } else { 1. }).max(0.);
 
-    let half = ((avail - ACTION_GAP) / 2.).floor();
-    let side_by_side = half >= ACTION_MIN;
-    let button_w = if side_by_side { half } else { avail }.min(ACTION_MAX);
+    let half = ((avail - ROW_PAD) / 2.).floor();
+    let side_by_side = half >= ACTION_WIDTH_MIN;
+    let button_w = if side_by_side { half } else { avail }.min(ACTION_WIDTH);
     let buttons_h = if side_by_side {
-        ACTION_HEIGHT
+        BUTTON_HEIGHT
     } else {
-        2. * ACTION_HEIGHT + ACTION_GAP
+        2. * BUTTON_HEIGHT + ROW_PAD
     };
     let (actions_pad_top, actions_pad_bottom, actions_gap) = if low {
-        (20., 20., 12.)
+        (ITEM_GAP, ITEM_GAP, CONTROL_GAP)
     } else {
-        (40., 32., 20.)
+        (PANEL_PAD, PANEL_PAD, ITEM_GAP)
     };
-    let intro_lines = (INTRO_CHARS / (avail / (15. * 0.6)).floor().max(1.)).ceil();
+    let intro_lines = (INTRO_CHARS / (avail / (TEXT * 0.6)).floor().max(1.)).ceil();
     let actions_h =
-        actions_pad_top + intro_lines * 21. + actions_gap + buttons_h + actions_pad_bottom + 1.;
+        actions_pad_top + intro_lines * 20. + actions_gap + buttons_h + actions_pad_bottom + 1.;
 
     let (list_pad_top, list_pad_bottom, list_gap) = if low {
-        (16., 16., 10.)
+        (ITEM_GAP, ITEM_GAP, CONTROL_GAP)
     } else {
-        (28., 32., 14.)
+        (PANEL_PAD, PANEL_PAD, ROW_PAD)
     };
     let around_rows = list_pad_top + RECENT_HEAD + list_gap + list_pad_bottom;
     let list_max_h = stacked.then(|| (h - actions_h - around_rows).max(RECENT_ROW));
@@ -253,13 +263,13 @@ pub fn welcome_recent(w: f32, h: f32) -> WelcomeRecent {
         .max(24.)
         .floor();
     let logo_h = (wordmark_h * LOGO_PER_WORDMARK).round();
-    let body_px = 15.;
+    let body_px = TEXT;
     let top_h = logo_pad_top
         + logo_h
         + (wordmark_h * WORDMARK_GAP).round()
         + wordmark_h
-        + 14.
-        + body_lines(logo_avail.min(440.), body_px) * 21.
+        + ROW_PAD
+        + body_lines(logo_avail.min(NOTE_WIDTH), body_px) * 20.
         + logo_pad_bottom;
 
     let face = if stacked {
@@ -318,8 +328,6 @@ pub struct Tasks {
     pub hint: bool,
 }
 
-/// Width of the detail of a task when it sits beside the list.
-pub const DETAIL_WIDTH: f32 = 400.;
 /// From this width right of the sidebar there is room for the list and the detail.
 const DETAIL_BESIDE: f32 = 900.;
 
@@ -332,24 +340,24 @@ pub fn detail_beside(w: f32) -> bool {
 pub fn tasks(w: f32) -> Tasks {
     if w < TASKS_NARROW {
         Tasks {
-            pad_x: 24.,
-            head_pad_top: 24.,
-            head_pad_bottom: 20.,
-            title_px: 37.,
-            field_pad_y: 16.,
-            list_pad_top: 20.,
-            list_pad_bottom: 24.,
+            pad_x: MARGIN_NARROW,
+            head_pad_top: BLOCK_GAP,
+            head_pad_bottom: ITEM_GAP,
+            title_px: TEXT_VIEW_TITLE_COMPACT,
+            field_pad_y: ROW_PAD,
+            list_pad_top: ITEM_GAP,
+            list_pad_bottom: BLOCK_GAP,
             hint: false,
         }
     } else {
         Tasks {
-            pad_x: 48.,
-            head_pad_top: 32.,
-            head_pad_bottom: 28.,
-            title_px: 44.,
-            field_pad_y: 20.,
-            list_pad_top: 24.,
-            list_pad_bottom: 32.,
+            pad_x: MARGIN,
+            head_pad_top: PANEL_PAD,
+            head_pad_bottom: BLOCK_GAP,
+            title_px: TEXT_VIEW_TITLE,
+            field_pad_y: ITEM_GAP,
+            list_pad_top: ITEM_GAP,
+            list_pad_bottom: PANEL_PAD,
             hint: true,
         }
     }
@@ -378,14 +386,16 @@ pub fn home(w: f32, h: f32) -> Home {
     let stacked = w < 480.;
     let info_w = (w >= 700.).then_some(540.);
     if stacked {
-        let clock_h = ((w - 49.) / clock_ratio()).clamp(28., 64.).floor();
+        let clock_h = ((w - 2. * CLOCK_PAD_X - 1.) / clock_ratio())
+            .clamp(28., 64.)
+            .floor();
         let field_h = 150.;
         return Home {
             stacked,
             clock_w: w,
             clock_h,
-            clock_cell_h: 26. + clock_h + 20.,
-            top_h: 26. + clock_h + 20. + 1. + field_h + AXIS_HEIGHT + 1. + 1.,
+            clock_cell_h: CLOCK_PAD_TOP + clock_h + CLOCK_PAD_BOTTOM,
+            top_h: CLOCK_PAD_TOP + clock_h + CLOCK_PAD_BOTTOM + 1. + field_h + AXIS_HEIGHT + 2.,
             field_w: w,
             field_h,
             info_w,
@@ -393,7 +403,9 @@ pub fn home(w: f32, h: f32) -> Home {
     }
     let clock_w = (w * 0.301).clamp(216., 300.).round();
     // One pixel less than the room: the cell's own border takes it.
-    let clock_h = ((clock_w - 49.) / clock_ratio()).min(92.).floor();
+    let clock_h = ((clock_w - 2. * CLOCK_PAD_X - 1.) / clock_ratio())
+        .min(92.)
+        .floor();
     let top_h = if h >= 620. {
         246.
     } else {
@@ -424,7 +436,7 @@ pub struct Settings {
 /// `w` is the width right of the sidebar.
 pub fn settings(w: f32) -> Settings {
     let stacked_groups = w < 760.;
-    let group_w = 250.;
+    let group_w = GROUP_WIDTH;
     let rows_w = if stacked_groups { w } else { w - group_w };
     Settings {
         stacked_groups,
@@ -447,14 +459,14 @@ pub struct Conflict {
 pub fn conflict(w: f32, h: f32) -> Conflict {
     let low = h < 560.;
     Conflict {
-        pad_x: if w >= 900. { 48. } else { 28. },
-        pad_y: if low { 16. } else { 28. },
+        pad_x: if w >= 900. { MARGIN } else { MARGIN_NARROW },
+        pad_y: if low { ITEM_GAP } else { PANEL_PAD },
         title_px: if w >= 900. {
-            34.
+            TEXT_VIEW_TITLE
         } else if w >= 640. {
-            28.
+            TEXT_VIEW_TITLE_COMPACT
         } else {
-            24.
+            TEXT_VIEW_TITLE_NARROW
         },
     }
 }
@@ -466,15 +478,15 @@ mod tests {
     #[test]
     fn the_tasks_have_small_margins_and_no_hint_when_narrow() {
         let wide = tasks(996.);
-        assert_eq!((wide.pad_x, wide.title_px, wide.hint), (48., 44., true));
+        assert_eq!((wide.pad_x, wide.title_px, wide.hint), (28., 30., true));
         // 560 px of window with the sidebar collapsed, as in the design.
         let narrow = tasks(content(560., 760., true).0);
         assert_eq!(
             (narrow.pad_x, narrow.title_px, narrow.hint),
-            (24., 37., false)
+            (16., 26., false)
         );
-        assert_eq!(tasks(TASKS_NARROW - 1.).pad_x, 24.);
-        assert_eq!(tasks(TASKS_NARROW).pad_x, 48.);
+        assert_eq!(tasks(TASKS_NARROW - 1.).pad_x, 16.);
+        assert_eq!(tasks(TASKS_NARROW).pad_x, 28.);
     }
 
     #[test]
@@ -503,8 +515,8 @@ mod tests {
 
     #[test]
     fn the_content_is_what_the_title_bar_and_the_sidebar_leave() {
-        assert_eq!(content(1200., 760., false), (996., 726.));
-        assert_eq!(content(1200., 760., true), (1144., 726.));
+        assert_eq!(content(1200., 760., false), (1016., 726.));
+        assert_eq!(content(1200., 760., true), (1150., 726.));
         assert_eq!(content(100., 20., false), (0., 0.));
     }
 
@@ -512,22 +524,22 @@ mod tests {
     fn at_the_approved_size_the_numbers_are_the_ones_of_the_drawing() {
         let w = welcome(1200., 726.);
         assert!(!w.stacked);
-        assert_eq!((w.left_w, w.top_h, w.body_px), (640., 540., 22.));
+        assert_eq!((w.left_w, w.top_h, w.body_px), (640., 540., 18.));
         assert_eq!((w.wordmark_h, w.logo_h), (92., 200.));
         // Ten pixels for each of the squares, as it was approved.
         assert_eq!((w.face / PYTHON_COLUMNS as f32).floor(), 10.);
         assert!(w.face <= w.face_cell_w - 48. && w.face_h <= w.top_h - 48.);
 
-        let h = home(996., 726.);
+        let h = home(1016., 726.);
         assert!(!h.stacked);
         assert_eq!((h.clock_w, h.top_h), (300., 246.));
         // Every digit is as wide as the widest, so the clock is a little wider than the drawing's.
         assert_eq!(h.clock_h, ((300. - 49.) / clock_ratio()).floor());
-        assert!((h.field_w - 695.).abs() <= 1., "{}", h.field_w);
-        assert_eq!(h.field_h, 215.);
+        assert!((h.field_w - 715.).abs() <= 1., "{}", h.field_w);
+        assert_eq!(h.field_h, 221.);
         assert_eq!(h.info_w, Some(540.));
 
-        let s = settings(996.);
+        let s = settings(1016.);
         assert!(!s.stacked_groups && !s.stacked_rows);
     }
 
@@ -578,9 +590,9 @@ mod tests {
     fn with_recent_workspaces_the_approved_size_is_the_one_of_the_drawing() {
         let w = welcome_recent(1200., 726.);
         assert!(!w.stacked);
-        assert_eq!((w.left_w, w.right_w, w.pad_x), (576., 624., 48.));
+        assert_eq!((w.left_w, w.right_w, w.pad_x), (576., 624., 28.));
         assert!(w.side_by_side);
-        assert_eq!(w.button_w, 232.);
+        assert_eq!(w.button_w, 216.);
         assert_eq!((w.wordmark_h, w.face), (40., 330.));
         assert_eq!(w.list_max_h, None);
     }
@@ -599,12 +611,12 @@ mod tests {
             let what = format!("{w}x{h}: {l:?}");
             let avail = l.left_w - 2. * l.pad_x;
             let buttons = if l.side_by_side {
-                2. * l.button_w + ACTION_GAP
+                2. * l.button_w + ROW_PAD
             } else {
                 l.button_w
             };
             assert!(buttons <= avail, "{what}");
-            assert!(l.button_w >= ACTION_MIN, "{what}");
+            assert!(l.button_w >= ACTION_WIDTH_MIN, "{what}");
             // The title and one row are on the first screen, under the actions.
             assert!(l.actions_h + l.recent_min_h <= h, "{what}");
             if let Some(max) = l.list_max_h {
@@ -655,11 +667,14 @@ mod tests {
 
     #[test]
     fn the_top_row_shortens_with_the_window_but_not_below_what_the_clock_needs() {
-        let tall = home(996., 726.);
+        let tall = home(1016., 726.);
         let low = home(516., 446.);
         assert!(low.top_h < tall.top_h);
         // Padding, digits, gap and the two lines of the date.
-        assert!(low.top_h >= 26. + low.clock_h + 12. + 50. + 20., "{low:?}");
+        assert!(
+            low.top_h >= CLOCK_PAD_TOP + low.clock_h + 12. + 44. + CLOCK_PAD_BOTTOM,
+            "{low:?}"
+        );
         assert_eq!(home(996., 620.).top_h, 246.);
         assert!(home(996., 619.).top_h < 246.);
     }
@@ -677,11 +692,11 @@ mod tests {
         // Not stacked, a control still fits beside its label at 760.
         assert!(!settings(760.).stacked_groups);
         assert!(settings(760.).stacked_rows);
-        assert!(!settings(950.).stacked_rows);
-        assert!(settings(949.).stacked_rows);
-        // The three-option control is 360 wide; with the row's padding it fits at the
-        // narrowest size the window has.
+        assert!(!settings(920.).stacked_rows);
+        assert!(settings(919.).stacked_rows);
+        // The three-option control, with the row's padding, fits at the narrowest size the
+        // window has.
         let narrowest = areas().iter().map(|(w, _)| *w).fold(f32::MAX, f32::min);
-        assert!(narrowest - 56. >= 360., "{narrowest}");
+        assert!(narrowest - 2. * MARGIN >= 3. * SEGMENT_WIDTH, "{narrowest}");
     }
 }

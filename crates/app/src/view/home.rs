@@ -15,6 +15,7 @@ use super::controls::{Action, Kind};
 use super::layout::{self, AXIS_HEIGHT};
 use super::panel::show;
 use super::parts::{breakable, grid_cell, headline, label_text, scrolling};
+use super::scale::*;
 use crate::cells::day_axis_x;
 use crate::lettering::{self, Lettering};
 use crate::theme::{self, color};
@@ -48,7 +49,7 @@ pub fn build_clock(
         .id("date")
         .test_support()
         .aria_label(props.date_label.clone())
-        .text_size(px(21.))
+        .text_size(px(TEXT_DATE))
         .line_height(relative(1.2))
         .font_weight(FontWeight::SEMIBOLD)
         .child(props.weekday.clone())
@@ -57,9 +58,10 @@ pub fn build_clock(
         .size_full()
         .when(!props.stacked, |this| this.border_r_1())
         .border_color(rule)
-        .px(px(24.))
-        .pt(px(26.))
-        .pb(px(20.))
+        // The sides are what the size of the clock is measured with.
+        .px(px(layout::CLOCK_PAD_X))
+        .pt(px(layout::CLOCK_PAD_TOP))
+        .pb(px(layout::CLOCK_PAD_BOTTOM))
         .map(|this| {
             if props.stacked {
                 this.h_flex().items_end().justify_between()
@@ -96,7 +98,7 @@ pub fn build_axis(
         .size_full()
         .border_t_1()
         .border_color(color(p.rule))
-        .text_size(px(13.))
+        .text_size(px(TEXT_SECONDARY))
         .text_color(color(p.ink_soft))
         .children(AXIS_HOURS.map(|hour| {
             div()
@@ -106,7 +108,7 @@ pub fn build_axis(
                 .top_0()
                 .h_full()
                 .left(px(day_axis_x(props.field_w, f32::from(hour))))
-                .pl(px(6.))
+                .pl(px(INLINE_GAP))
                 .flex()
                 .items_center()
                 .font_features(fonts::tnum())
@@ -187,11 +189,11 @@ impl AppView {
             .test_support()
             .flex_none()
             .v_flex()
-            .gap(px(14.))
+            .gap(px(ROW_PAD))
             .bg(color(p.sheet))
-            .px(px(28.))
-            .pt(px(26.))
-            .pb(px(28.))
+            .px(px(MARGIN))
+            .pt(px(PANEL_PAD))
+            .pb(px(PANEL_PAD))
             .map(|this| match lay.info_w {
                 Some(width) => this.w(px(width)).border_r_1().border_color(rule),
                 None => this.w_full(),
@@ -200,20 +202,20 @@ impl AppView {
             .child(
                 div()
                     .v_flex()
-                    .gap(px(2.))
+                    .gap(px(HAIR_GAP))
                     .child(label_text(p).child(text::path_label(l)))
                     .child(
                         div()
                             .id("workspace-path")
                             .test_support()
                             .aria_label(root.display().to_string())
-                            .text_size(px(15.))
+                            .text_size(px(TEXT))
                             .text_color(color(p.ink_soft))
                             .font_family(fonts::BODY)
                             .child(breakable(&root.display().to_string())),
                     ),
             )
-            .child(div().flex_1().min_h(px(12.)))
+            .child(div().flex_1().min_h(px(CONTROL_GAP)))
             .child(div().h_flex().child(
                 Action::new("change", Kind::Secondary, text::change_workspace(l)).on_press(
                     move |_, cx| {
@@ -226,7 +228,7 @@ impl AppView {
             .test_support()
             .flex_1()
             .min_w_0()
-            .min_h(px(24.));
+            .min_h(px(BLOCK_GAP));
         let below = div()
             .flex_1()
             .map(|this| {

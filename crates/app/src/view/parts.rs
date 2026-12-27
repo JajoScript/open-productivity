@@ -20,6 +20,7 @@ use open_productivity_core::Language;
 use gpui_kit::{ElementId, WeakEntity};
 
 use super::AppView;
+use super::scale::*;
 use crate::logo;
 use crate::state::{Notice, NoticeKind};
 use crate::theme::{self, Palette, color};
@@ -179,23 +180,25 @@ pub fn display(size: f32, line: f32) -> Div {
         .line_height(relative(line))
 }
 
-/// 44 px: the title of a view.
+/// The title of a view.
 pub fn display_title() -> Div {
-    display(44., 1.)
+    display(TEXT_VIEW_TITLE, 1.)
 }
 
-/// 37 px: what is done now. One per screen.
+/// What is done now. One per screen.
 pub fn headline() -> Div {
-    display(37., 1.06)
+    display(TEXT_HEADLINE, 1.06)
 }
 
-/// 17 px, 19 px in groups: the title of a cell.
+/// The title of a cell or a section.
 pub fn title(size: f32) -> Div {
     display(size, 1.15)
 }
 
 pub fn label_text(p: Palette) -> Div {
-    div().text_size(px(13.)).text_color(color(p.ink_soft))
+    div()
+        .text_size(px(TEXT_SECONDARY))
+        .text_color(color(p.ink_soft))
 }
 
 /// What the application says about something that went wrong, that it could not save or
@@ -220,15 +223,15 @@ pub fn notice(notice: &Notice, language: Language, p: Palette, index: usize) -> 
         .aria_label(message.clone())
         .h_flex()
         .items_start()
-        .gap(px(12.))
-        .px(px(16.))
-        .py(px(12.))
+        .gap(px(CONTROL_GAP))
+        .px(px(ITEM_GAP))
+        .py(px(CONTROL_GAP))
         .bg(color(p.sheet))
         .border_1()
         .border_color(tone)
         .text_color(tone)
-        .text_size(px(14.))
-        .child(Icon::new(icon).size(px(18.)).flex_none())
+        .text_size(px(TEXT))
+        .child(Icon::new(icon).size(px(ICON)).flex_none())
         .child(div().flex_1().min_w_0().child(message))
 }
 
@@ -238,7 +241,7 @@ pub fn notices(list: &[Notice], language: Language, p: Palette) -> Option<Div> {
         return None;
     }
     Some(
-        div().v_flex().gap(px(12.)).children(
+        div().v_flex().gap(px(CONTROL_GAP)).children(
             list.iter()
                 .enumerate()
                 .map(|(index, n)| notice(n, language, p, index)),
@@ -289,8 +292,8 @@ pub fn title_bar(cx: &App, app: WeakEntity<AppView>) -> impl IntoElement {
             div()
                 .h_flex()
                 .items_center()
-                .gap(px(9.))
-                .text_size(px(13.))
+                .gap(px(CONTROL_GAP))
+                .text_size(px(TEXT_TITLE_BAR))
                 .child(
                     // Decorative: the name next to it already says what it is.
                     svg()
