@@ -925,6 +925,12 @@ pub fn cause(l: Language, c: &Cause) -> String {
             Language::Es => format!("No se pudo guardar la tarea: {detail}"),
             Language::En => format!("Could not save the task: {detail}"),
         },
+        Cause::GroupNameTaken => pick(
+            l,
+            "No se movió el grupo: ya hay un grupo con ese nombre.",
+            "The group was not moved: there is already a group with that name.",
+        )
+        .to_string(),
         Cause::GroupNotSaved(detail) => match l {
             Language::Es => format!("No se pudo guardar el grupo: {detail}"),
             Language::En => format!("Could not save the group: {detail}"),
@@ -1282,6 +1288,7 @@ mod tests {
             Cause::SettingNotSaved("denied".into()),
             Cause::FirstWeekdayNotSaved("denied".into()),
             Cause::GroupNotSaved("denied".into()),
+            Cause::GroupNameTaken,
             Cause::DeviceUnavailable("denied".into()),
             Cause::DatabaseOtherWorkspace,
             Cause::WorkspaceUnavailable,

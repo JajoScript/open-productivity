@@ -117,6 +117,8 @@ pub enum Cause {
     FirstWeekdayNotSaved(String),
     TaskNotSaved(String),
     GroupNotSaved(String),
+    /// A group was not moved: where it was going there is another with its name.
+    GroupNameTaken,
     TasksNotRead(String),
     /// Another computer's changes were loaded when the workspace was opened.
     Loaded {
@@ -174,6 +176,7 @@ impl Cause {
                 | Cause::FirstWeekdayNotSaved(_)
                 | Cause::TaskNotSaved(_)
                 | Cause::GroupNotSaved(_)
+                | Cause::GroupNameTaken
         )
     }
 }
@@ -665,6 +668,10 @@ impl Session {
             return false;
         };
         let moved = db.move_group(id, parent, index);
+        // There is no field to say it beside: it is a notice.
+        if matches!(moved, Err(GroupError::DuplicateName)) {
+            self.show(Notice::warning(Cause::GroupNameTaken));
+        }
         self.group_changed(moved).is_ok()
     }
 
