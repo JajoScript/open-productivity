@@ -1,20 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The panel of the tasks: the fixed lists. It stays beside them where there is room, and
-//! opens over them where there is not.
+//! The panel of the tasks: the fixed lists and, under them, the groups as a tree. It stays
+//! beside the list where there is room, and opens over it where there is not. Groups are
+//! made, renamed and deleted here.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::component::{
     Icon, IconName, StyledExt as _,
+    input::{Escape, Input, InputEvent, InputState},
     scroll::{Scrollbar, ScrollbarAxis},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, FontWeight, Role, ScrollHandle, Subscription,
-    TestSupportExt as _, Window, div, px,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
+    FontWeight, KeyDownEvent, MouseDownEvent, Pixels, Role, ScrollHandle, SharedString,
+    Subscription, TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
+use open_productivity_core::{Group, GroupError, GroupId};
+
 use super::AppView;
-use super::controls::{Chip, IconButton, NavItem};
+use super::controls::{
+    Chip, ChipLook, GroupRow, IconButton, MenuItem, NavItem, OnKey, OnPress, framed_field_focus,
+};
+use super::parts::{follow, label_text, title};
 use super::scale::*;
 use super::tasks::pending_in;
 use crate::state::{Section, TaskList};
@@ -33,6 +45,11 @@ macro_rules! icon {
     };
 }
 
+const GROUP_ICON: &[u8] = icon!(r#"<path d="M1.5 3h5l1.5 2h6.5v8.5h-13z"/>"#);
+/// The corner and the arrow of what hangs from something.
+pub(super) const SUBGROUP_ICON: &[u8] = icon!(r#"<path d="M4 2v7.5h8M10 7.5l2 2-2 2"/>"#);
+const RENAME_ICON: &[u8] = icon!(r#"<path d="M2.5 13.5h3l8-8-3-3-8 8z"/>"#);
+const TRASH_ICON: &[u8] = icon!(r#"<path d="M2.5 4h11M6 4V2h4v2M4 4l.8 10.5h6.4L12 4"/>"#);
 /// Lines with their marks: the tasks, and all of them.
 pub(super) const LINES_ICON: &[u8] =
     icon!(r#"<path d="M5.5 3.5h9M5.5 8h9M5.5 12.5h9M1.5 3.5h1.5M1.5 8h1.5M1.5 12.5h1.5"/>"#);
@@ -56,7 +73,44 @@ pub(super) struct PanelState {
     /// The fixed lists, in the order of `TaskList::ALL`.
     lists: [FocusHandle; 4],
     scroll: ScrollHandle,
-    _left: Subscription,
+    /// "New group".
+    new_button: FocusHandle,
+    /// The row of each group and the button of its menu.
+    groups: HashMap<GroupId, GroupFocus>,
+    /// The group whose menu is open.
+    menu: Option<GroupId>,
+    menu_focus: FocusHandle,
+    /// New subgroup, rename and delete.
+    menu_items: [FocusHandle; 3],
+    /// Where the button of the open menu was drawn.
+    more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    edit: Option<GroupEdit>,
+    /// The group that is asked about before it is deleted.
+    deleting: Option<GroupId>,
+    cancel: FocusHandle,
+    _left: [Subscription; 2],
+}
+
+#[derive(Clone)]
+struct GroupFocus {
+    row: FocusHandle,
+    more: FocusHandle,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// A new group under `parent`.
+    New(Option<GroupId>),
+    Rename(GroupId),
+}
+
+/// The row where the name of a group is written.
+struct GroupEdit {
+    target: Target,
+    input: Entity<InputState>,
+    /// Why the name was refused.
+    error: Option<&'static str>,
+    _subscription: Subscription,
 }
 
 impl PanelState {
@@ -64,8 +118,15 @@ impl PanelState {
         let focus = cx.focus_handle();
         // Tab or a click took the focus somewhere else: nothing is left covering it.
         let left = cx.on_focus_out(&focus, window, |this, _, _, cx| {
-            if std::mem::take(&mut this.panel.overlay) {
-                cx.notify();
+            if this.panel.overlay {
+                this.close_panel(cx);
+            }
+        });
+        let menu_focus = cx.focus_handle();
+        let menu_left = cx.on_focus_out(&menu_focus, window, |this, _, window, cx| {
+            // A press on its button closes it there.
+            if !this.pressing_more(window) {
+                this.close_menu(cx);
             }
         });
         Self {
@@ -74,7 +135,16 @@ impl PanelState {
             button: cx.focus_handle().tab_stop(true),
             lists: std::array::from_fn(|_| cx.focus_handle()),
             scroll: ScrollHandle::default(),
-            _left: left,
+            new_button: cx.focus_handle().tab_stop(true),
+            groups: HashMap::new(),
+            menu: None,
+            menu_focus,
+            menu_items: std::array::from_fn(|_| cx.focus_handle()),
+            more_bounds: Rc::default(),
+            edit: None,
+            deleting: None,
+            cancel: cx.focus_handle().tab_stop(true),
+            _left: [left, menu_left],
         }
     }
 }
@@ -85,7 +155,20 @@ fn list_item(list: TaskList) -> (&'static str, &'static [u8]) {
         TaskList::Inbox => ("nav-inbox", INBOX_ICON),
         TaskList::Scheduled => ("nav-scheduled", SCHEDULED_ICON),
         TaskList::All => ("nav-all", LINES_ICON),
+        TaskList::Group(_) => unreachable!("not one of the fixed lists"),
     }
+}
+
+pub(super) fn group_row_id(id: GroupId) -> ElementId {
+    ElementId::Name(format!("group-{id}").into())
+}
+
+pub(super) fn group_more_id(id: GroupId) -> ElementId {
+    ElementId::Name(format!("group-more-{id}").into())
+}
+
+pub(super) fn group_chevron_id(id: GroupId) -> ElementId {
+    ElementId::Name(format!("group-chevron-{id}").into())
 }
 
 impl AppView {
@@ -99,6 +182,337 @@ impl AppView {
     /// The focus goes back to the button that opened it, when the screen is drawn.
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         self.panel.overlay = false;
+        self.reset_panel();
+        cx.notify();
+    }
+
+    /// Drops the menu, the name being written and the question, without moving the focus.
+    pub(super) fn reset_panel(&mut self) {
+        self.panel.menu = None;
+        self.panel.edit = None;
+        self.panel.deleting = None;
+    }
+
+    /// Esc on what the panel has open, the innermost first. `false` if it had nothing.
+    pub(super) fn escape_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.panel.menu.is_some() {
+            self.leave_menu(window, cx);
+        } else if self.panel.edit.is_some() {
+            self.cancel_edit(window, cx);
+        } else if self.panel.deleting.is_some() {
+            self.cancel_delete_group(window, cx);
+        } else if self.panel.overlay {
+            self.close_panel(cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn group_focus(&mut self, id: GroupId, cx: &mut Context<Self>) -> GroupFocus {
+        self.panel
+            .groups
+            .entry(id)
+            .or_insert_with(|| GroupFocus {
+                row: cx.focus_handle().tab_stop(true),
+                more: cx.focus_handle().tab_stop(true),
+            })
+            .clone()
+    }
+
+    fn focus_group(&mut self, id: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_focus(id, cx).row.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The groups right under `parent`, in order.
+    fn children(&self, parent: Option<GroupId>) -> Vec<GroupId> {
+        self.session
+            .groups()
+            .iter()
+            .filter(|group| group.parent == parent)
+            .map(|group| group.id)
+            .collect()
+    }
+
+    /// The groups the tree shows, from top to bottom.
+    fn shown_groups(&self) -> Vec<GroupId> {
+        let mut shown = Vec::new();
+        for top in self.children(None) {
+            shown.push(top);
+            if self.session.is_expanded(top) {
+                shown.extend(self.children(Some(top)));
+            }
+        }
+        shown
+    }
+
+    fn set_expanded(&mut self, id: GroupId, expanded: bool, cx: &mut Context<Self>) {
+        self.session.set_expanded(id, expanded);
+        cx.notify();
+    }
+
+    fn key_on_group(
+        &mut self,
+        id: GroupId,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = &event.keystroke.modifiers;
+        if (key == "f10" && modifiers.shift) || (key == "menu" && !modifiers.modified()) {
+            cx.stop_propagation();
+            self.open_menu(id, window, cx);
+            return;
+        }
+        if modifiers.modified() {
+            return;
+        }
+        let shown = self.shown_groups();
+        let Some(at) = shown.iter().position(|&other| other == id) else {
+            return;
+        };
+        let children = self.children(Some(id));
+        let expanded = self.session.is_expanded(id);
+        let parent = self.session.group(id).and_then(|group| group.parent);
+        let target = match key {
+            "up" => at.checked_sub(1).map(|at| shown[at]),
+            "down" => shown.get(at + 1).copied(),
+            "left" if expanded && !children.is_empty() => {
+                self.set_expanded(id, false, cx);
+                None
+            }
+            "left" => parent,
+            "right" if !expanded && !children.is_empty() => {
+                self.set_expanded(id, true, cx);
+                None
+            }
+            "right" => children.first().copied(),
+            "f2" => {
+                self.start_edit(Target::Rename(id), window, cx);
+                None
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        if let Some(target) = target {
+            self.focus_group(target, window, cx);
+        }
+    }
+
+    fn open_menu(&mut self, id: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel.menu = Some(id);
+        // A subgroup has no "New subgroup".
+        let first = usize::from(
+            self.session
+                .group(id)
+                .is_some_and(|group| group.parent.is_some()),
+        );
+        self.panel.menu_items[first].focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.panel.menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Closes the menu and gives the focus back to its group.
+    fn leave_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.panel.menu.take() {
+            self.focus_group(id, window, cx);
+        }
+    }
+
+    fn pressing_more(&self, window: &Window) -> bool {
+        !window.last_input_was_keyboard()
+            && self
+                .panel
+                .more_bounds
+                .get()
+                .contains(&window.mouse_position())
+    }
+
+    fn toggle_menu(&mut self, id: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.menu == Some(id) {
+            self.leave_menu(window, cx);
+        } else {
+            self.open_menu(id, window, cx);
+        }
+    }
+
+    fn key_in_group_menu(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(id) = self.panel.menu else { return };
+        let nested = self
+            .session
+            .group(id)
+            .is_some_and(|group| group.parent.is_some());
+        let items = &self.panel.menu_items[usize::from(nested)..];
+        let count = items.len();
+        let at = items.iter().position(|item| item.is_focused(window));
+        let next = match event.keystroke.key.as_str() {
+            "down" => at.map_or(0, |at| (at + 1) % count),
+            "up" => at.map_or(count - 1, |at| (at + count - 1) % count),
+            "home" => 0,
+            "end" => count - 1,
+            "escape" | "tab" => {
+                cx.stop_propagation();
+                self.leave_menu(window, cx);
+                return;
+            }
+            _ => return,
+        };
+        let next = items[next].clone();
+        cx.stop_propagation();
+        next.focus(window, cx);
+        cx.notify();
+    }
+
+    fn start_edit(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let name = match target {
+            Target::New(_) => String::new(),
+            Target::Rename(id) => self
+                .session
+                .group(id)
+                .map(|group| group.name.clone())
+                .unwrap_or_default(),
+        };
+        // A new subgroup is written under its parent, which has to be open.
+        if let Target::New(Some(parent)) = target {
+            self.session.set_expanded(parent, true);
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
+                InputEvent::Change => {
+                    if let Some(edit) = &mut this.panel.edit
+                        && edit.error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.panel.menu = None;
+        self.panel.deleting = None;
+        self.panel.edit = Some(GroupEdit {
+            target,
+            input,
+            error: None,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &self.panel.edit else { return };
+        let target = edit.target;
+        let name = edit.input.read(cx).value();
+        let done = match target {
+            Target::New(parent) => self.session.add_group(&name, parent),
+            Target::Rename(id) => self.session.rename_group(id, &name).map(|()| id),
+        };
+        let l = self.session.language();
+        let refused = match done {
+            Ok(id) => {
+                self.panel.edit = None;
+                self.focus_group(id, window, cx);
+                None
+            }
+            Err(GroupError::EmptyName) => Some(text::group_name_empty(l)),
+            Err(GroupError::DuplicateName) => Some(text::group_name_taken(l)),
+            // The notice says why.
+            Err(_) => {
+                self.cancel_edit(window, cx);
+                None
+            }
+        };
+        if let Some(edit) = &mut self.panel.edit {
+            edit.error = refused;
+        }
+        self.changed(cx);
+        cx.notify();
+    }
+
+    fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.panel.edit.take() else {
+            return;
+        };
+        match edit.target {
+            Target::Rename(id) | Target::New(Some(id)) => self.focus_group(id, window, cx),
+            Target::New(None) => self.panel.new_button.focus(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn ask_delete_group(&mut self, id: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel.menu = None;
+        self.panel.edit = None;
+        self.panel.deleting = Some(id);
+        // On the answer that loses nothing.
+        self.panel.cancel.focus(window, cx);
+        cx.notify();
+    }
+
+    fn cancel_delete_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.panel.deleting.take() {
+            self.focus_group(id, window, cx);
+        }
+    }
+
+    fn confirm_delete_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.panel.deleting.take() else {
+            return;
+        };
+        let Some(parent) = self.session.group(id).map(|group| group.parent) else {
+            return;
+        };
+        let siblings = self.children(parent);
+        let place = siblings.iter().position(|&other| other == id);
+        let next = place
+            .and_then(|place| {
+                siblings
+                    .get(place + 1)
+                    .or_else(|| place.checked_sub(1).and_then(|i| siblings.get(i)))
+                    .copied()
+            })
+            .or(parent);
+        // Seeing what is gone: its tasks are in the inbox now.
+        let seen = match self.list() {
+            TaskList::Group(seen) => {
+                seen == id
+                    || self
+                        .session
+                        .group(seen)
+                        .is_some_and(|group| group.parent == Some(id))
+            }
+            _ => false,
+        };
+        let deleted = self.session.delete_group(id);
+        self.changed(cx);
+        if !deleted {
+            self.focus_group(id, window, cx);
+            return;
+        }
+        if seen {
+            self.go_to(Section::Tasks(TaskList::Inbox), cx);
+        }
+        match next {
+            Some(next) => self.focus_group(next, window, cx),
+            None => self.panel.new_button.focus(window, cx),
+        }
         cx.notify();
     }
 
@@ -126,7 +540,12 @@ impl AppView {
     }
 
     /// `over` the list, instead of beside it.
-    pub(super) fn task_panel(&mut self, over: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn task_panel(
+        &mut self,
+        over: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let l = self.session.language();
         let p = theme::palette(cx);
         let today = self.today();
@@ -169,7 +588,8 @@ impl AppView {
             .zip(self.panel.lists.clone())
             .map(|(list, focus)| {
                 let (id, icon) = list_item(list);
-                let pending = (!unknown).then(|| pending_in(self.session.tasks(), list, today));
+                let pending = (!unknown)
+                    .then(|| pending_in(self.session.tasks(), self.session.groups(), list, today));
                 let app = cx.weak_entity();
                 NavItem::new(
                     id,
@@ -187,14 +607,65 @@ impl AppView {
             })
             .collect::<Vec<_>>();
 
-        let body = div().v_flex().py(px(CONTROL_GAP)).child(
+        let heading = {
+            let app = cx.weak_entity();
             div()
-                .id("panel-lists")
-                .role(Role::Tree)
-                .aria_label(text::lists_button(l))
-                .v_flex()
-                .children(lists),
-        );
+                .flex_none()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .h(px(NAV_ITEM_HEIGHT))
+                .mt(px(ITEM_GAP))
+                .pl(px(ITEM_GAP))
+                .pr(px(INLINE_GAP))
+                .border_t_1()
+                .border_color(rule)
+                .child(
+                    div()
+                        .id("groups-title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_label(text::groups_title(l))
+                        .text_size(px(TEXT))
+                        .font_weight(FontWeight::BOLD)
+                        .child(text::groups_title(l)),
+                )
+                .child(
+                    IconButton::new("group-new", text::new_group(l), IconName::Plus)
+                        .size(SMALL_BUTTON)
+                        .focus(self.panel.new_button.clone())
+                        .on_press(move |window, cx| {
+                            app.update(cx, |this, cx| {
+                                this.start_edit(Target::New(None), window, cx)
+                            })
+                            .ok();
+                        }),
+                )
+        };
+
+        let tree = self.group_tree(window, cx);
+        let body = div()
+            .v_flex()
+            .py(px(CONTROL_GAP))
+            .child(
+                div()
+                    .id("panel-lists")
+                    .role(Role::Tree)
+                    .aria_label(text::lists_button(l))
+                    .v_flex()
+                    .children(lists),
+            )
+            .child(heading)
+            .child(
+                div()
+                    .id("panel-groups")
+                    .test_support()
+                    .role(Role::Tree)
+                    .aria_label(text::groups_title(l))
+                    .v_flex()
+                    .children(tree),
+            );
+        let question = self.delete_group_question(cx);
 
         let scroll = self.panel.scroll.clone();
         div()
@@ -247,6 +718,367 @@ impl AppView {
                         ),
                     ),
             )
+            .children(question)
             .into_any_element()
+    }
+
+    fn group_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let groups: Vec<Group> = self.session.groups().to_vec();
+        self.panel
+            .groups
+            .retain(|id, _| groups.iter().any(|group| group.id == *id));
+        if self
+            .panel
+            .menu
+            .or(self.panel.deleting)
+            .is_some_and(|id| self.session.group(id).is_none())
+        {
+            self.panel.menu = None;
+            self.panel.deleting = None;
+        }
+        let target = self.panel.edit.as_ref().map(|edit| edit.target);
+        let mut rows = Vec::new();
+        let tops = self.children(None);
+        for (at, &top) in tops.iter().enumerate() {
+            rows.push(if target == Some(Target::Rename(top)) {
+                self.edit_row(false, rows.len(), window, cx)
+            } else {
+                self.group_row(top, (at + 1, tops.len()), rows.len(), window, cx)
+            });
+            if !self.session.is_expanded(top) {
+                continue;
+            }
+            let children = self.children(Some(top));
+            for (at, &child) in children.iter().enumerate() {
+                rows.push(if target == Some(Target::Rename(child)) {
+                    self.edit_row(true, rows.len(), window, cx)
+                } else {
+                    self.group_row(child, (at + 1, children.len()), rows.len(), window, cx)
+                });
+            }
+            if target == Some(Target::New(Some(top))) {
+                rows.push(self.edit_row(true, rows.len(), window, cx));
+            }
+        }
+        if target == Some(Target::New(None)) {
+            rows.push(self.edit_row(false, rows.len(), window, cx));
+        }
+        rows
+    }
+
+    /// `at` is its place in the tree as drawn.
+    fn group_row(
+        &mut self,
+        id: GroupId,
+        place: (usize, usize),
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let l = self.session.language();
+        let Some(group) = self.session.group(id).cloned() else {
+            return div().into_any_element();
+        };
+        let nested = group.parent.is_some();
+        let pending = (!self.session.tasks_unknown()).then(|| {
+            pending_in(
+                self.session.tasks(),
+                self.session.groups(),
+                TaskList::Group(id),
+                self.today(),
+            )
+        });
+        let has_children = !self.children(Some(id)).is_empty();
+        let expanded = has_children.then(|| self.session.is_expanded(id));
+        let focus = self.group_focus(id, cx);
+        let name: SharedString = group.name.clone().into();
+
+        let app = cx.weak_entity();
+        let on_open: OnPress = {
+            let app = app.clone();
+            Rc::new(move |_, cx| {
+                app.update(cx, |this, cx| this.choose_list(TaskList::Group(id), cx))
+                    .ok();
+            })
+        };
+        let on_toggle: OnPress = {
+            let app = app.clone();
+            Rc::new(move |_, cx| {
+                app.update(cx, |this, cx| {
+                    let expanded = this.session.is_expanded(id);
+                    this.set_expanded(id, !expanded, cx);
+                })
+                .ok();
+            })
+        };
+        let on_key: OnKey = {
+            let app = app.clone();
+            Rc::new(move |event, window, cx| {
+                app.update(cx, |this, cx| this.key_on_group(id, event, window, cx))
+                    .ok();
+            })
+        };
+        let on_more: OnPress = Rc::new(move |window, cx| {
+            app.update(cx, |this, cx| this.toggle_menu(id, window, cx))
+                .ok();
+        });
+        let menu_open = self.panel.menu == Some(id);
+        let menu = menu_open.then(|| self.group_menu(id, nested, cx));
+        let row = GroupRow {
+            id: group_row_id(id),
+            name: name.clone(),
+            said: match pending {
+                Some(count) => text::group_row_name(l, &name, count).into(),
+                None => name.clone(),
+            },
+            count: pending,
+            icon: Icon::default().data(if nested { SUBGROUP_ICON } else { GROUP_ICON }),
+            nested,
+            expanded,
+            place,
+            active: self.session.section == Section::Tasks(TaskList::Group(id)),
+            focus: focus.row,
+            on_open,
+            on_toggle,
+            on_key,
+            chevron: (group_chevron_id(id), text::show_subgroups(l, &name).into()),
+            menu_open,
+            more: (
+                group_more_id(id),
+                text::group_actions(l, &name).into(),
+                focus.more,
+                on_more,
+            ),
+            more_bounds: self.panel.more_bounds.clone(),
+            menu,
+        };
+        self.followed(at, window, cx).child(row).into_any_element()
+    }
+
+    /// A box for the row at `at` that the panel scrolls to when the focus moves into it.
+    fn followed(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (focus, drawn) = follow(("group-follow", at), &self.panel.scroll, window, cx);
+        div().flex_none().relative().track_focus(&focus).child(
+            canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                .absolute()
+                .size_full(),
+        )
+    }
+
+    fn edit_row(
+        &mut self,
+        nested: bool,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let l = self.session.language();
+        let p = theme::palette(cx);
+        let Some(edit) = &self.panel.edit else {
+            return div().into_any_element();
+        };
+        let input = edit.input.clone();
+        let error = edit.error;
+        let writing = input.focus_handle(cx).is_focused(window);
+        let icon = Icon::default().data(if nested { SUBGROUP_ICON } else { GROUP_ICON });
+        let below = match error {
+            Some(error) => div()
+                .id("group-error")
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(error)
+                .h_flex()
+                .items_start()
+                .gap(px(INLINE_GAP))
+                .text_size(px(TEXT_SECONDARY))
+                .text_color(color(p.error))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(ICON_SMALL))
+                        .flex_none(),
+                )
+                .child(div().min_w_0().child(error))
+                .into_any_element(),
+            None => label_text(p)
+                .child(text::group_name_hint(l))
+                .into_any_element(),
+        };
+        let field = div()
+            .id("group-field")
+            .test_support()
+            .relative()
+            .h_flex()
+            .items_center()
+            .h(px(FIELD_HEIGHT))
+            .gap(px(CONTROL_GAP))
+            .px(px(CONTROL_GAP))
+            .bg(color(p.sheet))
+            .border_2()
+            .border_color(color(p.ink))
+            .child(icon.size(px(ICON)).flex_none())
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&input)
+                        .id("group-name")
+                        .aria_label(text::group_name_label(l))
+                        .appearance(false),
+                ),
+            )
+            .when(writing, |this| this.child(framed_field_focus(color(p.ink))));
+        let indent = GROUP_INDENT + CHEVRON_WIDTH - CONTROL_GAP;
+        self.followed(at, window, cx)
+            .v_flex()
+            .gap(px(LABEL_GAP))
+            .py(px(LABEL_GAP))
+            .pl(px(indent + if nested { SUBGROUP_INDENT } else { 0. }))
+            .pr(px(ITEM_GAP))
+            .text_size(px(TEXT))
+            .line_height(relative(1.4))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                cx.stop_propagation();
+                this.cancel_edit(window, cx);
+            }))
+            .child(field)
+            .child(below)
+            .into_any_element()
+    }
+
+    fn group_menu(&self, id: GroupId, nested: bool, cx: &mut Context<Self>) -> AnyElement {
+        let l = self.session.language();
+        let p = theme::palette(cx);
+        let app = cx.weak_entity();
+        let item =
+            |name: &'static str,
+             label: &'static str,
+             at: usize,
+             icon: &'static [u8],
+             act: fn(&mut AppView, GroupId, &mut Window, &mut Context<AppView>)| {
+                let app = app.clone();
+                MenuItem::new(
+                    name,
+                    label,
+                    self.panel.menu_items[at].clone(),
+                    move |window: &mut Window, cx: &mut App| {
+                        app.update(cx, |this, cx| act(this, id, window, cx)).ok();
+                    },
+                )
+                .icon(Icon::default().data(icon))
+            };
+        div()
+            .id("group-menu")
+            .test_support()
+            .role(Role::Menu)
+            .aria_label(self.view_name(TaskList::Group(id)))
+            .track_focus(&self.panel.menu_focus)
+            .w(px(GROUP_MENU_WIDTH))
+            .v_flex()
+            .py(px(LABEL_GAP))
+            .bg(color(p.sheet))
+            .border_1()
+            .border_color(color(p.ink))
+            .text_color(color(p.ink))
+            .font_weight(FontWeight::NORMAL)
+            .occlude()
+            .on_key_down(cx.listener(Self::key_in_group_menu))
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if !this.panel.more_bounds.get().contains(&event.position) {
+                    this.close_menu(cx);
+                }
+            }))
+            .children((!nested).then(|| {
+                item(
+                    "group-menu-sub",
+                    text::new_subgroup(l),
+                    0,
+                    SUBGROUP_ICON,
+                    |this, id, window, cx| this.start_edit(Target::New(Some(id)), window, cx),
+                )
+            }))
+            .child(
+                item(
+                    "group-menu-rename",
+                    text::rename(l),
+                    1,
+                    RENAME_ICON,
+                    |this, id, window, cx| this.start_edit(Target::Rename(id), window, cx),
+                )
+                .hint("F2"),
+            )
+            .child(
+                item(
+                    "group-menu-delete",
+                    text::delete_group(l),
+                    2,
+                    TRASH_ICON,
+                    |this, id, window, cx| this.ask_delete_group(id, window, cx),
+                )
+                .ruled(),
+            )
+            .into_any_element()
+    }
+
+    /// The same shape as the question before deleting a task, at the foot of the panel.
+    fn delete_group_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.panel.deleting?;
+        let l = self.session.language();
+        let p = theme::palette(cx);
+        let group = self.session.group(id)?;
+        let subgroups = self.children(Some(id));
+        // All that the core moves to the inbox, the completed too.
+        let tasks = self
+            .session
+            .tasks()
+            .iter()
+            .filter(|task| {
+                task.group
+                    .is_some_and(|group| group == id || subgroups.contains(&group))
+            })
+            .count();
+        let question = text::delete_group_question(l, &group.name, subgroups.len(), tasks);
+        let app = cx.weak_entity();
+        let cancel = app.clone();
+        Some(
+            div()
+                .id("group-confirm")
+                .test_support()
+                .role(Role::AlertDialog)
+                .aria_label(question.clone())
+                .flex_none()
+                .v_flex()
+                .gap(px(ITEM_GAP))
+                .px(px(ITEM_GAP))
+                .py(px(ITEM_GAP))
+                .bg(color(p.sheet))
+                .border_t_1()
+                .border_color(color(p.ink))
+                .child(title(TEXT).child(question))
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(px(CONTROL_GAP))
+                        .child(
+                            Chip::new("group-cancel", text::cancel(l))
+                                .focus(self.panel.cancel.clone())
+                                .on_press(move |window, cx| {
+                                    cancel
+                                        .update(cx, |this, cx| this.cancel_delete_group(window, cx))
+                                        .ok();
+                                }),
+                        )
+                        .child(
+                            Chip::new("group-delete", text::delete(l))
+                                .look(ChipLook::Filled)
+                                .on_press(move |window, cx| {
+                                    app.update(cx, |this, cx| {
+                                        this.confirm_delete_group(window, cx)
+                                    })
+                                    .ok();
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 }

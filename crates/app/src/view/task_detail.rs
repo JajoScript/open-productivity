@@ -315,9 +315,8 @@ impl AppView {
         if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
             return;
         }
-        if self.panel.overlay {
+        if self.escape_panel(window, cx) {
             cx.stop_propagation();
-            self.close_panel(cx);
             return;
         }
         let Some(detail) = &self.detail else { return };
@@ -393,18 +392,21 @@ impl AppView {
             .border_color(color(p.rule))
             .child(if beside {
                 label_text(p)
-                    .child(text::list_title(l, self.list()))
+                    .child(self.view_name(self.list()))
                     .into_any_element()
             } else {
                 let app = app.clone();
-                Chip::new("detail-back", text::back_to(l, self.list()))
-                    .look(ChipLook::Plain)
-                    .icon(IconName::ChevronLeft)
-                    .on_press(move |window, cx| {
-                        app.update(cx, |this, cx| this.close_detail(window, cx))
-                            .ok();
-                    })
-                    .into_any_element()
+                Chip::new(
+                    "detail-back",
+                    text::back_to(l, &self.view_name(self.list())),
+                )
+                .look(ChipLook::Plain)
+                .icon(IconName::ChevronLeft)
+                .on_press(move |window, cx| {
+                    app.update(cx, |this, cx| this.close_detail(window, cx))
+                        .ok();
+                })
+                .into_any_element()
             })
             .child({
                 let app = app.clone();

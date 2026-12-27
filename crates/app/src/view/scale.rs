@@ -68,6 +68,14 @@ pub const MARGIN_NARROW: f32 = 16.;
 // Widths.
 pub const NAV_WIDTH: f32 = 184.;
 pub const NAV_COLLAPSED: f32 = 50.;
+/// A menu of the actions on a group.
+pub const GROUP_MENU_WIDTH: f32 = 210.;
+/// The button that shows the subgroups, and the small ones of a group.
+pub const CHEVRON_WIDTH: f32 = 16.;
+pub const SMALL_BUTTON: f32 = 24.;
+/// Where a group starts in the panel, before its chevron, and how much deeper a subgroup.
+pub const GROUP_INDENT: f32 = 14.;
+pub const SUBGROUP_INDENT: f32 = 16.;
 /// A menu of dates, wide enough for a day and its date.
 pub const MENU_WIDTH: f32 = 220.;
 /// The panel of the tasks beside their list, and over it where there is no room for both.

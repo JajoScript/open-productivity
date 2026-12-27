@@ -32,8 +32,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, App, Context, ElementId, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels,
-    Point, ScrollHandle, StyleRefinement, Subscription, Task, Window, WindowAppearance, actions,
-    div, px,
+    Point, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window,
+    WindowAppearance, actions, div, px,
 };
 
 use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
@@ -118,9 +118,9 @@ pub struct AppView {
     completed_open: bool,
     overdue_open: bool,
     /// The rows of the list as they were last drawn, to move the focus off one that left.
-    rows: Vec<(tasks::Group, TaskId)>,
-    /// The language and list the field for a new task was last set up for.
-    field_for: (Language, TaskList),
+    rows: Vec<(tasks::Part, TaskId)>,
+    /// What the field for a new task was last set up to ask.
+    field_for: SharedString,
     reschedule: Entity<reschedule::Reschedule>,
     panel: task_panel::PanelState,
     /// The task whose detail is shown.
@@ -339,7 +339,7 @@ impl AppView {
             completed_open: false,
             overdue_open: false,
             rows: Vec::new(),
-            field_for: (language, TaskList::Inbox),
+            field_for: text::add_task(language).into(),
             reschedule,
             panel,
             detail: None,
@@ -896,6 +896,9 @@ impl Render for AppView {
             self.clear_task = false;
             self.task_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if !matches!(self.session.section, Section::Tasks(_)) {
+            self.reset_panel();
         }
         self.sync_detail(window, cx);
         self.follow_rows(window, cx);

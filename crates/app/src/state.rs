@@ -6,10 +6,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
-    ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Device, Language,
-    MotionPreference, Preferences, RecentWorkspace, Task, TaskChange, TaskError, TaskId,
-    ThemePreference, Version, Weekday, Workspace, WorkspaceError, first_weekday, set_first_weekday,
-    this_device,
+    ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Device, Group,
+    GroupError, GroupId, Language, MotionPreference, Preferences, RecentWorkspace, Task,
+    TaskChange, TaskError, TaskId, ThemePreference, Version, Weekday, Workspace, WorkspaceError,
+    first_weekday, set_first_weekday, this_device,
 };
 
 use open_productivity_core::Due;
@@ -116,6 +116,7 @@ pub enum Cause {
     SettingNotSaved(String),
     FirstWeekdayNotSaved(String),
     TaskNotSaved(String),
+    GroupNotSaved(String),
     TasksNotRead(String),
     /// Another computer's changes were loaded when the workspace was opened.
     Loaded {
@@ -172,6 +173,7 @@ impl Cause {
                 | Cause::SettingNotSaved(_)
                 | Cause::FirstWeekdayNotSaved(_)
                 | Cause::TaskNotSaved(_)
+                | Cause::GroupNotSaved(_)
         )
     }
 }
@@ -344,13 +346,16 @@ pub enum Section {
     Settings,
 }
 
-/// The fixed lists of the tasks, in the order of the sidebar and of their shortcuts.
+/// What the tasks show: one of the fixed lists, in the order of the panel and of their
+/// shortcuts, or a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskList {
     Today,
     Inbox,
     Scheduled,
     All,
+    /// The tasks of a group of the person's, with those of its subgroups. Not a fixed list.
+    Group(GroupId),
 }
 
 impl TaskList {
@@ -372,6 +377,8 @@ pub struct Session {
     database: Option<Database>,
     /// The tasks of the open workspace, as read when they were last shown or changed.
     tasks: Vec<Task>,
+    /// The groups, as read with the tasks.
+    groups: Vec<Group>,
     /// The last read of the tasks failed: `tasks` is what was read before, if anything.
     tasks_unread: bool,
     opening: Option<Opening>,
@@ -474,6 +481,88 @@ impl Session {
         &self.tasks
     }
 
+    /// The groups that are not deleted, the top level first and each level in its order.
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub fn group(&self, id: GroupId) -> Option<&Group> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    /// Whether the subgroups of the group are shown. Kept on this computer.
+    pub fn is_expanded(&self, id: GroupId) -> bool {
+        let id = id.to_string();
+        self.prefs.expanded_groups.contains(&id)
+    }
+
+    pub fn set_expanded(&mut self, id: GroupId, expanded: bool) {
+        if self.is_expanded(id) == expanded {
+            return;
+        }
+        let id = id.to_string();
+        if expanded {
+            self.prefs.expanded_groups.push(id);
+        } else {
+            self.prefs.expanded_groups.retain(|other| *other != id);
+        }
+        self.save_prefs();
+    }
+
+    /// A refused name is for whoever asked to tell; a failure to save is told here.
+    pub fn add_group(
+        &mut self,
+        name: &str,
+        parent: Option<GroupId>,
+    ) -> Result<GroupId, GroupError> {
+        let db = self.database.as_mut().ok_or(GroupError::NotFound)?;
+        let added = db.add_group(name, parent).map(|group| group.id);
+        self.group_changed(added)
+    }
+
+    pub fn rename_group(&mut self, id: GroupId, name: &str) -> Result<(), GroupError> {
+        let before = self.group(id).map(|group| group.name.clone());
+        let db = self.database.as_mut().ok_or(GroupError::NotFound)?;
+        match db.rename_group(id, name) {
+            Ok(after) if Some(&after.name) == before.as_ref() => Ok(()),
+            result => self.group_changed(result.map(|_| ())),
+        }
+    }
+
+    /// `true` if the group is gone; its tasks are in the inbox then.
+    pub fn delete_group(&mut self, id: GroupId) -> bool {
+        let gone: Vec<GroupId> = self
+            .groups
+            .iter()
+            .filter(|group| group.id == id || group.parent == Some(id))
+            .map(|group| group.id)
+            .collect();
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        let deleted = db.delete_group(id);
+        let deleted = self.group_changed(deleted).is_ok();
+        if deleted {
+            // Only these: the others may be of another workspace.
+            for id in gone {
+                self.set_expanded(id, false);
+            }
+        }
+        deleted
+    }
+
+    fn group_changed<T>(&mut self, result: Result<T, GroupError>) -> Result<T, GroupError> {
+        match &result {
+            Ok(_) => self.task_saved(),
+            Err(GroupError::EmptyName | GroupError::DuplicateName) => {}
+            Err(e) => {
+                self.show(Notice::warning(Cause::GroupNotSaved(e.to_string())));
+                self.read_tasks();
+            }
+        }
+        result
+    }
+
     /// The tasks could not be read and there is nothing from before to show: unknown, which
     /// is not the same as none.
     pub fn tasks_unknown(&self) -> bool {
@@ -486,12 +575,22 @@ impl Session {
         self.add_task_on(title, None).is_some()
     }
 
-    /// The new task, due on `date` if given. A title with nothing but spaces is not one, and
-    /// is not an error.
+    #[cfg(test)]
     pub fn add_task_on(&mut self, title: &str, date: Option<Date>) -> Option<TaskId> {
+        self.add_task_in(title, None, date)
+    }
+
+    /// The new task, in `group` or the inbox, due on `date` if given. A title with nothing
+    /// but spaces is not one, and is not an error.
+    pub fn add_task_in(
+        &mut self,
+        title: &str,
+        group: Option<GroupId>,
+        date: Option<Date>,
+    ) -> Option<TaskId> {
         let db = self.database.as_mut()?;
         let due = date.map(|date| Due { date, time: None });
-        let added = match db.add_task_in(title, None, due) {
+        let added = match db.add_task_in(title, group, due) {
             Ok(task) => task.id,
             Err(TaskError::EmptyTitle) => return None,
             Err(e) => {
@@ -569,7 +668,14 @@ impl Session {
 
     fn read_tasks(&mut self) {
         let Some(db) = &self.database else { return };
-        let read = db.tasks().map_err(|e| e.to_string());
+        let read = db
+            .groups()
+            .and_then(|groups| db.tasks().map(|tasks| (groups, tasks)))
+            .map(|(groups, tasks)| {
+                self.groups = groups;
+                tasks
+            })
+            .map_err(|e| e.to_string());
         self.finish_task_read(read);
     }
 
@@ -666,6 +772,7 @@ impl Session {
             last_list: TaskList::Today,
             database: None,
             tasks: Vec::new(),
+            groups: Vec::new(),
             tasks_unread: false,
             opening: None,
             next_token: 0,
@@ -794,6 +901,7 @@ impl Session {
         self.database = Some(database);
         // Those of the workspace before are not to be kept if these cannot be read.
         self.tasks.clear();
+        self.groups.clear();
         self.tasks_unread = false;
         self.screen = Screen::Workspace(workspace);
         self.section = Section::Home;

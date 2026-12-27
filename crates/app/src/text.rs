@@ -23,6 +23,110 @@ pub fn nav_tasks(l: Language) -> &'static str {
     pick(l, "Tareas", "Tasks")
 }
 
+pub fn groups_title(l: Language) -> &'static str {
+    pick(l, "Grupos", "Groups")
+}
+
+pub fn new_group(l: Language) -> &'static str {
+    pick(l, "Nuevo grupo", "New group")
+}
+
+pub fn new_subgroup(l: Language) -> &'static str {
+    pick(l, "Nuevo subgrupo", "New subgroup")
+}
+
+pub fn rename(l: Language) -> &'static str {
+    pick(l, "Renombrar", "Rename")
+}
+
+pub fn delete_group(l: Language) -> &'static str {
+    pick(l, "Eliminar grupo…", "Delete group…")
+}
+
+pub fn group_name_label(l: Language) -> &'static str {
+    pick(l, "Nombre del grupo", "Group name")
+}
+
+pub fn group_name_hint(l: Language) -> &'static str {
+    pick(l, "Enter guarda · Esc cancela", "Enter saves · Esc cancels")
+}
+
+pub fn group_name_empty(l: Language) -> &'static str {
+    pick(l, "Escribe un nombre.", "Write a name.")
+}
+
+pub fn group_name_taken(l: Language) -> &'static str {
+    pick(
+        l,
+        "Ya hay un grupo con ese nombre.",
+        "There is already a group with that name.",
+    )
+}
+
+/// The button that opens the menu of a group.
+pub fn group_actions(l: Language, name: &str) -> String {
+    match l {
+        Language::Es => format!("Acciones de {name}"),
+        Language::En => format!("Actions for {name}"),
+    }
+}
+
+/// The button that shows or hides the subgroups.
+pub fn show_subgroups(l: Language, name: &str) -> String {
+    match l {
+        Language::Es => format!("Subgrupos de {name}"),
+        Language::En => format!("Subgroups of {name}"),
+    }
+}
+
+/// What a screen reader says of a group in the panel.
+pub fn group_row_name(l: Language, name: &str, pending: usize) -> String {
+    format!("{name}, {}", pending_count(l, pending).to_lowercase())
+}
+
+/// A subgroup with the group it is in.
+pub fn group_path(parent: &str, name: &str) -> String {
+    format!("{parent} › {name}")
+}
+
+/// What deleting a group does: what goes and where its tasks end up.
+pub fn delete_group_question(l: Language, name: &str, subgroups: usize, tasks: usize) -> String {
+    let gone = match (l, subgroups) {
+        (Language::Es, 0) => format!("Se elimina {name}."),
+        (Language::Es, 1) => format!("Se elimina {name} y su subgrupo."),
+        (Language::Es, _) => format!("Se elimina {name} y sus {subgroups} subgrupos."),
+        (Language::En, 0) => format!("{name} will be deleted."),
+        (Language::En, 1) => format!("{name} and its subgroup will be deleted."),
+        (Language::En, _) => format!("{name} and its {subgroups} subgroups will be deleted."),
+    };
+    match (l, tasks) {
+        (_, 0) => gone,
+        (Language::Es, 1) => format!("{gone} Su tarea pasa a Entrada."),
+        (Language::Es, _) => format!("{gone} Sus {tasks} tareas pasan a Entrada."),
+        (Language::En, 1) => format!("{gone} Its task moves to the Inbox."),
+        (Language::En, _) => format!("{gone} Its {tasks} tasks move to the Inbox."),
+    }
+}
+
+pub fn add_task_in(l: Language, group: &str) -> String {
+    match l {
+        Language::Es => format!("Agregar tarea en {group}"),
+        Language::En => format!("Add task in {group}"),
+    }
+}
+
+pub fn no_group_tasks_title(l: Language) -> &'static str {
+    pick(l, "Sin tareas en este grupo", "No tasks in this group")
+}
+
+pub fn no_group_tasks_body(l: Language) -> &'static str {
+    pick(
+        l,
+        "Escribe una arriba, o mueve aquí una desde su detalle.",
+        "Write one above, or move one here from its detail.",
+    )
+}
+
 /// The button that opens the panel of the tasks where it does not fit beside them.
 pub fn lists_button(l: Language) -> &'static str {
     pick(l, "Listas", "Lists")
@@ -42,6 +146,7 @@ pub fn list_title(l: Language, list: TaskList) -> &'static str {
         TaskList::Inbox => pick(l, "Entrada", "Inbox"),
         TaskList::Scheduled => pick(l, "Programadas", "Scheduled"),
         TaskList::All => pick(l, "Todas", "All"),
+        TaskList::Group(_) => pick(l, "Grupo", "Group"),
     }
 }
 
@@ -67,6 +172,7 @@ pub fn list_note(l: Language, list: TaskList, today: Date) -> String {
             "Everything pending, in one place.",
         )
         .into(),
+        TaskList::Group(_) => String::new(),
     }
 }
 
@@ -79,9 +185,13 @@ pub fn list_name(l: Language, list: TaskList, pending: Option<usize>) -> String 
     }
 }
 
-/// The count of a list and its shortcut, as the header says them.
+/// The count of a list and its shortcut, if it has one, as the header says them.
 pub fn pending_with_shortcut(l: Language, count: usize, list: TaskList) -> String {
-    format!("{} · Ctrl+{}", pending_count(l, count), list as usize + 1)
+    let count = pending_count(l, count);
+    match TaskList::ALL.iter().position(|&fixed| fixed == list) {
+        Some(at) => format!("{count} · Ctrl+{}", at + 1),
+        None => count,
+    }
 }
 
 pub fn add_task_today(l: Language) -> &'static str {
@@ -193,8 +303,7 @@ pub fn close_detail(l: Language) -> &'static str {
     pick(l, "Cerrar el detalle", "Close the detail")
 }
 
-pub fn back_to(l: Language, list: TaskList) -> String {
-    let title = list_title(l, list);
+pub fn back_to(l: Language, title: &str) -> String {
     match l {
         Language::Es => format!("Volver a {title}"),
         Language::En => format!("Back to {title}"),
@@ -244,11 +353,15 @@ pub fn complete_task(l: Language, title: &str) -> String {
 pub fn task_row_name(
     l: Language,
     title: &str,
+    group: Option<&str>,
     due: Option<(&str, bool)>,
     urgent_mark: bool,
     important_mark: bool,
 ) -> String {
     let mut name = title.to_string();
+    if let Some(group) = group {
+        name = format!("{name}, {group}");
+    }
     if let Some((said, past)) = due {
         name = format!("{name}, {said}");
         if past {
@@ -784,6 +897,10 @@ pub fn cause(l: Language, c: &Cause) -> String {
             Language::Es => format!("No se pudo guardar la tarea: {detail}"),
             Language::En => format!("Could not save the task: {detail}"),
         },
+        Cause::GroupNotSaved(detail) => match l {
+            Language::Es => format!("No se pudo guardar el grupo: {detail}"),
+            Language::En => format!("Could not save the group: {detail}"),
+        },
         Cause::TasksNotRead(detail) => match l {
             Language::Es => format!("No se pudieron leer las tareas: {detail}"),
             Language::En => format!("Could not read the tasks: {detail}"),
@@ -1136,6 +1253,7 @@ mod tests {
             Cause::LastWorkspaceNotSaved("denied".into()),
             Cause::SettingNotSaved("denied".into()),
             Cause::FirstWeekdayNotSaved("denied".into()),
+            Cause::GroupNotSaved("denied".into()),
             Cause::DeviceUnavailable("denied".into()),
             Cause::DatabaseOtherWorkspace,
             Cause::WorkspaceUnavailable,

@@ -11,14 +11,17 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _, Point, Role,
-    TestSupportExt as _, Window, canvas, div, px, relative,
+    SharedString, TestSupportExt as _, Window, canvas, div, px, relative,
 };
+use std::collections::HashMap;
 
 use open_productivity_core::dates::Date;
-use open_productivity_core::{Language, Task, TaskId, task_lists};
+use open_productivity_core::{Group, GroupId, Language, Task, TaskId, task_lists};
 
 use super::AppView;
-use super::controls::{Disclosure, RowDetail, RowFocus, TaskRow, framed_field_focus};
+use super::controls::{
+    Chip, ChipLook, Disclosure, RowDetail, RowFocus, TaskRow, framed_field_focus,
+};
 use super::layout;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use super::scale::*;
@@ -37,41 +40,58 @@ pub(super) fn box_id(id: TaskId) -> ElementId {
 
 /// The part of a list a row is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Group {
+pub(super) enum Part {
     Overdue,
     Today,
     /// A later day of Scheduled.
     Day(Date),
-    /// The pending of Inbox and All, which are not split.
+    /// The pending of Inbox, and a group's own.
     Pending,
+    /// Those of a subgroup, in the list of its group.
+    Subgroup(GroupId),
+    /// Those of the inbox (`None`) or of a group, in All.
+    Section(Option<GroupId>),
     Completed,
 }
 
-/// The tasks of a list, part by part, in the order they are shown. Empty parts are left out.
-fn groups(tasks: &[Task], list: TaskList, today: Date) -> Vec<(Group, Vec<&Task>)> {
+/// The tasks of a list, part by part, in the order they are shown. Empty parts are left out,
+/// but not those of the subgroups.
+fn parts<'a>(
+    tasks: &'a [Task],
+    groups: &'a [Group],
+    list: TaskList,
+    today: Date,
+) -> Vec<(Part, Vec<&'a Task>)> {
     let done = || {
         tasks
             .iter()
             .filter(|task| task.completed_at.is_some())
             .collect()
     };
-    let mut groups: Vec<(Group, Vec<&Task>)> = match list {
+    let mut parts: Vec<(Part, Vec<&Task>)> = match list {
         TaskList::Today => {
             let found = task_lists::today_list(tasks, today);
             vec![
-                (Group::Overdue, found.overdue),
-                (Group::Today, found.today),
-                (Group::Completed, found.completed_today),
+                (Part::Overdue, found.overdue),
+                (Part::Today, found.today),
+                (Part::Completed, found.completed_today),
             ]
         }
         TaskList::Inbox => vec![
-            (Group::Pending, task_lists::inbox(tasks)),
-            (Group::Completed, done()),
+            (Part::Pending, task_lists::inbox(tasks)),
+            (
+                Part::Completed,
+                tasks
+                    .iter()
+                    .filter(|task| task.completed_at.is_some() && task.group.is_none())
+                    .collect(),
+            ),
         ],
-        TaskList::All => vec![
-            (Group::Pending, task_lists::all(tasks)),
-            (Group::Completed, done()),
-        ],
+        TaskList::All => task_lists::all_by_group(tasks, groups)
+            .into_iter()
+            .map(|(group, tasks)| (Part::Section(group.map(|group| group.id)), tasks))
+            .chain([(Part::Completed, done())])
+            .collect(),
         TaskList::Scheduled => {
             let mut overdue = Vec::new();
             let mut days = Vec::new();
@@ -79,24 +99,44 @@ fn groups(tasks: &[Task], list: TaskList, today: Date) -> Vec<(Group, Vec<&Task>
                 if date < today {
                     overdue.append(&mut day);
                 } else if date == today {
-                    days.push((Group::Today, day));
+                    days.push((Part::Today, day));
                 } else {
-                    days.push((Group::Day(date), day));
+                    days.push((Part::Day(date), day));
                 }
             }
-            days.insert(0, (Group::Overdue, overdue));
+            days.insert(0, (Part::Overdue, overdue));
             days
         }
+        TaskList::Group(id) => {
+            let found = task_lists::group_list(tasks, groups, id);
+            let inside: Vec<Option<GroupId>> = std::iter::once(id)
+                .chain(found.subgroups.iter().map(|(group, _)| group.id))
+                .map(Some)
+                .collect();
+            let completed = tasks
+                .iter()
+                .filter(|task| task.completed_at.is_some() && inside.contains(&task.group))
+                .collect();
+            std::iter::once((Part::Pending, found.tasks))
+                .chain(
+                    found
+                        .subgroups
+                        .into_iter()
+                        .map(|(group, tasks)| (Part::Subgroup(group.id), tasks)),
+                )
+                .chain([(Part::Completed, completed)])
+                .collect()
+        }
     };
-    groups.retain(|(_, tasks)| !tasks.is_empty());
-    groups
+    parts.retain(|(part, tasks)| !tasks.is_empty() || matches!(part, Part::Subgroup(_)));
+    parts
 }
 
 /// How many pending tasks a list has: the number beside its name.
-pub(super) fn pending_in(tasks: &[Task], list: TaskList, today: Date) -> usize {
-    groups(tasks, list, today)
+pub(super) fn pending_in(tasks: &[Task], groups: &[Group], list: TaskList, today: Date) -> usize {
+    parts(tasks, groups, list, today)
         .iter()
-        .filter(|(group, _)| *group != Group::Completed)
+        .filter(|(part, _)| *part != Part::Completed)
         .map(|(_, tasks)| tasks.len())
         .sum()
 }
@@ -107,6 +147,29 @@ impl AppView {
         match self.session.section {
             Section::Tasks(list) => list,
             Section::Home | Section::Settings => TaskList::Today,
+        }
+    }
+
+    /// "Cocina" under Hogar is "Hogar › Cocina"; empty if there is no such group.
+    pub(super) fn group_path(&self, id: GroupId) -> String {
+        let Some(group) = self.session.group(id) else {
+            return String::new();
+        };
+        match group.parent.and_then(|parent| self.session.group(parent)) {
+            Some(parent) => text::group_path(&parent.name, &group.name),
+            None => group.name.clone(),
+        }
+    }
+
+    /// The name of a list or of a group, as its title says it.
+    pub(super) fn view_name(&self, list: TaskList) -> String {
+        match list {
+            TaskList::Group(id) => self
+                .session
+                .group(id)
+                .map(|group| group.name.clone())
+                .unwrap_or_default(),
+            _ => text::list_title(self.session.language(), list).to_string(),
         }
     }
 
@@ -122,24 +185,31 @@ impl AppView {
     }
 
     /// Whether the rows of a part are shown: some parts open and close.
-    fn part_open(&self, group: Group) -> bool {
-        match group {
-            Group::Completed => self.completed_open,
-            Group::Overdue => self.list() != TaskList::Today || self.overdue_open,
-            Group::Today | Group::Day(_) | Group::Pending => true,
+    fn part_open(&self, part: Part) -> bool {
+        match part {
+            Part::Completed => self.completed_open,
+            Part::Overdue => self.list() != TaskList::Today || self.overdue_open,
+            Part::Today | Part::Day(_) | Part::Pending | Part::Subgroup(_) | Part::Section(_) => {
+                true
+            }
         }
     }
 
     /// The rows on screen, in order. The tasks of a part that is closed are not among them.
-    pub(super) fn shown_rows(&self) -> Vec<(Group, TaskId)> {
+    pub(super) fn shown_rows(&self) -> Vec<(Part, TaskId)> {
         if !matches!(self.session.section, Section::Tasks(_)) {
             return Vec::new();
         }
-        groups(self.session.tasks(), self.list(), self.today())
-            .into_iter()
-            .filter(|(group, _)| self.part_open(*group))
-            .flat_map(|(group, tasks)| tasks.into_iter().map(move |task| (group, task.id)))
-            .collect()
+        parts(
+            self.session.tasks(),
+            self.session.groups(),
+            self.list(),
+            self.today(),
+        )
+        .into_iter()
+        .filter(|(part, _)| self.part_open(*part))
+        .flat_map(|(part, tasks)| tasks.into_iter().map(move |task| (part, task.id)))
+        .collect()
     }
 
     fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
@@ -195,7 +265,7 @@ impl AppView {
     /// Another list may not draw what had the focus, and Tab goes nowhere from there.
     fn drop_dead_focus(
         &mut self,
-        shown: &[(Group, TaskId)],
+        shown: &[(Part, TaskId)],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -249,7 +319,11 @@ impl AppView {
         }
         let typed = self.task_input.read(cx).value();
         let date = (list == TaskList::Today).then(|| self.today());
-        if let Some(id) = self.session.add_task_on(&typed, date) {
+        let group = match list {
+            TaskList::Group(id) => Some(id),
+            _ => None,
+        };
+        if let Some(id) = self.session.add_task_in(&typed, group, date) {
             self.task_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
             // The new one is brought into view.
@@ -321,9 +395,30 @@ impl AppView {
         } else {
             list_w
         });
-        let panel = (fixed || self.panel.overlay).then(|| self.task_panel(!fixed, cx));
+        let panel = (fixed || self.panel.overlay).then(|| self.task_panel(!fixed, window, cx));
         let today = self.today();
-        let pending = pending_in(self.session.tasks(), list, today);
+        let pending = pending_in(self.session.tasks(), self.session.groups(), list, today);
+        let title = self.view_name(list);
+        let parent = match list {
+            TaskList::Group(id) => self
+                .session
+                .group(id)
+                .and_then(|group| group.parent)
+                .and_then(|id| self.session.group(id))
+                .map(|parent| (parent.id, parent.name.clone())),
+            _ => None,
+        };
+        let crumb = parent.map(|(id, name)| {
+            let app = cx.weak_entity();
+            Chip::new("tasks-parent", format!("{name} ›"))
+                .look(ChipLook::Plain)
+                .on_press(move |_, cx| {
+                    app.update(cx, |this, cx| {
+                        this.go_to(Section::Tasks(TaskList::Group(id)), cx)
+                    })
+                    .ok();
+                })
+        });
         let unknown = self.session.tasks_unknown();
         let settings = self.date_settings();
         self.reschedule
@@ -351,15 +446,17 @@ impl AppView {
                     .items_start()
                     .min_w_0()
                     .gap(px(INLINE_GAP))
+                    .children(crumb)
                     .child(
                         display(lay.title_px, 1.)
                             .id("tasks-title")
                             .test_support()
                             .role(Role::Heading)
-                            .aria_label(text::list_title(l, list))
-                            .child(text::list_title(l, list)),
+                            .aria_label(title.clone())
+                            .max_w_full()
+                            .child(breakable_name(&title)),
                     )
-                    .child({
+                    .children((!matches!(list, TaskList::Group(_))).then(|| {
                         let note = text::list_note(l, list, today);
                         div()
                             .id("tasks-note")
@@ -370,7 +467,7 @@ impl AppView {
                             .line_height(relative(1.4))
                             .text_color(color(p.ink_soft))
                             .child(note)
-                    }),
+                    })),
             )
             .when(!unknown, |this| {
                 let said = text::pending_with_shortcut(l, pending, list);
@@ -456,15 +553,16 @@ impl AppView {
     ) -> Div {
         let l = self.session.language();
         let p = theme::palette(cx);
-        let asked = if list == TaskList::Today {
-            text::add_task_today(l)
-        } else {
-            text::add_task(l)
+        let asked: SharedString = match list {
+            TaskList::Today => text::add_task_today(l).into(),
+            TaskList::Group(_) => text::add_task_in(l, &self.view_name(list)).into(),
+            _ => text::add_task(l).into(),
         };
-        if self.field_for != (l, list) {
-            self.field_for = (l, list);
-            self.task_input
-                .update(cx, |input, cx| input.set_placeholder(asked, window, cx));
+        if self.field_for != asked {
+            self.field_for = asked.clone();
+            self.task_input.update(cx, |input, cx| {
+                input.set_placeholder(asked.clone(), window, cx)
+            });
         }
         // Its border is always the wide one, so the focus needs a line of its own.
         let writing = self.task_input.focus_handle(cx).is_focused(window);
@@ -515,9 +613,15 @@ impl AppView {
         let p = theme::palette(cx);
         let today = self.today();
         let tasks = self.session.tasks().to_vec();
+        let all_groups = self.session.groups().to_vec();
         self.task_focus
             .retain(|id, _| tasks.iter().any(|task| task.id == *id));
-        let parts = groups(&tasks, list, today);
+        let parts = parts(&tasks, &all_groups, list, today);
+        // The group each row is in, where no title or heading says it.
+        let paths: HashMap<GroupId, String> = all_groups
+            .iter()
+            .map(|group| (group.id, self.group_path(group.id)))
+            .collect();
         // Inbox and All with no task at all, and Today and Scheduled with none of theirs.
         let empty = match list {
             TaskList::Today => Some((text::nothing_today_title(l), text::nothing_today_body(l))),
@@ -527,6 +631,9 @@ impl AppView {
             )),
             TaskList::Inbox | TaskList::All => {
                 Some((text::no_tasks_title(l), text::no_tasks_body(l)))
+            }
+            TaskList::Group(_) => {
+                Some((text::no_group_tasks_title(l), text::no_group_tasks_body(l)))
             }
         };
         if parts.is_empty()
@@ -544,7 +651,7 @@ impl AppView {
         let reveal = self.task_reveal.take();
         let open_id = self.detail_id();
         let mut place = 0;
-        let mut row = |group: Group, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
+        let mut row = |part: Part, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
             let id = task.id;
             let (follows, drawn) = follow(("task-follow", place), &self.task_scroll, window, cx);
             let app = cx.weak_entity();
@@ -556,8 +663,8 @@ impl AppView {
                 // The list, or the heading over the row, already says the day.
                 let said_above = match list {
                     TaskList::Today => due.date == today,
-                    TaskList::Scheduled => !matches!(group, Group::Overdue),
-                    TaskList::Inbox | TaskList::All => false,
+                    TaskList::Scheduled => !matches!(part, Part::Overdue),
+                    TaskList::Inbox | TaskList::All | TaskList::Group(_) => false,
                 };
                 let said = if said_above {
                     text::time_of_day(l, due.time?)
@@ -566,14 +673,23 @@ impl AppView {
                 };
                 Some((said, past))
             });
+            // All says it in its headings, except for the completed.
+            let says_group = matches!(list, TaskList::Today | TaskList::Scheduled)
+                || (list == TaskList::All && part == Part::Completed);
+            let place_name = task
+                .group
+                .filter(|_| says_group)
+                .and_then(|id| paths.get(&id));
             let name = text::task_row_name(
                 l,
                 &task.title,
+                place_name.map(String::as_str),
                 due.as_ref().map(|(said, past)| (said.as_str(), *past)),
                 task.urgent,
                 task.important,
             );
             let detail = RowDetail {
+                place: place_name.map(|name| name.clone().into()),
                 due: due.map(|(said, past)| (said.into(), past)),
                 urgent: task.urgent.then(|| text::urgent(l).into()),
                 important: task.important.then(|| text::important(l).into()),
@@ -641,14 +757,14 @@ impl AppView {
                 this.pt(px(lay.list_pad_top))
             })
             .pb(px(lay.list_pad_bottom));
-        for (index, (group, tasks)) in parts.iter().enumerate() {
-            let group = *group;
+        for (index, (part, tasks)) in parts.iter().enumerate() {
+            let part = *part;
             let count = tasks.len();
-            let open = self.part_open(group);
+            let open = self.part_open(part);
             // Apart from the part before it.
             let apart = index > 0;
-            let label = match group {
-                Group::Completed => {
+            let label = match part {
+                Part::Completed => {
                     let app = cx.weak_entity();
                     body = body.child(
                         div()
@@ -676,7 +792,7 @@ impl AppView {
                     );
                     Some(("tasks-completed", text::completed_tasks(l).to_string()))
                 }
-                Group::Overdue if list == TaskList::Today => {
+                Part::Overdue if list == TaskList::Today => {
                     let app = cx.weak_entity();
                     body = body.child(
                         div()
@@ -710,34 +826,46 @@ impl AppView {
                     );
                     Some(("tasks-overdue", text::overdue_tasks(l).to_string()))
                 }
-                Group::Pending => Some(("tasks-pending", text::pending_tasks(l).to_string())),
-                Group::Today if list == TaskList::Today => {
+                Part::Pending => Some(("tasks-pending", text::pending_tasks(l).to_string())),
+                Part::Today if list == TaskList::Today => {
                     if apart {
                         body = body.child(div().flex_none().h(px(ITEM_GAP)));
                     }
                     Some(("tasks-today", text::pending_tasks(l).to_string()))
                 }
-                Group::Overdue | Group::Today | Group::Day(_) => {
-                    let (said, aside) = match group {
-                        Group::Overdue => {
+                Part::Overdue
+                | Part::Today
+                | Part::Day(_)
+                | Part::Subgroup(_)
+                | Part::Section(_) => {
+                    let (said, aside) = match part {
+                        Part::Overdue => {
                             (text::overdue(l).to_string(), text::tasks_count(l, count))
                         }
-                        Group::Today => (
+                        Part::Today => (
                             text::today_shortcut(l).to_string(),
                             text::date_short(l, today),
                         ),
-                        Group::Day(date) if today.tomorrow().ok() == Some(date) => {
+                        Part::Day(date) if today.tomorrow().ok() == Some(date) => {
                             (text::tomorrow(l).to_string(), text::date_short(l, date))
                         }
-                        Group::Day(date) => (text::date_short(l, date), String::new()),
-                        Group::Pending | Group::Completed => Default::default(),
+                        Part::Day(date) => (text::date_short(l, date), String::new()),
+                        Part::Subgroup(id) => {
+                            (self.view_name(TaskList::Group(id)), count.to_string())
+                        }
+                        Part::Section(Some(id)) => (self.group_path(id), count.to_string()),
+                        Part::Section(None) => (
+                            text::list_title(l, TaskList::Inbox).to_string(),
+                            count.to_string(),
+                        ),
+                        Part::Pending | Part::Completed => Default::default(),
                     };
                     let name = if aside.is_empty() {
                         said.clone()
                     } else {
                         format!("{said}, {aside}")
                     };
-                    let overdue = group == Group::Overdue;
+                    let overdue = part == Part::Overdue;
                     body = body.child(
                         div()
                             .id(("tasks-day", index))
@@ -758,7 +886,7 @@ impl AppView {
                                     .when(overdue, |this| this.text_color(color(p.error)))
                                     .child(said),
                             )
-                            .child(label_text(p).child(aside)),
+                            .child(label_text(p).flex_none().child(aside)),
                     );
                     Some(("tasks-day-list", text::tasks_of(l, &name)))
                 }
@@ -768,7 +896,7 @@ impl AppView {
             };
             let rows: Vec<_> = tasks
                 .iter()
-                .map(|task| row(group, task, window, cx))
+                .map(|task| row(part, task, window, cx))
                 .collect();
             let id: ElementId = if id == "tasks-day-list" {
                 (id, index).into()

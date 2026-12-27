@@ -304,7 +304,10 @@ fn the_marks_are_toggles_and_icons_in_the_row_and_the_box_completes(cx: &mut Tes
             });
             let uno = row(&mut app, "Uno");
             let said = app.label(uno);
-            assert_eq!(said, text::task_row_name(language, "Uno", None, true, true));
+            assert_eq!(
+                said,
+                text::task_row_name(language, "Uno", None, None, true, true)
+            );
             click(&mut app, "detail-urgent");
             assert!(!app.present("row-urgent"));
             assert!(app.present("row-important"));
