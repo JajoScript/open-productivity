@@ -46,7 +46,7 @@ pub(super) struct MovePicker {
 
 pub(super) struct PickerState {
     pub open: Option<MovePicker>,
-    focus: FocusHandle,
+    pub focus: FocusHandle,
     /// The field of the detail, which opens it, and where it was drawn.
     pub field: FocusHandle,
     pub field_bounds: Rc<Cell<Bounds<Pixels>>>,

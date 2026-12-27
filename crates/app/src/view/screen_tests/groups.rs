@@ -940,3 +940,33 @@ fn a_long_name_is_cut_in_the_menu_and_said_whole(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// Whether Tab still reaches a control; with the focus on something gone it reaches none.
+fn tab_reaches(app: &mut Started) -> bool {
+    (0..40).any(|_| {
+        key(app, "tab");
+        app.cx.update(|window, _| {
+            ["nav-home", "nav-tasks", "nav-inbox", "group-new"]
+                .iter()
+                .any(|id| {
+                    window
+                        .try_find(*id)
+                        .is_some_and(|found| found.focused() == Some(true))
+                })
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn changing_list_with_the_list_of_groups_open_keeps_tab_working(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    let dentist = row(&mut app, "Dentista");
+    tab_to(&mut app, dentist);
+    key(&mut app, "ctrl-shift-m");
+    key(&mut app, "ctrl-4");
+    app.frame();
+    assert!(!app.present("move-picker"));
+    assert!(tab_reaches(&mut app));
+}

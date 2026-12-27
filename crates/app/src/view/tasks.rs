@@ -275,6 +275,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The list of groups was put away with the focus in it.
+        if self.picker.open.is_none() && self.picker.focus.contains_focused(window, cx) {
+            window.blur(cx);
+        }
         if !matches!(self.session.section, Section::Tasks(_)) {
             return;
         }
