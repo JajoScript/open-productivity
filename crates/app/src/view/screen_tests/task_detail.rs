@@ -10,7 +10,7 @@ use open_productivity_core::{Due, Language, Task, TaskChange};
 use super::sync::{SECOND, Spy, launch};
 use super::tasks::{add_all, click, has_focus, key, mark, on_tasks, row, titles, typing};
 use super::*;
-use crate::state::Section;
+use crate::state::{Section, TaskList};
 use crate::testing::{machine, open_on};
 use crate::view::scale::TEXT_DETAIL_TITLE;
 
@@ -37,7 +37,7 @@ fn task(app: &mut Started, title: &str) -> Task {
 /// What a new session reads from disk.
 fn stored(tmp: &tempfile::TempDir, title: &str) -> Task {
     let mut session = Session::start(dirs(tmp), Some("es".into()));
-    session.go_to(Section::Tasks);
+    session.go_to(Section::Tasks(TaskList::Inbox));
     session
         .tasks()
         .iter()
@@ -204,7 +204,7 @@ fn closing_saves_what_is_written_and_so_does_leaving_the_tasks(cx: &mut TestAppC
     write(&mut app, "detail-title", "Uno");
     write(&mut app, "date-input", "mañana");
     click(&mut app, "nav-home");
-    click(&mut app, "nav-tasks");
+    click(&mut app, "nav-inbox");
     assert!(!app.present("detail"));
     let due = task(&mut app, "Uno").due.expect("a date");
     assert_eq!(due.date, date(12, 13));
@@ -362,7 +362,7 @@ fn deleting_asks_first_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContex
         assert!(!app.present("notice"));
     }
     let mut session = Session::start(dirs(&tmp), Some("es".into()));
-    session.go_to(Section::Tasks);
+    session.go_to(Section::Tasks(TaskList::Inbox));
     assert!(session.tasks().is_empty());
 }
 
@@ -410,7 +410,7 @@ fn changes_in_the_detail_are_published(cx: &mut TestAppContext) {
     let spy = Spy::default();
     let mut app = launch(cx, dirs(&tmp), "es", &spy, WIDE);
     app.pass(PUBLISH_DELAY + SECOND);
-    click(&mut app, "nav-tasks");
+    click(&mut app, "nav-inbox");
     let before = spy.started().len();
     open(&mut app, "Uno");
     click(&mut app, "detail-note");
@@ -517,25 +517,25 @@ fn what_is_written_and_not_confirmed_is_saved_and_published_on_closing(cx: &mut 
             let mut before = Session::start(dirs(&tmp), None);
             before.create(&root);
             assert!(before.add_task("Uno"));
-            before.go_to(Section::Tasks);
+            before.go_to(Section::Tasks(TaskList::Inbox));
             let id = before.tasks()[0].id;
             before.update_task(&id, TaskChange::Due(Some(due)));
         }
         let spy = Spy::default();
         let mut app = launch(cx, dirs(&tmp), "es", &spy, WIDE);
         app.pass(PUBLISH_DELAY + SECOND);
-        click(&mut app, "nav-tasks");
+        click(&mut app, "nav-inbox");
         open(&mut app, "Uno");
         write(&mut app, field, typed);
         close_from_the_title_bar(&mut app);
 
         let mut here = Session::start(dirs(&tmp), Some("es".into()));
-        here.go_to(Section::Tasks);
+        here.go_to(Section::Tasks(TaskList::Inbox));
         check(&here.tasks()[0]);
         assert!(!here.is_dirty(), "{field}: left to publish");
         // What another computer finds in the folder.
         let mut there = open_on(&machine(tmp.path(), "other"), &root);
-        there.go_to(Section::Tasks);
+        there.go_to(Section::Tasks(TaskList::Inbox));
         check(&there.tasks()[0]);
     }
 }

@@ -9,6 +9,7 @@ mod home;
 mod layout;
 mod panel;
 mod parts;
+mod reschedule;
 pub(crate) mod scale;
 mod settings;
 mod sidebar;
@@ -34,6 +35,7 @@ use gpui_kit::{
     div, px,
 };
 
+use open_productivity_core::dates::Date;
 use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
 
 use self::background::Work;
@@ -41,7 +43,7 @@ use self::cell_field::{CellField, DEFAULT_FPS, Tones};
 use self::panel::{Panel, show};
 use crate::cells::Field;
 use crate::clock::Moment;
-use crate::state::{Screen, Section, Session, Started, parse_typed_path};
+use crate::state::{Screen, Section, Session, Started, TaskList, parse_typed_path};
 use crate::theme::{self, color};
 use crate::work::{Opened, PublishQueue, Resolved};
 use crate::{motion, text};
@@ -57,13 +59,14 @@ const CLOSE_POLL: Duration = Duration::from_millis(50);
 
 actions!(open_productivity, [ToggleSidebar, OpenSettings]);
 
-/// Opens the recent workspace at this row of the welcome.
+/// Ctrl and a number: on the welcome it opens the recent workspace at that row, and with one
+/// open, one of the lists of the tasks.
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = open_productivity, no_json)]
-struct OpenRecent(usize);
+struct Numbered(usize);
 
 /// As many shortcuts as recent workspaces are kept.
-const RECENT_SHORTCUTS: [&str; 5] = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5"];
+const NUMBERED_SHORTCUTS: [&str; 5] = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5"];
 
 /// Key bindings that work wherever the focus is. Call once per application.
 pub fn bind_keys(cx: &mut App) {
@@ -72,10 +75,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-,", OpenSettings, None),
     ]);
     cx.bind_keys(
-        RECENT_SHORTCUTS
+        NUMBERED_SHORTCUTS
             .iter()
             .enumerate()
-            .map(|(index, key)| KeyBinding::new(key, OpenRecent(index), None)),
+            .map(|(index, key)| KeyBinding::new(key, Numbered(index), None)),
     );
 }
 
@@ -111,8 +114,14 @@ pub struct AppView {
     task_focus: HashMap<TaskId, controls::RowFocus>,
     /// The place of a row just added, to be scrolled into view when it is drawn.
     task_reveal: Option<usize>,
-    /// Whether the completed tasks are shown. Not saved.
+    /// Whether the completed tasks are shown, and the overdue ones of today. Not saved.
     completed_open: bool,
+    overdue_open: bool,
+    /// The rows of the list as they were last drawn, to move the focus off one that left.
+    rows: Vec<(tasks::Group, TaskId)>,
+    /// The language and list the field for a new task was last set up for.
+    field_for: (Language, TaskList),
+    reschedule: Entity<reschedule::Reschedule>,
     /// The task whose detail is shown.
     detail: Option<task_detail::TaskDetail>,
     work: Work,
@@ -204,8 +213,8 @@ impl AppView {
         });
         App::on_action(cx, {
             let view = view.clone();
-            move |action: &OpenRecent, cx| {
-                view.update(cx, |this, cx| this.open_recent_shortcut(action.0, cx))
+            move |action: &Numbered, cx| {
+                view.update(cx, |this, cx| this.numbered_shortcut(action.0, cx))
                     .ok();
             }
         });
@@ -219,6 +228,23 @@ impl AppView {
 
         let moment = time();
         let toggle_focus = cx.focus_handle();
+        let reschedule = cx.new(|cx| {
+            let app = view.clone();
+            let settings = date_picker::DateSettings {
+                today: moment.minute().0,
+                first_weekday: session.first_weekday(),
+                language,
+            };
+            reschedule::Reschedule::new(
+                settings,
+                move |date, window, cx| {
+                    app.update(cx, |this, cx| this.reschedule_overdue(date, window, cx))
+                        .ok();
+                },
+                window,
+                cx,
+            )
+        });
         let tones = tones(cx);
         let dark = theme::is_dark(cx);
         let still = false;
@@ -234,7 +260,7 @@ impl AppView {
         });
         let sidebar = cx.new(|_| {
             Panel::new(
-                sidebar_props(&session, "", &toggle_focus),
+                sidebar_props(&session, "", moment.minute().0, &toggle_focus),
                 view.clone(),
                 sidebar::build,
             )
@@ -309,6 +335,10 @@ impl AppView {
             task_focus: HashMap::new(),
             task_reveal: None,
             completed_open: false,
+            overdue_open: false,
+            rows: Vec::new(),
+            field_for: (language, TaskList::Inbox),
+            reschedule,
             detail: None,
             work,
             versions_scroll: ScrollHandle::default(),
@@ -360,6 +390,10 @@ impl AppView {
     /// Only with a workspace open: the welcome screen has no sidebar.
     fn go_to(&mut self, section: Section, cx: &mut Context<Self>) {
         if self.workspace_open() {
+            // Another list starts at its top, with its groups closed.
+            if section != self.session.section {
+                self.reset_list(cx);
+            }
             self.session.go_to(section);
             cx.notify();
         }
@@ -446,10 +480,15 @@ impl AppView {
         }
     }
 
-    /// The shortcuts work only while the list is on screen.
-    fn open_recent_shortcut(&mut self, index: usize, cx: &mut Context<Self>) {
-        if matches!(self.session.screen, Screen::Welcome) && self.session.opening().is_none() {
+    /// The shortcuts of the recent ones work only while their list is on screen.
+    fn numbered_shortcut(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.session.opening().is_some() {
+            return;
+        }
+        if matches!(self.session.screen, Screen::Welcome) {
             self.open_recent(index, cx);
+        } else if let Some(&list) = TaskList::ALL.get(index) {
+            self.go_to(Section::Tasks(list), cx);
         }
     }
 
@@ -579,9 +618,8 @@ impl AppView {
                 self.clear_path = true;
             }
             self.clear_task = true;
-            self.completed_open = false;
             self.detail = None;
-            self.task_scroll.set_offset(Point::default());
+            self.reset_list(cx);
             // Data that is in no copy yet goes out at once.
             self.publish_now(cx);
         }
@@ -739,12 +777,19 @@ fn tones(cx: &App) -> Tones {
     }
 }
 
-fn sidebar_props(session: &Session, name: &str, toggle: &FocusHandle) -> sidebar::SidebarProps {
+fn sidebar_props(
+    session: &Session,
+    name: &str,
+    today: Date,
+    toggle: &FocusHandle,
+) -> sidebar::SidebarProps {
     sidebar::SidebarProps {
         language: session.language(),
         name: name.to_string(),
         collapsed: session.sidebar_collapsed(),
         section: session.section,
+        pending: (!session.tasks_unknown())
+            .then(|| TaskList::ALL.map(|list| tasks::pending_in(session.tasks(), list, today))),
         toggle: toggle.clone(),
     }
 }
@@ -790,9 +835,6 @@ impl AppView {
         gpui_kit::component::set_locale(locale(language));
         self.path_input.update(cx, |input, cx| {
             input.set_placeholder(text::path_placeholder(language), window, cx)
-        });
-        self.task_input.update(cx, |input, cx| {
-            input.set_placeholder(text::add_task(language), window, cx)
         });
         cx.notify();
     }
@@ -855,6 +897,7 @@ impl Render for AppView {
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
         self.sync_detail(window, cx);
+        self.follow_rows(window, cx);
         let l = self.session.language();
         let p = theme::palette(cx);
         let (window_w, window_h) = inner_size(window);
@@ -900,7 +943,8 @@ impl Render for AppView {
                     let (w, h) = layout::content(window_w, window_h, collapsed);
                     let moment = self.moment;
 
-                    let props = sidebar_props(&self.session, &name, &self.toggle_focus);
+                    let props =
+                        sidebar_props(&self.session, &name, self.today(), &self.toggle_focus);
                     self.sidebar
                         .update(cx, |sidebar, cx| sidebar.set(props, cx));
 
@@ -927,9 +971,9 @@ impl Render for AppView {
                             });
                             self.home_screen(w, h, &name, &root, window, cx)
                         }
-                        Section::Tasks => {
+                        Section::Tasks(list) => {
                             self.drive_field(None, window, cx);
-                            self.tasks_screen(w, window, cx)
+                            self.tasks_screen(list, w, window, cx)
                         }
                         Section::Settings => {
                             self.drive_field(None, window, cx);
@@ -1442,7 +1486,7 @@ mod nav_tests {
     }
 
     #[gpui_kit::test]
-    fn the_sidebar_lists_the_workspace_home_tasks_and_settings_only(cx: &mut TestAppContext) {
+    fn the_sidebar_lists_the_workspace_home_the_task_lists_and_settings(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (handle, _view) = open_in_workspace(cx, &tmp);
         cx.update_window(handle.into(), |_, window, cx| {
@@ -1450,11 +1494,16 @@ mod nav_tests {
             assert_eq!(window.find("workspace-name").label().unwrap(), "Mine");
             assert_eq!(
                 window.find_all_by_role(Role::TreeItem).len(),
-                3,
+                6,
                 "no modules that do not exist yet"
             );
             assert_eq!(window.find_by_label("Inicio").selected(), Some(true));
-            assert_eq!(window.find_by_label("Tareas").selected(), Some(false));
+            // A title, which opens nothing.
+            assert_eq!(window.find("nav-tasks").role(), Some(Role::Heading));
+            for list in ["Hoy", "Entrada", "Programadas", "Todas"] {
+                let item = window.find_by_label(&format!("{list}, sin pendientes"));
+                assert_eq!(item.selected(), Some(false));
+            }
             assert_eq!(
                 window.find_by_label("Configuración").selected(),
                 Some(false)
@@ -1729,7 +1778,14 @@ mod nav_tests {
             window.press("shift-tab", cx);
             window.press("enter", cx);
             assert!(window.try_find("tasks").is_some());
-            window.press("shift-tab", cx);
+            assert_eq!(
+                window.find("nav-all").selected(),
+                Some(true),
+                "the last list is the one before Settings"
+            );
+            for _ in 0..4 {
+                window.press("shift-tab", cx);
+            }
             window.press("enter", cx);
             assert!(window.try_find("tasks").is_none());
             assert!(!settings_open(window));

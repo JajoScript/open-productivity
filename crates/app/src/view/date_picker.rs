@@ -133,6 +133,9 @@ pub struct DateField {
     button_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// On the day of the cursor.
     day: FocusHandle,
+    /// Only the calendar, opened by somebody else's button to choose a date once: no field,
+    /// no "No date", and it keeps no value.
+    bare: bool,
     calendar: FocusHandle,
     _subscriptions: [Subscription; 2],
 }
@@ -173,9 +176,42 @@ impl DateField {
             button: cx.focus_handle().tab_stop(true),
             button_bounds: Rc::default(),
             day: cx.focus_handle(),
+            bare: false,
             calendar,
             _subscriptions: [typing, left],
         }
+    }
+
+    /// The calendar alone, for the button that has `button` as its focus and reports where it
+    /// is drawn in `button_bounds`. It calls back with each date chosen.
+    pub fn for_button(
+        settings: DateSettings,
+        button: FocusHandle,
+        button_bounds: Rc<Cell<Bounds<Pixels>>>,
+        on_pick: impl Fn(Date, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let on_change = move |date: Option<Date>, window: &mut Window, cx: &mut App| {
+            if let Some(date) = date {
+                on_pick(date, window, cx);
+            }
+        };
+        let mut field = Self::new(settings, None, on_change, window, cx);
+        field.bare = true;
+        field.button = button;
+        field.button_bounds = button_bounds;
+        field
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.cursor.is_some()
+    }
+
+    pub fn open_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor = Some(self.settings.today);
+        self.day.focus(window, cx);
+        cx.notify();
     }
 
     pub fn value(&self) -> Option<Date> {
@@ -254,7 +290,7 @@ impl DateField {
             && self.button_bounds.get().contains(&window.mouse_position())
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.cursor.take().is_some() {
             cx.notify();
         }
@@ -269,6 +305,10 @@ impl DateField {
     fn pick(&mut self, value: Option<Date>, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm(value, window, cx);
         self.dismiss(window, cx);
+        if self.bare {
+            // The next choice is one too, also of the same date.
+            self.typed.value = None;
+        }
     }
 
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -421,7 +461,9 @@ impl DateField {
                     Some(tomorrow),
                 ))
             })
-            .child(shortcut("calendar-none", text::no_date(l), None));
+            .when(!self.bare, |this| {
+                this.child(shortcut("calendar-none", text::no_date(l), None))
+            });
 
         div()
             .id("calendar")
@@ -474,6 +516,12 @@ impl DateField {
 
 impl Render for DateField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.bare {
+            return match self.cursor {
+                Some(cursor) => self.calendar(cursor, cx).into_any_element(),
+                None => gpui_kit::Empty.into_any_element(),
+            };
+        }
         let p = theme::palette(cx);
         let l = self.settings.language;
         let typed = self.typed.text(cx);
@@ -549,6 +597,7 @@ impl Render for DateField {
                 );
                 this.child(under_field("date-read", said, understood, p).test_support())
             })
+            .into_any_element()
     }
 }
 

@@ -892,6 +892,8 @@ pub struct Disclosure {
     count: usize,
     open: bool,
     ruled_above: bool,
+    ruled: bool,
+    alarm: bool,
     on_press: Option<OnPress>,
 }
 
@@ -910,12 +912,27 @@ impl Disclosure {
             count,
             open,
             ruled_above: true,
+            ruled: true,
+            alarm: false,
             on_press: None,
         }
     }
 
     pub fn ruled_above(mut self, ruled_above: bool) -> Self {
         self.ruled_above = ruled_above;
+        self
+    }
+
+    /// Without rules of its own, when its row holds something else besides.
+    pub fn unruled(mut self) -> Self {
+        self.ruled = false;
+        self.ruled_above = false;
+        self
+    }
+
+    /// Its title in the color of what is wrong.
+    pub fn alarm(mut self) -> Self {
+        self.alarm = true;
         self
     }
 
@@ -952,10 +969,10 @@ impl RenderOnce for Disclosure {
             .gap(px(CONTROL_GAP))
             .px(px(ROW_PAD))
             .when(self.ruled_above, |this| this.border_t_1())
-            .border_b_1()
+            .when(self.ruled, |this| this.border_b_1())
             .border_color(color(p.rule))
             .cursor_pointer()
-            .text_color(ink)
+            .text_color(if self.alarm { color(p.error) } else { ink })
             .hover(|style| style.bg(hover))
             .child(Icon::new(chevron).size(px(ICON_SMALL)).flex_none())
             .child(title(TEXT).child(self.label))
@@ -1104,6 +1121,10 @@ pub struct NavItem {
     icon: Icon,
     active: bool,
     collapsed: bool,
+    indented: bool,
+    /// How many pending tasks the list has, and what is said of it.
+    count: Option<usize>,
+    name: Option<SharedString>,
     on_press: Option<OnPress>,
 }
 
@@ -1121,8 +1142,28 @@ impl NavItem {
             icon: icon.into(),
             active,
             collapsed,
+            indented: false,
+            count: None,
+            name: None,
             on_press: None,
         }
+    }
+
+    /// One of the items under a title of the sidebar.
+    pub fn indented(mut self) -> Self {
+        self.indented = true;
+        self
+    }
+
+    pub fn count(mut self, count: Option<usize>) -> Self {
+        self.count = count;
+        self
+    }
+
+    /// What is said of it when it is more than its label.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -1141,10 +1182,21 @@ impl RenderOnce for NavItem {
         let active = self.active;
         let collapsed = self.collapsed;
         let on_press = self.on_press;
-        let label = self.label.clone();
+        let name = self.name.unwrap_or_else(|| self.label.clone());
+        let tip = name.clone();
+        // The quiet tone on ink, as in the rows.
+        let quiet = if !active {
+            p.ink_soft
+        } else if theme::is_dark(cx) {
+            p.rule
+        } else {
+            p.rule_faint
+        };
+        let indented = self.indented;
+        let count = self.count.filter(|_| !collapsed);
 
         Pressable::new(self.id)
-            .accessibility_label(self.label.clone())
+            .accessibility_label(name)
             .role(Role::TreeItem)
             .aria_selected(active)
             .track_focus(&handle)
@@ -1155,7 +1207,11 @@ impl RenderOnce for NavItem {
             .flex_none()
             .gap(px(ROW_PAD))
             .when(collapsed, |this| this.justify_center())
-            .when(!collapsed, |this| this.px(px(ITEM_GAP)).justify_start())
+            .when(!collapsed, |this| {
+                this.px(px(ITEM_GAP))
+                    .when(indented, |this| this.pl(px(NAV_INDENT)))
+                    .justify_start()
+            })
             .cursor_pointer()
             .text_size(px(TEXT))
             .map(|this| {
@@ -1173,12 +1229,130 @@ impl RenderOnce for NavItem {
             .when(!collapsed, |this| {
                 this.child(div().min_w_0().overflow_hidden().child(self.label))
             })
+            .when_some(count, |this, count| {
+                this.child(
+                    div()
+                        .flex_1()
+                        .h_flex()
+                        .justify_end()
+                        .text_size(px(TEXT_SECONDARY))
+                        .text_color(color(quiet))
+                        .child(count.to_string()),
+                )
+            })
             // Collapsed, the name appears next to the icon under the cursor.
             .when(collapsed, |this| {
-                this.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .when(focused, |this| {
                 this.child(focus_line(Line::Inside(if active { paper } else { ink })))
+            })
+    }
+}
+
+/// An option of a menu, with its text and, at the right, what it amounts to. Inverted with
+/// the keyboard focus on it.
+#[derive(IntoElement)]
+pub struct MenuItem {
+    id: ElementId,
+    label: SharedString,
+    said: SharedString,
+    hint: Option<SharedString>,
+    icon: Option<IconName>,
+    ruled: bool,
+    focus: FocusHandle,
+    on_press: OnPress,
+}
+
+impl MenuItem {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        focus: FocusHandle,
+        on_press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let label = label.into();
+        Self {
+            id: id.into(),
+            said: label.clone(),
+            label,
+            hint: None,
+            icon: None,
+            ruled: false,
+            focus,
+            on_press: Rc::new(on_press),
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        let hint = hint.into();
+        self.said = format!("{}, {hint}", self.label).into();
+        self.hint = Some(hint);
+        self
+    }
+
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// With a rule above it, apart from the ones before.
+    pub fn ruled(mut self) -> Self {
+        self.ruled = true;
+        self
+    }
+}
+
+impl RenderOnce for MenuItem {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let focused = focus_visible(&self.focus, window);
+        let (ink, paper) = (color(p.ink), color(p.paper));
+        let hover = color(p.rule_faint);
+        let quiet = if !focused {
+            p.ink_soft
+        } else if theme::is_dark(cx) {
+            p.rule
+        } else {
+            p.rule_faint
+        };
+        Pressable::new(self.id)
+            .accessibility_label(self.said)
+            .role(Role::MenuItem)
+            .track_focus(&self.focus)
+            .map(|this| wire_press(this, self.on_press))
+            .w_full()
+            .h(px(DAY_HEIGHT))
+            .flex_none()
+            .justify_start()
+            .gap(px(CONTROL_GAP))
+            .px(px(ITEM_GAP))
+            .cursor_pointer()
+            .text_size(px(TEXT))
+            .when(self.ruled, |this| {
+                this.border_t_1().border_color(color(p.rule))
+            })
+            .map(|this| {
+                if focused {
+                    this.bg(ink).text_color(paper)
+                } else {
+                    this.text_color(ink).hover(|style| style.bg(hover))
+                }
+            })
+            .when_some(self.icon, |this, icon| {
+                this.child(Icon::new(icon).size(px(ICON)).flex_none())
+            })
+            .child(self.label)
+            .when_some(self.hint, |this, hint| {
+                this.child(
+                    div()
+                        .flex_1()
+                        .h_flex()
+                        .justify_end()
+                        .text_size(px(TEXT_SECONDARY))
+                        .text_color(color(quiet))
+                        .child(hint),
+                )
             })
     }
 }
@@ -1296,6 +1470,7 @@ pub struct Chip {
     glyph: Option<Glyph>,
     icon: Option<IconName>,
     focus: Option<FocusHandle>,
+    expanded: Option<bool>,
     on_press: Option<OnPress>,
 }
 
@@ -1308,6 +1483,7 @@ impl Chip {
             glyph: None,
             icon: None,
             focus: None,
+            expanded: None,
             on_press: None,
         }
     }
@@ -1324,6 +1500,12 @@ impl Chip {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// For one that opens and closes something: an arrow after the text says so.
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
         self
     }
 
@@ -1358,6 +1540,7 @@ impl RenderOnce for Chip {
 
         Pressable::new(self.id)
             .accessibility_label(self.label.clone())
+            .when_some(self.expanded, |this, expanded| this.aria_expanded(expanded))
             .track_focus(&handle)
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
@@ -1385,6 +1568,9 @@ impl RenderOnce for Chip {
             })
             .when_some(self.glyph, |this, glyph| this.child(glyph.draw(ink)))
             .child(self.label)
+            .when(self.expanded.is_some(), |this| {
+                this.child(Icon::new(IconName::ChevronDown).size(px(ICON_SMALL)))
+            })
             .when(focused, |this| {
                 this.child(focus_line(Line::Outside(ink, border)))
             })

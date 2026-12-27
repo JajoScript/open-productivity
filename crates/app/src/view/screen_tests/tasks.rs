@@ -8,7 +8,7 @@ use open_productivity_core::TaskId;
 
 use super::sync::{SECOND, Spy, launch};
 use super::*;
-use crate::state::Section;
+use crate::state::{Section, TaskList};
 use crate::view::scale::CHECK_ROW;
 use crate::view::tasks::{box_id, row_id};
 
@@ -26,7 +26,7 @@ pub(super) fn on_tasks<'a>(
         Some("Mine"),
         window_size(window.0, window.1),
     );
-    app.click("nav-tasks");
+    app.click("nav-inbox");
     app.frame();
     app
 }
@@ -124,11 +124,19 @@ fn the_inbox_is_empty_and_invites_to_write_in_both_languages(cx: &mut TestAppCon
     for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = on_tasks(cx, &tmp, locale, BIG);
-        assert_eq!(app.label("tasks-title"), text::inbox_title(language));
-        assert_eq!(app.label("tasks-count"), text::pending_count(language, 0));
+        assert_eq!(
+            app.label("tasks-title"),
+            text::list_title(language, TaskList::Inbox)
+        );
+        assert_eq!(
+            app.label("tasks-count"),
+            text::pending_with_shortcut(language, 0, TaskList::Inbox)
+        );
         app.cx.update(|window, _| {
             assert_eq!(
-                window.find_by_label(text::nav_tasks(language)).selected(),
+                window
+                    .find_by_label(&text::list_name(language, TaskList::Inbox, Some(0)))
+                    .selected(),
                 Some(true)
             );
             assert!(window.find("tasks-empty").visible());
@@ -156,7 +164,7 @@ fn enter_adds_the_task_and_leaves_the_field_ready(cx: &mut TestAppContext) {
         titles(&mut app, false),
         ["Comprar tierra", "Renovar el pase"]
     );
-    assert_eq!(app.label("tasks-count"), "2 pendientes");
+    assert_eq!(app.label("tasks-count"), "2 pendientes · Ctrl+2");
     let (first, second) = (
         row(&mut app, "Comprar tierra"),
         row(&mut app, "Renovar el pase"),
@@ -195,7 +203,7 @@ fn a_click_completes_and_takes_back_and_the_task_returns_to_its_place(cx: &mut T
     click(&mut app, dos_box.clone());
     assert_eq!(titles(&mut app, false), ["Uno", "Tres"]);
     assert_eq!(titles(&mut app, true), ["Dos"]);
-    assert_eq!(app.label("tasks-count"), "2 pendientes");
+    assert_eq!(app.label("tasks-count"), "2 pendientes · Ctrl+2");
     // Closed, with its number: the row is not there.
     assert_eq!(app.label("tasks-completed-toggle"), "Completadas (1)");
     assert!(!app.present(dos.clone()));
@@ -432,7 +440,7 @@ fn the_tasks_are_there_when_the_application_is_opened_again(cx: &mut TestAppCont
     }
     let mut session = Session::start(dirs(&tmp), Some("es".into()));
     assert_eq!(session.section, Section::Home);
-    session.go_to(Section::Tasks);
+    session.go_to(Section::Tasks(TaskList::Inbox));
     let found: Vec<(&str, bool)> = session
         .tasks()
         .iter()
@@ -449,7 +457,7 @@ fn several_changes_in_a_row_are_published_once(cx: &mut TestAppContext) {
     let mut app = launch(cx, dirs(&tmp), "es", &spy, BIG);
     app.pass(PUBLISH_DELAY + SECOND);
     let before = spy.started().len();
-    click(&mut app, "nav-tasks");
+    click(&mut app, "nav-inbox");
     add_all(&mut app, &["Uno", "Dos"]);
     let uno = mark(&mut app, "Uno");
     click(&mut app, uno);
@@ -469,7 +477,7 @@ fn completing_and_taking_back_are_published_on_their_own(cx: &mut TestAppContext
     let spy = Spy::default();
     let mut app = launch(cx, dirs(&tmp), "es", &spy, BIG);
     app.pass(PUBLISH_DELAY + SECOND);
-    click(&mut app, "nav-tasks");
+    click(&mut app, "nav-inbox");
     let uno = mark(&mut app, "Uno");
     for completed in [true, false] {
         let before = spy.started().len();
@@ -519,7 +527,7 @@ fn tasks_that_cannot_be_read_are_not_shown_as_none(cx: &mut TestAppContext) {
         assert!(!app.present("tasks-empty"));
         // The next read that works puts the screen back.
         click(&mut app, "nav-home");
-        click(&mut app, "nav-tasks");
+        click(&mut app, "nav-inbox");
         assert!(app.present("tasks-empty"));
         assert!(app.present("tasks-count"));
         assert!(!app.present("tasks-unknown"));
@@ -535,7 +543,7 @@ fn a_failed_read_keeps_what_was_read_before(cx: &mut TestAppContext) {
     fail_to_read(&mut app);
     assert_eq!(titles(&mut app, false), ["Uno"]);
     assert!(app.present("tasks-pending"));
-    assert_eq!(app.label("tasks-count"), "1 pendiente");
+    assert_eq!(app.label("tasks-count"), "1 pendiente · Ctrl+2");
     assert!(!app.present("tasks-unknown"));
     assert!(
         app.label("notice")

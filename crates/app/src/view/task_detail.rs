@@ -26,7 +26,7 @@ use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
 use super::date_picker::{DateField, DateSettings, TimeField};
 use super::parts::label_text;
 use super::scale::*;
-use crate::state::Section;
+use crate::state::{Section, TaskList};
 use crate::text;
 use crate::theme::{self, Palette, color};
 
@@ -34,6 +34,8 @@ use crate::theme::{self, Palette, color};
 /// reaches another.
 pub(super) struct TaskDetail {
     id: TaskId,
+    /// The list it was opened in.
+    list: TaskList,
     title: Entity<TextareaState>,
     note: Entity<TextareaState>,
     date: Entity<DateField>,
@@ -67,7 +69,7 @@ impl AppView {
         self.session.tasks().iter().find(|task| task.id == id)
     }
 
-    fn date_settings(&self) -> DateSettings {
+    pub(super) fn date_settings(&self) -> DateSettings {
         DateSettings {
             today: self.today(),
             first_weekday: self.session.first_weekday(),
@@ -146,6 +148,7 @@ impl AppView {
         });
         TaskDetail {
             id,
+            list: self.list(),
             title,
             note,
             date,
@@ -164,13 +167,19 @@ impl AppView {
 
     /// Before drawing: the detail goes when the tasks are left, and follows the day.
     pub(super) fn sync_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.detail_id() else { return };
+        let Some(detail) = &self.detail else { return };
+        let (id, list) = (detail.id, detail.list);
         let on_tasks = self.workspace_open()
             && self.session.opening().is_none()
-            && self.session.section == Section::Tasks;
+            && self.session.section == Section::Tasks(list);
         if !on_tasks {
+            let inside = detail.focus.contains_focused(window, cx);
             self.flush_detail(window, cx);
             self.detail = None;
+            // What had the focus is gone, and Tab goes nowhere from there.
+            if inside {
+                window.blur(cx);
+            }
         } else if self.task(id).is_none() {
             self.detail = None;
         } else if self
@@ -291,21 +300,9 @@ impl AppView {
             return;
         };
         self.focus_row(Some(detail.id), window, cx);
+        // What was saved on closing may have taken the task out of the list.
+        self.follow_rows(window, cx);
         cx.notify();
-    }
-
-    /// The row of the task, if it is on screen; else the field where tasks are written.
-    fn focus_row(&mut self, id: Option<TaskId>, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = id.filter(|&id| {
-            self.task(id)
-                .is_some_and(|task| task.completed_at.is_none() || self.completed_open)
-        });
-        match shown.and_then(|id| self.task_focus.get(&id)) {
-            Some(row) => row.body.focus(window, cx),
-            None => self
-                .task_input
-                .update(cx, |input, cx| input.focus(window, cx)),
-        }
     }
 
     pub(super) fn escape_detail(
@@ -346,10 +343,7 @@ impl AppView {
     fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.detail_id() else { return };
         // The rows on screen, to find the one that takes its place.
-        let mut rows = self.part(false);
-        if self.completed_open {
-            rows.extend(self.part(true));
-        }
+        let rows: Vec<TaskId> = self.shown_rows().into_iter().map(|(_, id)| id).collect();
         let place = rows.iter().position(|&other| other == id);
         let next = place.and_then(|place| {
             rows.get(place + 1)
@@ -392,10 +386,12 @@ impl AppView {
             .border_b_1()
             .border_color(color(p.rule))
             .child(if beside {
-                label_text(p).child(text::inbox_title(l)).into_any_element()
+                label_text(p)
+                    .child(text::list_title(l, self.list()))
+                    .into_any_element()
             } else {
                 let app = app.clone();
-                Chip::new("detail-back", text::back_to_inbox(l))
+                Chip::new("detail-back", text::back_to(l, self.list()))
                     .look(ChipLook::Plain)
                     .icon(IconName::ChevronLeft)
                     .on_press(move |window, cx| {
@@ -423,9 +419,8 @@ impl AppView {
                 text::completed_box(l),
                 task.completed_at.is_some(),
             )
-            .on_press(move |window, cx| {
-                app.update(cx, |this, cx| this.toggle_task(id, window, cx))
-                    .ok();
+            .on_press(move |_, cx| {
+                app.update(cx, |this, cx| this.toggle_task(id, cx)).ok();
             })
         };
         let title_row = div()

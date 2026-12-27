@@ -7,6 +7,7 @@ use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Language, Weekday};
 
 use crate::clock::Stamp;
+use crate::state::TaskList;
 use crate::state::{Cause, ProblemKind};
 
 pub const APP_TITLE: &str = "Open Productivity";
@@ -22,15 +23,117 @@ pub fn nav_tasks(l: Language) -> &'static str {
     pick(l, "Tareas", "Tasks")
 }
 
-pub fn inbox_title(l: Language) -> &'static str {
-    pick(l, "Entrada", "Inbox")
+pub fn list_title(l: Language, list: TaskList) -> &'static str {
+    match list {
+        TaskList::Today => pick(l, "Hoy", "Today"),
+        TaskList::Inbox => pick(l, "Entrada", "Inbox"),
+        TaskList::Scheduled => pick(l, "Programadas", "Scheduled"),
+        TaskList::All => pick(l, "Todas", "All"),
+    }
 }
 
-pub fn inbox_note(l: Language) -> &'static str {
+/// The sentence under the title of a list. Today says its date.
+pub fn list_note(l: Language, list: TaskList, today: Date) -> String {
+    match list {
+        TaskList::Today => date_long(l, today),
+        TaskList::Inbox => pick(
+            l,
+            "Lo que anotas para ordenarlo después.",
+            "What you write down to sort out later.",
+        )
+        .into(),
+        TaskList::Scheduled => pick(
+            l,
+            "Lo que tiene fecha, día por día.",
+            "What has a date, day by day.",
+        )
+        .into(),
+        TaskList::All => pick(
+            l,
+            "Todo lo pendiente, en un solo lugar.",
+            "Everything pending, in one place.",
+        )
+        .into(),
+    }
+}
+
+/// What a screen reader says of a list in the sidebar.
+pub fn list_name(l: Language, list: TaskList, pending: Option<usize>) -> String {
+    let title = list_title(l, list);
+    match pending {
+        Some(count) => format!("{title}, {}", pending_count(l, count).to_lowercase()),
+        None => title.into(),
+    }
+}
+
+/// The count of a list and its shortcut, as the header says them.
+pub fn pending_with_shortcut(l: Language, count: usize, list: TaskList) -> String {
+    format!("{} · Ctrl+{}", pending_count(l, count), list as usize + 1)
+}
+
+pub fn add_task_today(l: Language) -> &'static str {
+    pick(l, "Agregar tarea para hoy", "Add task for today")
+}
+
+pub fn overdue(l: Language) -> &'static str {
+    pick(l, "Atrasadas", "Overdue")
+}
+
+/// What a screen reader says for the button that opens and closes the overdue tasks.
+pub fn overdue_toggle(l: Language, count: usize) -> String {
+    format!("{} ({count})", overdue(l))
+}
+
+pub fn tasks_count(l: Language, count: usize) -> String {
+    match (l, count) {
+        (Language::Es, 1) => "1 tarea".into(),
+        (Language::En, 1) => "1 task".into(),
+        (Language::Es, _) => format!("{count} tareas"),
+        (Language::En, _) => format!("{count} tasks"),
+    }
+}
+
+pub fn overdue_tasks(l: Language) -> &'static str {
+    pick(l, "Tareas atrasadas", "Overdue tasks")
+}
+
+/// The name of the list of the tasks of one day of Scheduled.
+pub fn tasks_of(l: Language, day: &str) -> String {
+    match l {
+        Language::Es => format!("Tareas: {day}"),
+        Language::En => format!("Tasks: {day}"),
+    }
+}
+
+pub fn reschedule(l: Language) -> &'static str {
+    pick(l, "Reprogramar", "Reschedule")
+}
+
+pub fn choose_other_date(l: Language) -> &'static str {
+    pick(l, "Elegir fecha…", "Choose date…")
+}
+
+pub fn nothing_today_title(l: Language) -> &'static str {
+    pick(l, "Nada para hoy", "Nothing for today")
+}
+
+pub fn nothing_today_body(l: Language) -> &'static str {
     pick(
         l,
-        "Lo que anotas para ordenarlo después.",
-        "What you write down to sort out later.",
+        "Escribe arriba lo que quieras hacer hoy y pulsa Enter.",
+        "Write above what you want to do today and press Enter.",
+    )
+}
+
+pub fn nothing_scheduled_title(l: Language) -> &'static str {
+    pick(l, "Nada programado", "Nothing scheduled")
+}
+
+pub fn nothing_scheduled_body(l: Language) -> &'static str {
+    pick(
+        l,
+        "Abre una tarea y ponle una fecha en su detalle: aparecerá aquí, en su día.",
+        "Open a task and give it a date in its detail: it will show up here, on its day.",
     )
 }
 
@@ -77,8 +180,12 @@ pub fn close_detail(l: Language) -> &'static str {
     pick(l, "Cerrar el detalle", "Close the detail")
 }
 
-pub fn back_to_inbox(l: Language) -> &'static str {
-    pick(l, "Volver a Entrada", "Back to Inbox")
+pub fn back_to(l: Language, list: TaskList) -> String {
+    let title = list_title(l, list);
+    match l {
+        Language::Es => format!("Volver a {title}"),
+        Language::En => format!("Back to {title}"),
+    }
 }
 
 /// The box of one task.
@@ -494,12 +601,17 @@ pub fn due_short(l: Language, date: Date, time: Option<Time>, today: Date) -> St
     } else if today.tomorrow().is_ok_and(|next| next == date) {
         tomorrow(l).to_lowercase()
     } else {
-        format!("{} {date}", weekday_short(l, weekday_of(date)))
+        date_short(l, date)
     };
     match time {
         Some(time) => format!("{day} · {}", time_of_day(l, time)),
         None => day,
     }
+}
+
+/// "sáb 2026-12-26": the date with its weekday, short.
+pub fn date_short(l: Language, date: Date) -> String {
+    format!("{} {date}", weekday_short(l, weekday_of(date)))
 }
 
 pub fn date_label(l: Language) -> &'static str {

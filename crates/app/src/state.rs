@@ -12,6 +12,9 @@ use open_productivity_core::{
     this_device,
 };
 
+use open_productivity_core::Due;
+use open_productivity_core::dates::Date;
+
 use crate::clock::{Moment, Stamp};
 use crate::text;
 use crate::work::{Conflict, OpenRequest, Opened, PublishJob, Ready, ResolveRequest, Resolved};
@@ -337,8 +340,21 @@ pub enum Screen {
 pub enum Section {
     #[default]
     Home,
-    Tasks,
+    Tasks(TaskList),
     Settings,
+}
+
+/// The fixed lists of the tasks, in the order of the sidebar and of their shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskList {
+    Today,
+    Inbox,
+    Scheduled,
+    All,
+}
+
+impl TaskList {
+    pub const ALL: [TaskList; 4] = [Self::Today, Self::Inbox, Self::Scheduled, Self::All];
 }
 
 pub struct Session {
@@ -445,7 +461,7 @@ impl Session {
 
     pub fn go_to(&mut self, section: Section) {
         self.section = section;
-        if section == Section::Tasks {
+        if matches!(section, Section::Tasks(_)) {
             self.read_tasks();
         }
     }
@@ -461,22 +477,47 @@ impl Session {
         self.tasks_unread && self.tasks.is_empty()
     }
 
-    /// `true` if the task was added. A title with nothing but spaces is not one, and is
-    /// not an error.
+    /// `true` if the task, with no date, was added.
+    #[cfg(test)]
     pub fn add_task(&mut self, title: &str) -> bool {
-        let Some(db) = &mut self.database else {
-            return false;
-        };
-        match db.add_task(title) {
-            Ok(_) => {
-                self.task_saved();
-                true
-            }
-            Err(TaskError::EmptyTitle) => false,
+        self.add_task_on(title, None).is_some()
+    }
+
+    /// The new task, due on `date` if given. A title with nothing but spaces is not one, and
+    /// is not an error.
+    pub fn add_task_on(&mut self, title: &str, date: Option<Date>) -> Option<TaskId> {
+        let db = self.database.as_mut()?;
+        let added = match db.add_task(title) {
+            Ok(task) => task.id,
+            Err(TaskError::EmptyTitle) => return None,
             Err(e) => {
                 self.task_failed(&e);
-                false
+                return None;
             }
+        };
+        if let Some(date) = date {
+            let due = Some(Due { date, time: None });
+            if let Err(e) = db.update_task(&added, TaskChange::Due(due)) {
+                self.task_failed(&e);
+                return Some(added);
+            }
+        }
+        self.task_saved();
+        Some(added)
+    }
+
+    /// Moves these tasks to `date`, keeping their times. Where they already are is not a
+    /// change.
+    pub fn reschedule(&mut self, ids: &[TaskId], date: Date) {
+        if ids.is_empty() {
+            return;
+        }
+        let before = self.tasks.clone();
+        let Some(db) = &mut self.database else { return };
+        match db.reschedule(ids, date) {
+            Ok(after) if after.iter().all(|task| before.contains(task)) => {}
+            Ok(_) => self.task_saved(),
+            Err(e) => self.task_failed(&e),
         }
     }
 
@@ -758,6 +799,8 @@ impl Session {
         self.tasks_unread = false;
         self.screen = Screen::Workspace(workspace);
         self.section = Section::Home;
+        // The sidebar counts them from any section.
+        self.read_tasks();
         self.dirty = publish;
         self.clear(Slot::General);
         let loaded = loaded.map(|version| {

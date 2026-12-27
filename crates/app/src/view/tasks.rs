@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The inbox of the tasks: the field where they are written, the pending ones and, closed,
-//! the completed ones. The header and the field stay; the list scrolls under them.
+//! The fixed lists of the tasks: Today, Inbox, Scheduled and All. The header and, where
+//! there is one, the field to write a new task stay; the list scrolls under them.
 
 use gpui_kit::component::{
     Icon, IconName, StyledExt as _,
@@ -10,17 +10,19 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _, Role,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _, Point, Role,
     TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
-use open_productivity_core::{Language, Task, TaskId};
+use open_productivity_core::dates::Date;
+use open_productivity_core::{Language, Task, TaskId, task_lists};
 
 use super::AppView;
 use super::controls::{Disclosure, RowDetail, RowFocus, TaskRow, framed_field_focus};
 use super::layout;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use super::scale::*;
+use crate::state::{Section, TaskList};
 use crate::text;
 use crate::theme::{self, Palette, color};
 
@@ -33,77 +35,268 @@ pub(super) fn box_id(id: TaskId) -> ElementId {
     ElementId::Name(format!("check-{id}").into())
 }
 
+/// The part of a list a row is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Group {
+    Overdue,
+    Today,
+    /// A later day of Scheduled.
+    Day(Date),
+    /// The pending of Inbox and All, which are not split.
+    Pending,
+    Completed,
+}
+
+/// The tasks of a list, part by part, in the order they are shown. Empty parts are left out.
+fn groups(tasks: &[Task], list: TaskList, today: Date) -> Vec<(Group, Vec<&Task>)> {
+    let done = || {
+        tasks
+            .iter()
+            .filter(|task| task.completed_at.is_some())
+            .collect()
+    };
+    let mut groups: Vec<(Group, Vec<&Task>)> = match list {
+        TaskList::Today => {
+            let found = task_lists::today_list(tasks, today);
+            vec![
+                (Group::Overdue, found.overdue),
+                (Group::Today, found.today),
+                (Group::Completed, found.completed_today),
+            ]
+        }
+        TaskList::Inbox => vec![
+            (Group::Pending, task_lists::inbox(tasks)),
+            (Group::Completed, done()),
+        ],
+        TaskList::All => vec![
+            (Group::Pending, task_lists::all(tasks)),
+            (Group::Completed, done()),
+        ],
+        TaskList::Scheduled => {
+            let mut overdue = Vec::new();
+            let mut days = Vec::new();
+            for (date, mut day) in task_lists::scheduled(tasks, today) {
+                if date < today {
+                    overdue.append(&mut day);
+                } else if date == today {
+                    days.push((Group::Today, day));
+                } else {
+                    days.push((Group::Day(date), day));
+                }
+            }
+            days.insert(0, (Group::Overdue, overdue));
+            days
+        }
+    };
+    groups.retain(|(_, tasks)| !tasks.is_empty());
+    groups
+}
+
+/// How many pending tasks a list has: the number beside its name.
+pub(super) fn pending_in(tasks: &[Task], list: TaskList, today: Date) -> usize {
+    groups(tasks, list, today)
+        .iter()
+        .filter(|(group, _)| *group != Group::Completed)
+        .map(|(_, tasks)| tasks.len())
+        .sum()
+}
+
 impl AppView {
+    /// The list on screen; Today while the tasks are not shown.
+    pub(super) fn list(&self) -> TaskList {
+        match self.session.section {
+            Section::Tasks(list) => list,
+            Section::Home | Section::Settings => TaskList::Today,
+        }
+    }
+
+    /// What is kept of a list that is left.
+    pub(super) fn reset_list(&mut self, cx: &mut Context<Self>) {
+        self.completed_open = false;
+        self.overdue_open = false;
+        self.rows.clear();
+        self.task_reveal = None;
+        self.task_scroll.set_offset(Point::default());
+        self.reschedule.update(cx, |menu, cx| menu.close(cx));
+    }
+
+    /// Whether the rows of a part are shown: some parts open and close.
+    fn part_open(&self, group: Group) -> bool {
+        match group {
+            Group::Completed => self.completed_open,
+            Group::Overdue => self.list() != TaskList::Today || self.overdue_open,
+            Group::Today | Group::Day(_) | Group::Pending => true,
+        }
+    }
+
+    /// The rows on screen, in order. The tasks of a part that is closed are not among them.
+    pub(super) fn shown_rows(&self) -> Vec<(Group, TaskId)> {
+        if !matches!(self.session.section, Section::Tasks(_)) {
+            return Vec::new();
+        }
+        groups(self.session.tasks(), self.list(), self.today())
+            .into_iter()
+            .filter(|(group, _)| self.part_open(*group))
+            .flat_map(|(group, tasks)| tasks.into_iter().map(move |task| (group, task.id)))
+            .collect()
+    }
+
+    fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
+        self.task_focus
+            .entry(id)
+            .or_insert_with(|| RowFocus::new(cx))
+            .clone()
+    }
+
+    /// When the row with the focus left the list, or its part of it, whatever the reason
+    /// (completed, deleted, another date, midnight), the focus goes to the row that takes its
+    /// place: the next of its part, or the one before. Failing that, the task itself where it
+    /// is now, any row around, or the field.
+    pub(super) fn follow_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown_rows();
+        let before = std::mem::replace(&mut self.rows, shown.clone());
+        // Whether the focus was on the box of a row or on the rest of it.
+        let focused = before.iter().enumerate().find_map(|(place, (group, id))| {
+            let row = self.task_focus.get(id)?;
+            let on_box = row.check.is_focused(window);
+            (on_box || row.body.is_focused(window)).then_some((place, *group, *id, on_box))
+        });
+        let Some((place, group, id, on_box)) = focused else {
+            self.drop_dead_focus(&shown, window, cx);
+            return;
+        };
+        if shown.contains(&(group, id)) {
+            return;
+        }
+        let around = before[place + 1..]
+            .iter()
+            .chain(before[..place].iter().rev());
+        let same_part = around
+            .clone()
+            .find(|(part, other)| *part == group && shown.contains(&(group, *other)));
+        let next = same_part
+            .map(|(_, other)| *other)
+            .or_else(|| shown.iter().any(|(_, other)| *other == id).then_some(id))
+            .or_else(|| {
+                around
+                    .map(|(_, other)| *other)
+                    .find(|other| shown.iter().any(|(_, shown)| shown == other))
+            });
+        match next {
+            Some(next) => {
+                let row = self.row_focus(next, cx);
+                if on_box { row.check } else { row.body }.focus(window, cx);
+            }
+            None => self.focus_row(None, window, cx),
+        }
+    }
+
+    /// Another list may not draw what had the focus, and Tab goes nowhere from there.
+    fn drop_dead_focus(
+        &mut self,
+        shown: &[(Group, TaskId)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.session.section, Section::Tasks(_)) {
+            return;
+        }
+        let row = self.task_focus.iter().any(|(id, row)| {
+            (row.check.is_focused(window) || row.body.is_focused(window))
+                && !shown.iter().any(|(_, shown)| shown == id)
+        });
+        let field = self.list() == TaskList::Scheduled
+            && self.task_input.focus_handle(cx).is_focused(window);
+        let button =
+            self.list() != TaskList::Today && self.reschedule.read(cx).has_focus(window, cx);
+        if row || field || button {
+            window.blur(cx);
+        }
+    }
+
+    /// The row of the task, if it is on screen; else the field where tasks are written, and
+    /// in a list without one, its first row.
+    pub(super) fn focus_row(
+        &mut self,
+        id: Option<TaskId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.shown_rows();
+        let has_field = self.list() != TaskList::Scheduled;
+        let row = id
+            .filter(|id| shown.iter().any(|(_, other)| other == id))
+            .or_else(|| {
+                (!has_field)
+                    .then(|| shown.first().map(|(_, id)| *id))
+                    .flatten()
+            });
+        match row {
+            Some(id) => self.row_focus(id, cx).body.focus(window, cx),
+            None if has_field => self
+                .task_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            None => window.blur(cx),
+        }
+    }
+
     pub(super) fn add_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self.list();
+        // Scheduled has no field.
+        if list == TaskList::Scheduled {
+            return;
+        }
         let typed = self.task_input.read(cx).value();
-        if self.session.add_task(&typed) {
+        let date = (list == TaskList::Today).then(|| self.today());
+        if let Some(id) = self.session.add_task_on(&typed, date) {
             self.task_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
-            // The new one is the last of the pending: it is brought into view.
-            self.task_reveal = self.pending_count().checked_sub(1);
+            // The new one is brought into view.
+            self.task_reveal = self.shown_rows().iter().position(|(_, other)| *other == id);
         }
         self.changed(cx);
         cx.notify();
     }
 
-    pub(super) fn pending_count(&self) -> usize {
-        self.session
-            .tasks()
+    /// Moves every pending overdue task to `date`.
+    pub(super) fn reschedule_overdue(
+        &mut self,
+        date: Date,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<TaskId> = task_lists::today_list(self.session.tasks(), self.today())
+            .overdue
             .iter()
-            .filter(|task| task.completed_at.is_none())
-            .count()
-    }
-
-    /// The tasks of one of the two parts of the list, in order.
-    pub(super) fn part(&self, completed: bool) -> Vec<TaskId> {
-        self.session
-            .tasks()
-            .iter()
-            .filter(|task| task.completed_at.is_some() == completed)
             .map(|task| task.id)
-            .collect()
+            .collect();
+        self.session.reschedule(&ids, date);
+        self.changed(cx);
+        cx.notify();
+        // The button that had the focus is gone with the last overdue one.
+        let none_left = task_lists::today_list(self.session.tasks(), self.today())
+            .overdue
+            .is_empty();
+        if none_left {
+            self.focus_row(ids.first().copied(), window, cx);
+        }
     }
 
-    /// Completes the task or takes the completion back. If its row had the focus, it goes to
-    /// the row that takes its place, or the one before, or the field.
-    pub(super) fn toggle_task(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Completes the task or takes the completion back.
+    pub(super) fn toggle_task(&mut self, id: TaskId, cx: &mut Context<Self>) {
         let Some(task) = self.session.tasks().iter().find(|task| task.id == id) else {
             return;
         };
         let completed = task.completed_at.is_some();
-        // Whether the focus was on the box of the row or on the rest of it.
-        let had_focus = self.task_focus.get(&id).and_then(|row| {
-            let on_box = row.check.is_focused(window);
-            (on_box || row.body.is_focused(window)).then_some(on_box)
-        });
-        let place = self.part(completed).iter().position(|&other| other == id);
-
         self.session.set_task_completed(&id, !completed);
         self.changed(cx);
         cx.notify();
-
-        let part = self.part(completed);
-        let Some(on_box) = had_focus.filter(|_| !part.contains(&id)) else {
-            return;
-        };
-        let shown = !completed || self.completed_open;
-        let next = place
-            .and_then(|place| part.get(place).or(part.last()))
-            .filter(|_| shown)
-            // Else the task itself, if the part it went to is on screen.
-            .or_else(|| (completed || self.completed_open).then_some(&id));
-        match next.and_then(|next| self.task_focus.get(next)) {
-            Some(row) if on_box => row.check.focus(window, cx),
-            Some(row) => row.body.focus(window, cx),
-            None => self
-                .task_input
-                .update(cx, |input, cx| input.focus(window, cx)),
-        }
     }
 
     /// `w` is the width right of the sidebar.
     pub(super) fn tasks_screen(
         &mut self,
+        list: TaskList,
         w: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -115,8 +308,12 @@ impl AppView {
         let detail = self.detail_panel(beside, window, cx);
         let shown_beside = beside && detail.is_some();
         let lay = layout::tasks(if shown_beside { w - DETAIL_WIDTH } else { w });
-        let pending = self.pending_count();
+        let today = self.today();
+        let pending = pending_in(self.session.tasks(), list, today);
         let unknown = self.session.tasks_unknown();
+        let settings = self.date_settings();
+        self.reschedule
+            .update(cx, |menu, cx| menu.set(settings, window, cx));
 
         let header = div()
             .id("tasks-header")
@@ -142,75 +339,45 @@ impl AppView {
                             .id("tasks-title")
                             .test_support()
                             .role(Role::Heading)
-                            .aria_label(text::inbox_title(l))
-                            .child(text::inbox_title(l)),
+                            .aria_label(text::list_title(l, list))
+                            .child(text::list_title(l, list)),
                     )
-                    .child(
+                    .child({
+                        let note = text::list_note(l, list, today);
                         div()
+                            .id("tasks-note")
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_label(note.clone())
                             .text_size(px(TEXT))
                             .line_height(relative(1.4))
                             .text_color(color(p.ink_soft))
-                            .child(text::inbox_note(l)),
-                    ),
+                            .child(note)
+                    }),
             )
             .when(!unknown, |this| {
+                let said = text::pending_with_shortcut(l, pending, list);
                 this.child(
                     label_text(p)
                         .id("tasks-count")
                         .test_support()
                         .role(Role::Label)
-                        .aria_label(text::pending_count(l, pending))
+                        .aria_label(said.clone())
                         .flex_none()
-                        .child(text::pending_count(l, pending)),
+                        .child(said),
                 )
             });
 
-        // Its border is always the wide one, so the focus needs a line of its own.
-        let writing = self.task_input.focus_handle(cx).is_focused(window);
-        let field = div()
-            .flex_none()
-            .bg(color(p.sheet))
-            .px(px(lay.pad_x))
-            .py(px(lay.field_pad_y))
-            .border_b_1()
-            .border_color(rule)
-            .child(
-                div()
-                    .id("task-field")
-                    .test_support()
-                    .relative()
-                    .h_flex()
-                    .items_center()
-                    .h(px(FIELD_HEIGHT))
-                    .gap(px(LABEL_GAP))
-                    .px(px(ROW_PAD))
-                    .border_2()
-                    .border_color(color(p.ink))
-                    .child(Icon::new(IconName::Plus).size(px(ICON)).flex_none())
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.task_input)
-                                .id("task-new")
-                                .aria_label(text::add_task(l))
-                                .appearance(false)
-                                .on_paste(paste_in_one_line(self.task_input.clone())),
-                        ),
-                    )
-                    .when(lay.hint, |this| {
-                        this.child(label_text(p).flex_none().child(text::add_task_hint(l)))
-                    })
-                    .when(writing, |this| this.child(framed_field_focus(color(p.ink)))),
-            );
+        let field =
+            (list != TaskList::Scheduled).then(|| self.new_task_field(list, &lay, window, cx));
 
         let body = if unknown {
             unknown_tasks(l, p, &lay)
-        } else if self.session.tasks().is_empty() {
-            no_tasks(l, p, &lay)
         } else {
-            self.task_lists(&lay, window, cx)
+            self.task_lists(list, &lay, window, cx)
         };
         let scroll = self.task_scroll.clone();
-        let list = div()
+        let rows = div()
             .id("tasks-list")
             .test_support()
             .flex_1()
@@ -245,8 +412,8 @@ impl AppView {
             .min_w_0()
             .h_full()
             .child(header)
-            .child(field)
-            .child(list);
+            .children(field)
+            .child(rows);
         match detail {
             // It takes the place of the list.
             Some(detail) if !beside => screen.child(detail),
@@ -255,50 +422,125 @@ impl AppView {
         .into_any_element()
     }
 
-    fn task_lists(
+    /// Where a new task is written. In Today it says, and does, that it is for today.
+    fn new_task_field(
         &mut self,
+        list: TaskList,
         lay: &layout::Tasks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let l = self.session.language();
         let p = theme::palette(cx);
+        let asked = if list == TaskList::Today {
+            text::add_task_today(l)
+        } else {
+            text::add_task(l)
+        };
+        if self.field_for != (l, list) {
+            self.field_for = (l, list);
+            self.task_input
+                .update(cx, |input, cx| input.set_placeholder(asked, window, cx));
+        }
+        // Its border is always the wide one, so the focus needs a line of its own.
+        let writing = self.task_input.focus_handle(cx).is_focused(window);
+        div()
+            .flex_none()
+            .bg(color(p.sheet))
+            .px(px(lay.pad_x))
+            .py(px(lay.field_pad_y))
+            .border_b_1()
+            .border_color(color(p.rule))
+            .child(
+                div()
+                    .id("task-field")
+                    .test_support()
+                    .relative()
+                    .h_flex()
+                    .items_center()
+                    .h(px(FIELD_HEIGHT))
+                    .gap(px(LABEL_GAP))
+                    .px(px(ROW_PAD))
+                    .border_2()
+                    .border_color(color(p.ink))
+                    .child(Icon::new(IconName::Plus).size(px(ICON)).flex_none())
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.task_input)
+                                .id("task-new")
+                                .aria_label(asked)
+                                .appearance(false)
+                                .on_paste(paste_in_one_line(self.task_input.clone())),
+                        ),
+                    )
+                    .when(lay.hint, |this| {
+                        this.child(label_text(p).flex_none().child(text::add_task_hint(l)))
+                    })
+                    .when(writing, |this| this.child(framed_field_focus(color(p.ink)))),
+            )
+    }
+
+    fn task_lists(
+        &mut self,
+        list: TaskList,
+        lay: &layout::Tasks,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let l = self.session.language();
+        let p = theme::palette(cx);
+        let today = self.today();
         let tasks = self.session.tasks().to_vec();
         self.task_focus
             .retain(|id, _| tasks.iter().any(|task| task.id == *id));
-        for task in &tasks {
-            self.task_focus
-                .entry(task.id)
-                .or_insert_with(|| RowFocus::new(cx));
+        let parts = groups(&tasks, list, today);
+        // Inbox and All with no task at all, and Today and Scheduled with none of theirs.
+        let empty = match list {
+            TaskList::Today => Some((text::nothing_today_title(l), text::nothing_today_body(l))),
+            TaskList::Scheduled => Some((
+                text::nothing_scheduled_title(l),
+                text::nothing_scheduled_body(l),
+            )),
+            TaskList::Inbox | TaskList::All => {
+                Some((text::no_tasks_title(l), text::no_tasks_body(l)))
+            }
+        };
+        if parts.is_empty()
+            && let Some((said, body)) = empty
+        {
+            return no_tasks(said, body, p, lay);
         }
-        let (done, pending): (Vec<Task>, Vec<Task>) = tasks
-            .into_iter()
-            .partition(|task| task.completed_at.is_some());
-        let done_count = done.len();
-        let open = self.completed_open;
 
         // The rows on screen, in order: what the arrows walk along.
-        let shown: Vec<RowFocus> = pending
-            .iter()
-            .chain(done.iter().filter(|_| open))
-            .map(|task| self.task_focus[&task.id].clone())
+        let shown: Vec<RowFocus> = self
+            .shown_rows()
+            .into_iter()
+            .map(|(_, id)| self.row_focus(id, cx))
             .collect();
         let reveal = self.task_reveal.take();
-        let today = self.today();
         let open_id = self.detail_id();
         let mut place = 0;
-        let mut row = |task: &Task, window: &mut Window, cx: &mut Context<Self>| {
+        let mut row = |group: Group, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
             let id = task.id;
             let (follows, drawn) = follow(("task-follow", place), &self.task_scroll, window, cx);
             let app = cx.weak_entity();
             let opener = app.clone();
             let completed = task.completed_at.is_some();
-            let due = task.due.map(|due| {
-                (
-                    text::due_short(l, due.date, due.time, today),
-                    // A completed task is not late.
-                    due.date < today && !completed,
-                )
+            let due = task.due.and_then(|due| {
+                // A completed task is not late.
+                let past = due.date < today && !completed;
+                // The list, or the heading over the row, already says the day.
+                let said_above = match list {
+                    TaskList::Today => due.date == today,
+                    TaskList::Scheduled => !matches!(group, Group::Overdue),
+                    TaskList::Inbox | TaskList::All => false,
+                };
+                let said = if said_above {
+                    text::time_of_day(l, due.time?)
+                } else {
+                    text::due_short(l, due.date, due.time, today)
+                };
+                Some((said, past))
             });
             let name = text::task_row_name(
                 l,
@@ -316,6 +558,7 @@ impl AppView {
             let next = shown.get(place + 1).cloned();
             let new = reveal == Some(place);
             let scroll = self.task_scroll.clone();
+            let focus = shown[place].clone();
             place += 1;
             div()
                 .id(("task-item", place - 1))
@@ -350,7 +593,7 @@ impl AppView {
                         text::complete_task(l, &task.title),
                         breakable_name(&task.title),
                         completed,
-                        shown[place - 1].clone(),
+                        focus,
                     )
                     .neighbours(previous, next)
                     .detail(detail)
@@ -360,9 +603,8 @@ impl AppView {
                             .update(cx, |this, cx| this.open_detail(id, window, cx))
                             .ok();
                     })
-                    .on_press(move |window, cx| {
-                        app.update(cx, |this, cx| this.toggle_task(id, window, cx))
-                            .ok();
+                    .on_press(move |_, cx| {
+                        app.update(cx, |this, cx| this.toggle_task(id, cx)).ok();
                     }),
                 )
         };
@@ -370,76 +612,175 @@ impl AppView {
         let mut body = div()
             .v_flex()
             .px(px(lay.pad_x))
-            .pt(px(lay.list_pad_top))
+            // The headings of Scheduled bring their own space.
+            .when(list != TaskList::Scheduled, |this| {
+                this.pt(px(lay.list_pad_top))
+            })
             .pb(px(lay.list_pad_bottom));
-        if !pending.is_empty() {
-            let rows: Vec<_> = pending.iter().map(|t| row(t, window, cx)).collect();
+        for (index, (group, tasks)) in parts.iter().enumerate() {
+            let group = *group;
+            let count = tasks.len();
+            let open = self.part_open(group);
+            // Apart from the part before it.
+            let apart = index > 0;
+            let label = match group {
+                Group::Completed => {
+                    let app = cx.weak_entity();
+                    body = body.child(
+                        div()
+                            .flex_none()
+                            .when(apart, |this| this.mt(px(PANEL_PAD)))
+                            .child(
+                                Disclosure::new(
+                                    "tasks-completed-toggle",
+                                    text::completed_toggle(l, count),
+                                    text::completed(l),
+                                    count,
+                                    open,
+                                )
+                                // At the start of the list the edge of the field is just
+                                // over it.
+                                .ruled_above(apart)
+                                .on_press(move |_, cx| {
+                                    app.update(cx, |this, cx| {
+                                        this.completed_open = !this.completed_open;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }),
+                            ),
+                    );
+                    Some(("tasks-completed", text::completed_tasks(l).to_string()))
+                }
+                Group::Overdue if list == TaskList::Today => {
+                    let app = cx.weak_entity();
+                    body = body.child(
+                        div()
+                            .flex_none()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(CONTROL_GAP))
+                            .border_b_1()
+                            .border_color(color(p.rule))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Disclosure::new(
+                                        "tasks-overdue-toggle",
+                                        text::overdue_toggle(l, count),
+                                        text::overdue(l),
+                                        count,
+                                        open,
+                                    )
+                                    .unruled()
+                                    .alarm()
+                                    .on_press(move |_, cx| {
+                                        app.update(cx, |this, cx| {
+                                            this.overdue_open = !this.overdue_open;
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                    }),
+                                ),
+                            )
+                            .child(self.reschedule.clone()),
+                    );
+                    Some(("tasks-overdue", text::overdue_tasks(l).to_string()))
+                }
+                Group::Pending => Some(("tasks-pending", text::pending_tasks(l).to_string())),
+                Group::Today if list == TaskList::Today => {
+                    if apart {
+                        body = body.child(div().flex_none().h(px(ITEM_GAP)));
+                    }
+                    Some(("tasks-today", text::pending_tasks(l).to_string()))
+                }
+                Group::Overdue | Group::Today | Group::Day(_) => {
+                    let (said, aside) = match group {
+                        Group::Overdue => {
+                            (text::overdue(l).to_string(), text::tasks_count(l, count))
+                        }
+                        Group::Today => (
+                            text::today_shortcut(l).to_string(),
+                            text::date_short(l, today),
+                        ),
+                        Group::Day(date) if today.tomorrow().ok() == Some(date) => {
+                            (text::tomorrow(l).to_string(), text::date_short(l, date))
+                        }
+                        Group::Day(date) => (text::date_short(l, date), String::new()),
+                        Group::Pending | Group::Completed => Default::default(),
+                    };
+                    let name = if aside.is_empty() {
+                        said.clone()
+                    } else {
+                        format!("{said}, {aside}")
+                    };
+                    let overdue = group == Group::Overdue;
+                    body = body.child(
+                        div()
+                            .id(("tasks-day", index))
+                            .test_support()
+                            .role(Role::Heading)
+                            .aria_label(name.clone())
+                            .flex_none()
+                            .h_flex()
+                            .items_end()
+                            .gap(px(CONTROL_GAP))
+                            .mt(px(BLOCK_GAP))
+                            .pl(px(INLINE_GAP))
+                            .pb(px(INLINE_GAP))
+                            .border_b_1()
+                            .border_color(color(p.ink))
+                            .child(
+                                title(TEXT)
+                                    .when(overdue, |this| this.text_color(color(p.error)))
+                                    .child(said),
+                            )
+                            .child(label_text(p).child(aside)),
+                    );
+                    Some(("tasks-day-list", text::tasks_of(l, &name)))
+                }
+            };
+            let Some((id, said)) = label.filter(|_| open) else {
+                continue;
+            };
+            let rows: Vec<_> = tasks
+                .iter()
+                .map(|task| row(group, task, window, cx))
+                .collect();
+            let id: ElementId = if id == "tasks-day-list" {
+                (id, index).into()
+            } else {
+                id.into()
+            };
             body = body.child(
                 div()
-                    .id("tasks-pending")
+                    .id(id)
                     .test_support()
                     .role(Role::List)
-                    .aria_label(text::pending_tasks(l))
+                    .aria_label(said)
                     .v_flex()
-                    // No rule above the first row: the edge of the field is just over it.
+                    // No rule above the first row: what is over it has its own.
                     .children(rows),
             );
-        }
-        if done_count > 0 {
-            let app = cx.weak_entity();
-            body = body.child(
-                div()
-                    .flex_none()
-                    .when(!pending.is_empty(), |this| this.mt(px(PANEL_PAD)))
-                    .child(
-                        Disclosure::new(
-                            "tasks-completed-toggle",
-                            text::completed_toggle(l, done_count),
-                            text::completed(l),
-                            done_count,
-                            open,
-                        )
-                        // At the start of the list the edge of the field is just over it.
-                        .ruled_above(!pending.is_empty())
-                        .on_press(move |_, cx| {
-                            app.update(cx, |this, cx| {
-                                this.completed_open = !this.completed_open;
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
-                    ),
-            );
-            if open {
-                let rows: Vec<_> = done.iter().map(|t| row(t, window, cx)).collect();
-                body = body.child(
-                    div()
-                        .id("tasks-completed")
-                        .test_support()
-                        .role(Role::List)
-                        .aria_label(text::completed_tasks(l))
-                        .v_flex()
-                        .children(rows),
-                );
-            }
         }
         body
     }
 }
 
 /// What the list shows with nothing to show: an invitation on the empty grid.
-fn no_tasks(l: Language, p: Palette, lay: &layout::Tasks) -> Div {
+fn no_tasks(said: &'static str, body: &'static str, p: Palette, lay: &layout::Tasks) -> Div {
     notice_cell(p, lay).child(
         card(p)
             .id("tasks-empty")
             .test_support()
-            .child(title(TEXT_SECTION).child(text::no_tasks_title(l)))
+            .role(Role::Label)
+            .aria_label(format!("{said}. {body}"))
+            .child(title(TEXT_SECTION).child(said))
             .child(
                 div()
                     .text_size(px(TEXT))
                     .line_height(relative(1.4))
                     .text_color(color(p.ink_soft))
-                    .child(text::no_tasks_body(l)),
+                    .child(body),
             ),
     )
 }
