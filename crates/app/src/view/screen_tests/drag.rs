@@ -511,6 +511,25 @@ fn groups_are_ordered_nested_and_taken_out_by_dragging(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_group_is_dragged_in_the_panel_over_the_list_without_closing_it(cx: &mut TestAppContext) {
+    for window in [SMALL, MEDIUM] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, "es", window);
+        click(&mut app, "lists");
+        let from = group_at(&mut app, "Universidad", 0.5);
+        let to = group_at(&mut app, "Hogar", 0.2);
+        hold(&mut app, from, to);
+        assert!(dragging(&mut app));
+        assert!(app.present("task-panel"));
+        release(&mut app, to);
+        app.frame();
+        assert!(app.present("task-panel"));
+        assert_eq!(tree(&mut app)[0].0, "Universidad");
+    }
+}
+
+#[gpui_kit::test]
 fn a_group_with_subgroups_only_moves_in_the_top_level(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     seed(&tmp);

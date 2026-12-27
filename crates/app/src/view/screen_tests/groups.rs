@@ -710,3 +710,52 @@ fn the_list_of_groups_fits_a_small_window_and_the_inbox_is_ordered(cx: &mut Test
     click(&mut app, "detail-group");
     inside(&mut app);
 }
+
+/// Opens the panel over the list and the menu of a group in it.
+fn menu_over(app: &mut Started, name: &str) {
+    if !app.present("task-panel") {
+        click(app, "lists");
+    }
+    let id = group_row(app, name);
+    tab_to(app, id);
+    key(app, "shift-f10");
+    assert!(app.present("group-menu"));
+}
+
+#[gpui_kit::test]
+fn the_menu_of_a_group_works_with_the_pointer_over_the_panel(cx: &mut TestAppContext) {
+    for window in [SMALL, MEDIUM] {
+        for (item, opens) in [
+            ("group-menu-sub", "group-field"),
+            ("group-menu-rename", "group-field"),
+            ("group-menu-delete", "group-confirm"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            seed(&tmp);
+            let mut app = open(cx, &tmp, "es", window);
+            menu_over(&mut app, "Hogar");
+            // It reaches beyond the panel, which is what matters here.
+            app.cx.update(|window, _| {
+                let panel = window.find("task-panel").bounds();
+                assert!(window.find(item).bounds().center().x > panel.right());
+            });
+            click(&mut app, item);
+            app.frame();
+            assert!(app.present("task-panel"), "{item} {window:?}");
+            assert!(app.present(opens), "{item} {window:?}");
+            assert!(!app.present("group-menu"));
+        }
+        // Outside both, both close.
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, "es", window);
+        menu_over(&mut app, "Hogar");
+        app.cx.update(|window, cx| {
+            window.click_at("tasks", point(px(500.), px(400.)), cx);
+        });
+        app.frame();
+        app.frame();
+        assert!(!app.present("group-menu"));
+        assert!(!app.present("task-panel"));
+    }
+}

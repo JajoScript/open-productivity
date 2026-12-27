@@ -85,6 +85,8 @@ pub(super) struct PanelState {
     menu_items: [FocusHandle; 3],
     /// Where the button of the open menu was drawn.
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the open menu was drawn: it may reach beyond the panel.
+    menu_bounds: Rc<Cell<Bounds<Pixels>>>,
     edit: Option<GroupEdit>,
     /// The group that is asked about before it is deleted.
     deleting: Option<GroupId>,
@@ -142,6 +144,7 @@ impl PanelState {
             menu_focus,
             menu_items: std::array::from_fn(|_| cx.focus_handle()),
             more_bounds: Rc::default(),
+            menu_bounds: Rc::default(),
             edit: None,
             deleting: None,
             cancel: cx.focus_handle().tab_stop(true),
@@ -726,7 +729,14 @@ impl AppView {
                         .border_color(color(p.ink))
                         // What is under it is not pressed through it.
                         .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+                        .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            // Pressing in the menu is not pressing outside.
+                            let in_menu = this.panel.menu.is_some()
+                                && this.panel.menu_bounds.get().contains(&event.position);
+                            if !in_menu {
+                                this.close_panel(cx);
+                            }
+                        }))
                 } else {
                     this.w(px(PANEL_WIDTH)).border_r_1().border_color(rule)
                 }
@@ -1011,6 +1021,7 @@ impl AppView {
                 )
                 .icon(Icon::default().data(icon))
             };
+        let bounds = self.panel.menu_bounds.clone();
         div()
             .id("group-menu")
             .test_support()
@@ -1026,6 +1037,14 @@ impl AppView {
             .text_color(color(p.ink))
             .font_weight(FontWeight::NORMAL)
             .occlude()
+            .relative()
+            .child(
+                canvas(move |drawn, _, _| bounds.set(drawn), |_, (), _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
             .on_key_down(cx.listener(Self::key_in_group_menu))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 if !this.panel.more_bounds.get().contains(&event.position) {
