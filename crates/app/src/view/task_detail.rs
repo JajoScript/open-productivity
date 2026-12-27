@@ -7,25 +7,29 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::base::Popup;
 use gpui_kit::component::{
-    IconName, StyledExt as _,
+    Icon, IconName, StyledExt as _,
     input::{IndentInline, InputEvent, OutdentInline, Textarea, TextareaState},
     scroll::{Scrollbar, ScrollbarAxis},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, Pixels, Role,
-    ScrollHandle, Stateful, Subscription, TestSupportExt as _, Window, canvas, div, px, relative,
+    Anchor, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent,
+    Pixels, Role, ScrollHandle, Stateful, Subscription, TestSupportExt as _, Window, canvas, div,
+    px, relative,
 };
 
 use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Due, Language, Task, TaskChange, TaskId};
 
 use super::AppView;
-use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
+use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, PlaceField, Toggle};
 use super::date_picker::{DateField, DateSettings, TimeField};
+use super::move_picker;
 use super::parts::label_text;
 use super::scale::*;
+use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::{Section, TaskList};
 use crate::text;
 use crate::theme::{self, Palette, color};
@@ -174,6 +178,7 @@ impl AppView {
             && self.session.section == Section::Tasks(list);
         if !on_tasks {
             let inside = detail.focus.contains_focused(window, cx);
+            self.close_picker(cx);
             self.flush_detail(window, cx);
             self.detail = None;
             // What had the focus is gone, and Tab goes nowhere from there.
@@ -490,6 +495,11 @@ impl AppView {
             .py(px(BLOCK_GAP))
             .child(title_row)
             .child(labelled(
+                text::group_label(l),
+                p,
+                self.place_field(&task, cx),
+            ))
+            .child(labelled(
                 text::date_label(l),
                 p,
                 detail.date.clone().into_any_element(),
@@ -596,6 +606,62 @@ impl AppView {
                 .child(footer)
                 .into_any_element(),
         )
+    }
+
+    /// Where the task is, and the list to move it when it hangs from this field.
+    fn place_field(&self, task: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let l = self.session.language();
+        let id = task.id;
+        let (name, icon) = match task.group {
+            Some(group) => {
+                let nested = self
+                    .session
+                    .group(group)
+                    .is_some_and(|group| group.parent.is_some());
+                let icon = if nested { SUBGROUP_ICON } else { GROUP_ICON };
+                (self.group_path(group), icon)
+            }
+            None => (text::list_title(l, TaskList::Inbox).to_string(), INBOX_ICON),
+        };
+        let open =
+            self.picker.open.as_ref().is_some_and(|picker| {
+                picker.from == move_picker::From::Detail && picker.task == id
+            });
+        let app = cx.weak_entity();
+        let field = PlaceField {
+            said: format!("{}: {name}", text::group_label(l)).into(),
+            name: name.into(),
+            icon: Icon::default().data(icon),
+            open,
+            focus: self.picker.field.clone(),
+            on_press: Rc::new(move |window, cx| {
+                app.update(cx, |this, cx| {
+                    if this.picker.open.is_some() {
+                        this.close_picker(cx);
+                    } else {
+                        this.open_picker(id, move_picker::From::Detail, window, cx);
+                    }
+                })
+                .ok();
+            }),
+        };
+        let bounds = self.picker.field_bounds.clone();
+        let trigger = div().relative().child(field).child(
+            canvas(move |drawn, _, _| bounds.set(drawn), |_, (), _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+        );
+        Popup::new("detail-group-popup", trigger)
+            .anchor(Anchor::TopRight)
+            .offset(px(HAIR_GAP))
+            .w_full()
+            .when_some(
+                open.then(|| self.picker_popup(cx)).flatten(),
+                |this, popup| this.content(popup),
+            )
+            .into_any_element()
     }
 
     fn delete_question(

@@ -127,6 +127,34 @@ pub fn no_group_tasks_body(l: Language) -> &'static str {
     )
 }
 
+pub fn group_label(l: Language) -> &'static str {
+    pick(l, "Grupo", "Group")
+}
+
+pub fn move_to_group(l: Language) -> &'static str {
+    pick(l, "Mover a un grupo", "Move to a group")
+}
+
+pub fn filter_groups(l: Language) -> &'static str {
+    pick(l, "Filtrar grupos", "Filter groups")
+}
+
+pub fn move_hint(l: Language) -> &'static str {
+    pick(
+        l,
+        "Enter mueve · Esc cancela · Ctrl+Mayús+M",
+        "Enter moves · Esc cancels · Ctrl+Shift+M",
+    )
+}
+
+/// What is announced of something moved by hand, with its place from one.
+pub fn moved_to(l: Language, name: &str, place: usize, count: usize) -> String {
+    match l {
+        Language::Es => format!("{name}: posición {place} de {count}"),
+        Language::En => format!("{name}: position {place} of {count}"),
+    }
+}
+
 /// The button that opens the panel of the tasks where it does not fit beside them.
 pub fn lists_button(l: Language) -> &'static str {
     pick(l, "Listas", "Lists")

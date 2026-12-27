@@ -7,6 +7,7 @@ mod controls;
 mod date_picker;
 mod home;
 mod layout;
+mod move_picker;
 mod panel;
 mod parts;
 mod reschedule;
@@ -27,6 +28,7 @@ use std::time::Duration;
 use gpui_kit::component::{
     ActiveTheme as _, StyledExt as _,
     input::{InputEvent, InputState},
+    live_region::LiveRegion,
     window_corner_radii, window_paddings,
 };
 use gpui_kit::prelude::*;
@@ -123,6 +125,9 @@ pub struct AppView {
     field_for: SharedString,
     reschedule: Entity<reschedule::Reschedule>,
     panel: task_panel::PanelState,
+    picker: move_picker::PickerState,
+    /// What a screen reader is told of the last thing that was moved.
+    announcement: SharedString,
     /// The task whose detail is shown.
     detail: Option<task_detail::TaskDetail>,
     work: Work,
@@ -229,6 +234,7 @@ impl AppView {
 
         let moment = time();
         let panel = task_panel::PanelState::new(window, cx);
+        let picker = move_picker::PickerState::new(window, cx);
         let toggle_focus = cx.focus_handle();
         let reschedule = cx.new(|cx| {
             let app = view.clone();
@@ -342,6 +348,8 @@ impl AppView {
             field_for: text::add_task(language).into(),
             reschedule,
             panel,
+            picker,
+            announcement: SharedString::default(),
             detail: None,
             work,
             versions_scroll: ScrollHandle::default(),
@@ -1035,6 +1043,13 @@ impl Render for AppView {
             .text_color(cx.theme().foreground)
             .child(parts::title_bar(cx, cx.weak_entity()))
             .child(body)
+            // Said, not shown.
+            .child(
+                LiveRegion::new("announcement", self.announcement.clone())
+                    .absolute()
+                    .size_0()
+                    .overflow_hidden(),
+            )
     }
 }
 

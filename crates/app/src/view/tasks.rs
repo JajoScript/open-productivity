@@ -3,6 +3,7 @@
 //! The fixed lists of the tasks: Today, Inbox, Scheduled and All. The header and, where
 //! there is one, the field to write a new task stay; the list scrolls under them.
 
+use gpui_kit::base::Popup;
 use gpui_kit::component::{
     Icon, IconName, StyledExt as _,
     input::{Input, InputState},
@@ -10,8 +11,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _, Point, Role,
-    SharedString, TestSupportExt as _, Window, canvas, div, px, relative,
+    Anchor, AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _,
+    KeyDownEvent, Point, Role, SharedString, TestSupportExt as _, Window, canvas, div, px,
+    relative,
 };
 use std::collections::HashMap;
 
@@ -23,6 +25,7 @@ use super::controls::{
     Chip, ChipLook, Disclosure, RowDetail, RowFocus, TaskRow, framed_field_focus,
 };
 use super::layout;
+use super::move_picker;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use super::scale::*;
 use crate::state::{Section, TaskList};
@@ -182,6 +185,8 @@ impl AppView {
         self.task_scroll.set_offset(Point::default());
         self.reschedule.update(cx, |menu, cx| menu.close(cx));
         self.panel.overlay = false;
+        self.picker.open = None;
+        self.announcement = SharedString::default();
     }
 
     /// Whether the rows of a part are shown: some parts open and close.
@@ -355,6 +360,69 @@ impl AppView {
         if none_left {
             self.focus_row(ids.first().copied(), window, cx);
         }
+    }
+
+    /// The keys of a row besides those of its controls.
+    fn key_on_task(
+        &mut self,
+        id: TaskId,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Over the row, the list of groups has keys of its own.
+        if self.picker.open.is_some() {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let m = &event.keystroke.modifiers;
+        if key == "m" && m.control && m.shift && !m.alt && !m.platform {
+            cx.stop_propagation();
+            self.open_picker(id, move_picker::From::Row, window, cx);
+        } else if matches!(key, "up" | "down") && m.alt && !m.control && !m.shift && !m.platform {
+            cx.stop_propagation();
+            self.move_task_by(id, key == "down", cx);
+        }
+    }
+
+    /// Up or down among the pending tasks of its group or of the inbox, in the lists that
+    /// are ordered by hand. The focus goes with it, and where it is now is announced.
+    fn move_task_by(&mut self, id: TaskId, down: bool, cx: &mut Context<Self>) {
+        if !matches!(self.list(), TaskList::Inbox | TaskList::Group(_)) {
+            return;
+        }
+        let rows = self.shown_rows();
+        let Some(&(part, _)) = rows.iter().find(|(_, other)| *other == id) else {
+            return;
+        };
+        if part == Part::Completed {
+            return;
+        }
+        let among: Vec<TaskId> = rows
+            .iter()
+            .filter(|(other, _)| *other == part)
+            .map(|(_, id)| *id)
+            .collect();
+        let Some(at) = among.iter().position(|&other| other == id) else {
+            return;
+        };
+        let to = if down { at + 1 } else { at.wrapping_sub(1) };
+        if to >= among.len() {
+            return;
+        }
+        let Some(task) = self.session.tasks().iter().find(|task| task.id == id) else {
+            return;
+        };
+        let (group, name) = (task.group, task.title.clone());
+        if self.session.move_task(&id, group, Some(to)) {
+            self.announce_move(&name, to, among.len());
+        }
+        self.changed(cx);
+        cx.notify();
+    }
+
+    pub(super) fn announce_move(&mut self, name: &str, at: usize, count: usize) {
+        self.announcement = text::moved_to(self.session.language(), name, at + 1, count).into();
     }
 
     /// Completes the task or takes the completion back.
@@ -649,6 +717,14 @@ impl AppView {
             .map(|(_, id)| self.row_focus(id, cx))
             .collect();
         let reveal = self.task_reveal.take();
+        // The row that the list of groups hangs from.
+        let picking = self
+            .picker
+            .open
+            .as_ref()
+            .filter(|picker| picker.from == move_picker::From::Row)
+            .map(|picker| picker.task);
+        let mut popup = picking.and_then(|_| self.picker_popup(cx));
         let open_id = self.detail_id();
         let mut place = 0;
         let mut row = |part: Part, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
@@ -725,8 +801,11 @@ impl AppView {
                     .absolute()
                     .size_full(),
                 )
-                .child(
-                    TaskRow::new(
+                .on_key_down(cx.listener(move |this, event, window, cx| {
+                    this.key_on_task(id, event, window, cx)
+                }))
+                .child({
+                    let task_row = TaskRow::new(
                         row_id(id),
                         box_id(id),
                         name,
@@ -745,8 +824,17 @@ impl AppView {
                     })
                     .on_press(move |_, cx| {
                         app.update(cx, |this, cx| this.toggle_task(id, cx)).ok();
-                    }),
-                )
+                    });
+                    match popup.take_if(|_| picking == Some(id)) {
+                        Some(popup) => Popup::new("move-popup", task_row)
+                            .anchor(Anchor::TopRight)
+                            .offset(px(HAIR_GAP))
+                            .w_full()
+                            .content(popup)
+                            .into_any_element(),
+                        None => task_row.into_any_element(),
+                    }
+                })
         };
 
         let mut body = div()

@@ -506,3 +506,178 @@ fn a_long_name_and_a_low_window_leave_everything_reachable(cx: &mut TestAppConte
     let one = mark(&mut app, "Una");
     assert!(app.present(one));
 }
+
+fn group_of(app: &mut Started, title: &str) -> Option<String> {
+    app.view.read_with(app.cx, |v, _| {
+        let task = v.session.tasks().iter().find(|task| task.title == title);
+        let id = task.unwrap().group?;
+        Some(v.session.group(id).unwrap().name.clone())
+    })
+}
+
+fn announced(app: &mut Started) -> String {
+    app.view
+        .read_with(app.cx, |v, _| v.announcement.to_string())
+}
+
+fn write(app: &mut Started, text: &str) {
+    app.cx.run_until_parked();
+    app.frame();
+    app.cx.update(|window, cx| window.input(text, cx));
+    app.frame();
+}
+
+#[gpui_kit::test]
+fn a_task_is_moved_from_the_field_of_its_detail(cx: &mut TestAppContext) {
+    for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, locale, BIG);
+        let dentist = row(&mut app, "Dentista");
+        click(&mut app, dentist.clone());
+        let inbox = text::list_title(language, TaskList::Inbox);
+        assert_eq!(
+            app.label("detail-group"),
+            format!("{}: {inbox}", text::group_label(language))
+        );
+        app.cx.update(|window, _| {
+            let field = window.find("detail-group").bounds();
+            assert!(field.bottom() < window.find("date-input").bounds().top());
+        });
+        tab_to(&mut app, "detail-group");
+        key(&mut app, "enter");
+        assert!(app.present("move-picker"));
+        assert_eq!(app.label(("move-option", 0_usize)), inbox);
+        assert_eq!(app.label(("move-option", 2_usize)), "Hogar › Cocina");
+        // Esc only closes the list.
+        key(&mut app, "escape");
+        assert!(!app.present("move-picker"));
+        assert!(app.present("detail"));
+        assert!(has_focus(&mut app, "detail-group"));
+        // Choosing where it is changes nothing.
+        key(&mut app, "enter");
+        key(&mut app, "enter");
+        assert!(!app.present("move-picker"));
+        assert_eq!(group_of(&mut app, "Dentista"), None);
+        // Filtering ignores case and accents; where it is stays listed.
+        key(&mut app, "enter");
+        write(&mut app, "CÓCINA");
+        assert_eq!(app.label(("move-option", 0_usize)), inbox);
+        assert_eq!(app.label(("move-option", 1_usize)), "Hogar › Cocina");
+        assert!(!app.present(("move-option", 2_usize)));
+        key(&mut app, "enter");
+        assert_eq!(group_of(&mut app, "Dentista").as_deref(), Some("Cocina"));
+        // Out of the list at once; its detail stays, with the focus.
+        assert!(!app.present(dentist));
+        assert!(app.present("detail"));
+        assert!(has_focus(&mut app, "detail-group"));
+        // The arrows walk the options, around.
+        key(&mut app, "enter");
+        key(&mut app, "down");
+        key(&mut app, "enter");
+        assert_eq!(group_of(&mut app, "Dentista").as_deref(), Some("Oficina"));
+        click(&mut app, "detail-group");
+        click(&mut app, ("move-option", 1_usize));
+        assert_eq!(group_of(&mut app, "Dentista").as_deref(), Some("Hogar"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_is_moved_with_the_keyboard_and_the_focus_goes_on(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    let home = group_row(&mut app, "Hogar");
+    click(&mut app, home);
+    let (first, next) = (row(&mut app, "Ampolleta"), row(&mut app, "Arriendo"));
+    tab_to(&mut app, first.clone());
+    key(&mut app, "ctrl-shift-m");
+    assert!(app.present("move-picker"));
+    key(&mut app, "escape");
+    assert!(has_focus(&mut app, first.clone()));
+    key(&mut app, "ctrl-shift-m");
+    write(&mut app, "univ");
+    key(&mut app, "enter");
+    app.frame();
+    assert_eq!(
+        group_of(&mut app, "Ampolleta").as_deref(),
+        Some("Universidad")
+    );
+    assert!(!app.present(first));
+    assert!(has_focus(&mut app, next));
+    // At the end of where it went.
+    let university = group_row(&mut app, "Universidad");
+    click(&mut app, university);
+    assert_eq!(shown(&mut app), ["Informe", "Ampolleta"]);
+}
+
+#[gpui_kit::test]
+fn tasks_are_ordered_with_alt_and_the_arrows_inside_their_part(cx: &mut TestAppContext) {
+    for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, locale, BIG);
+        let home = group_row(&mut app, "Hogar");
+        click(&mut app, home);
+        let bulb = row(&mut app, "Ampolleta");
+        tab_to(&mut app, bulb.clone());
+        key(&mut app, "alt-up");
+        assert!(announced(&mut app).is_empty());
+        key(&mut app, "alt-down");
+        assert_eq!(
+            shown(&mut app),
+            ["Arriendo", "Ampolleta", "Limonero", "Refrigerador"]
+        );
+        assert!(has_focus(&mut app, bulb.clone()));
+        assert_eq!(
+            announced(&mut app),
+            text::moved_to(language, "Ampolleta", 2, 2)
+        );
+        // Not into the section of a subgroup.
+        key(&mut app, "alt-down");
+        assert_eq!(shown(&mut app)[1], "Ampolleta");
+        let fridge = row(&mut app, "Refrigerador");
+        tab_to(&mut app, fridge.clone());
+        key(&mut app, "alt-up");
+        assert_eq!(
+            shown(&mut app),
+            ["Arriendo", "Ampolleta", "Refrigerador", "Limonero"]
+        );
+        assert!(has_focus(&mut app, fridge));
+        // The other lists are not ordered by hand.
+        key(&mut app, "ctrl-4");
+        let before = shown(&mut app);
+        tab_to(&mut app, bulb);
+        key(&mut app, "alt-up");
+        assert_eq!(shown(&mut app), before);
+    }
+}
+
+#[gpui_kit::test]
+fn groups_are_ordered_with_alt_and_the_arrows_among_their_siblings(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    {
+        let mut app = open(cx, &tmp, "es", BIG);
+        let home = group_row(&mut app, "Hogar");
+        tab_to(&mut app, home.clone());
+        key(&mut app, "alt-down");
+        assert!(has_focus(&mut app, home.clone()));
+        assert_eq!(announced(&mut app), "Hogar: posición 2 de 2");
+        key(&mut app, "right");
+        key(&mut app, "right");
+        let kitchen = group_row(&mut app, "Cocina");
+        assert!(has_focus(&mut app, kitchen.clone()));
+        key(&mut app, "alt-up");
+        key(&mut app, "alt-down");
+        assert!(has_focus(&mut app, kitchen));
+        assert_eq!(announced(&mut app), "Cocina: posición 2 de 2");
+    }
+    let session = {
+        let mut session = Session::start(dirs(&tmp), None);
+        session.create(&tmp.path().join("ws").join("Mine"));
+        session
+    };
+    let order: Vec<_> = session.groups().iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(order, ["Universidad", "Hogar", "Oficina", "Cocina"]);
+}

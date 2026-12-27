@@ -45,7 +45,7 @@ macro_rules! icon {
     };
 }
 
-const GROUP_ICON: &[u8] = icon!(r#"<path d="M1.5 3h5l1.5 2h6.5v8.5h-13z"/>"#);
+pub(super) const GROUP_ICON: &[u8] = icon!(r#"<path d="M1.5 3h5l1.5 2h6.5v8.5h-13z"/>"#);
 /// The corner and the arrow of what hangs from something.
 pub(super) const SUBGROUP_ICON: &[u8] = icon!(r#"<path d="M4 2v7.5h8M10 7.5l2 2-2 2"/>"#);
 const RENAME_ICON: &[u8] = icon!(r#"<path d="M2.5 13.5h3l8-8-3-3-8 8z"/>"#);
@@ -57,7 +57,7 @@ pub(super) const LINES_ICON: &[u8] =
 const TODAY_ICON: &[u8] = icon!(
     r#"<rect x="1.5" y="3" width="13" height="11.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3"/><rect x="6" y="9" width="4" height="3"/>"#
 );
-const INBOX_ICON: &[u8] =
+pub(super) const INBOX_ICON: &[u8] =
     icon!(r#"<path d="M1.5 9.5 3.5 2.5h9l2 7V14h-13z"/><path d="M1.5 9.5h4l1 2h3l1-2h4"/>"#);
 const SCHEDULED_ICON: &[u8] = icon!(
     r#"<rect x="1.5" y="3" width="13" height="11.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3M4.5 9.5h2M9.5 9.5h2M4.5 12h2"/>"#
@@ -266,6 +266,13 @@ impl AppView {
             self.open_menu(id, window, cx);
             return;
         }
+        if modifiers.alt && !modifiers.control && !modifiers.shift && !modifiers.platform {
+            if matches!(key, "up" | "down") {
+                cx.stop_propagation();
+                self.move_group_by(id, key == "down", cx);
+            }
+            return;
+        }
         if modifiers.modified() {
             return;
         }
@@ -299,6 +306,26 @@ impl AppView {
         if let Some(target) = target {
             self.focus_group(target, window, cx);
         }
+    }
+
+    /// Among its siblings. The focus stays on it, and where it is now is announced.
+    fn move_group_by(&mut self, id: GroupId, down: bool, cx: &mut Context<Self>) {
+        let Some(group) = self.session.group(id).cloned() else {
+            return;
+        };
+        let siblings = self.children(group.parent);
+        let Some(at) = siblings.iter().position(|&other| other == id) else {
+            return;
+        };
+        let to = if down { at + 1 } else { at.wrapping_sub(1) };
+        if to >= siblings.len() {
+            return;
+        }
+        if self.session.move_group(id, group.parent, to) {
+            self.announce_move(&group.name, to, siblings.len());
+        }
+        self.changed(cx);
+        cx.notify();
     }
 
     fn open_menu(&mut self, id: GroupId, window: &mut Window, cx: &mut Context<Self>) {

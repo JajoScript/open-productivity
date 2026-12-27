@@ -638,6 +638,36 @@ impl Session {
         }
     }
 
+    /// Moves the task to `group` (`None`: the inbox) at `index` among its pending ones, or
+    /// to the end. `true` if it moved.
+    pub fn move_task(&mut self, id: &TaskId, group: Option<GroupId>, index: Option<usize>) -> bool {
+        let before = self.tasks.iter().find(|task| task.id == *id).cloned();
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        match db.move_task(id, group, index) {
+            Ok(after) if Some(&after) == before.as_ref() => false,
+            Ok(_) => {
+                self.task_saved();
+                true
+            }
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
+        }
+    }
+
+    /// Moves the group under `parent` at `index` among its new siblings. `true` if it was
+    /// saved.
+    pub fn move_group(&mut self, id: GroupId, parent: Option<GroupId>, index: usize) -> bool {
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        let moved = db.move_group(id, parent, index);
+        self.group_changed(moved).is_ok()
+    }
+
     /// `true` if the task is gone from the list.
     pub fn delete_task(&mut self, id: &TaskId) -> bool {
         let Some(db) = &mut self.database else {

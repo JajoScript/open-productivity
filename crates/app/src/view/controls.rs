@@ -602,6 +602,10 @@ fn walk(
             "down" => &next,
             _ => return,
         };
+        // With a modifier it is another thing, for whoever is above.
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
         if let Some(target) = target {
             target.focus(window, cx);
         }
@@ -2048,6 +2052,63 @@ impl RenderOnce for GroupRow {
             .children(more.map(|more| div().flex_none().ml(px(LABEL_GAP)).child(more)))
             .when(row_focused, |this| {
                 this.child(focus_line(Line::Inside(paper)))
+            })
+    }
+}
+
+/// The field of the detail that says where a task is and opens the list to move it.
+#[derive(IntoElement)]
+pub struct PlaceField {
+    pub name: SharedString,
+    /// What a screen reader says: what the field is and what it has.
+    pub said: SharedString,
+    pub icon: Icon,
+    pub open: bool,
+    pub focus: FocusHandle,
+    pub on_press: OnPress,
+}
+
+impl RenderOnce for PlaceField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme::palette(cx);
+        let focused = focus_visible(&self.focus, window);
+        let ink = color(p.ink);
+        let on_press = self.on_press;
+        Pressable::new("detail-group")
+            .accessibility_label(self.said)
+            .aria_expanded(self.open)
+            .track_focus(&self.focus)
+            .map(|this| wire_press(this, on_press))
+            .relative()
+            .w_full()
+            .h(px(FIELD_HEIGHT))
+            .flex_none()
+            .justify_start()
+            .gap(px(CONTROL_GAP))
+            .px(px(ROW_PAD))
+            .border_1()
+            .border_color(ink)
+            .text_color(ink)
+            .text_size(px(TEXT))
+            .cursor_pointer()
+            .child(self.icon.size(px(ICON)).flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_left()
+                    .child(self.name),
+            )
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(ICON_SMALL))
+                    .flex_none(),
+            )
+            .when(focused, |this| {
+                this.child(focus_line(Line::Outside(ink, 1.)))
             })
     }
 }
