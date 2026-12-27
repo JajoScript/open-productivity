@@ -26,7 +26,7 @@ use super::AppView;
 use super::controls::{
     Chip, ChipLook, GroupRow, IconButton, MenuItem, NavItem, OnKey, OnPress, framed_field_focus,
 };
-use super::parts::{follow, label_text, title};
+use super::parts::{follow, label_text};
 use super::scale::*;
 use super::tasks::pending_in;
 use crate::state::{Section, TaskList};
@@ -556,7 +556,7 @@ impl AppView {
             .flex_none()
             .child(
                 Chip::new("lists", text::lists_button(l))
-                    .icon(IconName::ChevronDown)
+                    .icon(Icon::default().data(LINES_ICON))
                     .expanded(self.panel.overlay)
                     .focus(self.panel.button.clone())
                     .on_press(move |window, cx| {
@@ -1078,7 +1078,7 @@ impl AppView {
                 .bg(color(p.sheet))
                 .border_t_1()
                 .border_color(color(p.ink))
-                .child(title(TEXT).child(question))
+                .child(div().text_size(px(TEXT)).font_bold().child(question))
                 .child(
                     div()
                         .h_flex()

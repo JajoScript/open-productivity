@@ -1495,7 +1495,7 @@ pub struct Chip {
     label: SharedString,
     look: ChipLook,
     glyph: Option<Glyph>,
-    icon: Option<IconName>,
+    icon: Option<Icon>,
     focus: Option<FocusHandle>,
     expanded: Option<bool>,
     on_press: Option<OnPress>,
@@ -1525,8 +1525,8 @@ impl Chip {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 
@@ -1591,7 +1591,7 @@ impl RenderOnce for Chip {
                     .active(|style| style.bg(pressed))
             })
             .when_some(self.icon, |this, icon| {
-                this.child(Icon::new(icon).size(px(ICON_SMALL)))
+                this.child(icon.size(px(ICON_SMALL)))
             })
             .when_some(self.glyph, |this, glyph| this.child(glyph.draw(ink)))
             .child(self.label)
@@ -2030,7 +2030,8 @@ impl RenderOnce for GroupRow {
             .pl(px(
                 GROUP_INDENT + if self.nested { SUBGROUP_INDENT } else { 0. }
             ))
-            .pr(px(INLINE_GAP))
+            // Without the button, the number is under those of the lists.
+            .pr(px(if show_more { INLINE_GAP } else { ITEM_GAP }))
             .text_size(px(TEXT))
             .text_color(text)
             .map(|this| {
