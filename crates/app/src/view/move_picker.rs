@@ -15,7 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, Context, Entity, FocusHandle, MouseDownEvent, Pixels, Role, ScrollHandle,
-    SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    SharedString, Subscription, TestSupportExt as _, Window, div, px, relative,
 };
 
 use open_productivity_core::{GroupId, TaskId};
@@ -311,6 +311,7 @@ impl AppView {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_left()
+                        .line_height(relative(1.4))
                         .child(place.name),
                 )
         });

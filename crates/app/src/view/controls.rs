@@ -1254,7 +1254,14 @@ impl RenderOnce for NavItem {
             })
             .child(self.icon.size(px(ICON)).flex_none())
             .when(!collapsed, |this| {
-                this.child(div().min_w_0().overflow_hidden().child(self.label))
+                // Room for what hangs under the line, which the box would cut.
+                this.child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .line_height(relative(1.4))
+                        .child(self.label),
+                )
             })
             .when_some(count, |this, count| {
                 this.child(
@@ -1964,6 +1971,7 @@ impl RenderOnce for GroupRow {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_left()
+                    .line_height(relative(1.4))
                     .child(self.name),
             )
             .when_some(count, |this, count| {
@@ -2101,6 +2109,7 @@ impl RenderOnce for PlaceField {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_left()
+                    .line_height(relative(1.4))
                     .child(self.name),
             )
             .child(
