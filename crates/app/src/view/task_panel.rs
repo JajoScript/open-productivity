@@ -81,8 +81,8 @@ pub(super) struct PanelState {
     /// The group whose menu is open.
     pub menu: Option<GroupId>,
     menu_focus: FocusHandle,
-    /// New subgroup, rename and delete.
-    menu_items: [FocusHandle; 3],
+    /// New subgroup, rename, move into or out of a group, and delete.
+    menu_items: [FocusHandle; 4],
     /// Where the button of the open menu was drawn.
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Where the open menu was drawn: it may reach beyond the panel.
@@ -105,6 +105,13 @@ enum Target {
     /// A new group under `parent`.
     New(Option<GroupId>),
     Rename(GroupId),
+}
+
+/// Where a group can go without the pointer: into the one above it, or out of its parent.
+#[derive(Clone, Copy)]
+enum Nesting {
+    Into(GroupId),
+    OutOf(GroupId),
 }
 
 /// The row where the name of a group is written.
@@ -274,6 +281,15 @@ impl AppView {
             if matches!(key, "up" | "down") {
                 cx.stop_propagation();
                 self.move_group_by(id, key == "down", cx);
+            } else if matches!(key, "left" | "right") {
+                cx.stop_propagation();
+                let out = key == "left";
+                if self
+                    .nesting(id)
+                    .is_some_and(|to| matches!(to, Nesting::OutOf(_)) == out)
+                {
+                    self.renest(id, window, cx);
+                }
             }
             return;
         }
@@ -332,14 +348,62 @@ impl AppView {
         cx.notify();
     }
 
+    /// A subgroup can only go out, and a group without subgroups under the one above it.
+    fn nesting(&self, id: GroupId) -> Option<Nesting> {
+        if let Some(parent) = self.session.group(id)?.parent {
+            return Some(Nesting::OutOf(parent));
+        }
+        if !self.children(Some(id)).is_empty() {
+            return None;
+        }
+        let tops = self.children(None);
+        let at = tops.iter().position(|&other| other == id)?;
+        at.checked_sub(1).map(|above| Nesting::Into(tops[above]))
+    }
+
+    /// Into the group above, at its end, or out of its parent, right after it.
+    fn renest(&mut self, id: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(to), Some(group)) = (self.nesting(id), self.session.group(id).cloned()) else {
+            return;
+        };
+        let (parent, index) = match to {
+            Nesting::Into(above) => (Some(above), self.children(Some(above)).len()),
+            Nesting::OutOf(parent) => {
+                let tops = self.children(None);
+                let after = tops.iter().position(|&top| top == parent);
+                (None, after.map_or(tops.len(), |at| at + 1))
+            }
+        };
+        if self.session.move_group(id, parent, index) {
+            if let Some(parent) = parent {
+                self.session.set_expanded(parent, true);
+            }
+            self.announce_move(&group.name, index, self.children(parent).len());
+        }
+        self.focus_group(id, window, cx);
+        self.changed(cx);
+    }
+
+    /// The items the menu of a group has, by their place in `menu_items`.
+    fn menu_shown(&self, id: GroupId) -> Vec<usize> {
+        let nested = self
+            .session
+            .group(id)
+            .is_some_and(|group| group.parent.is_some());
+        [
+            (!nested).then_some(0),
+            Some(1),
+            self.nesting(id).map(|_| 2),
+            Some(3),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     fn open_menu(&mut self, id: GroupId, window: &mut Window, cx: &mut Context<Self>) {
         self.panel.menu = Some(id);
-        // A subgroup has no "New subgroup".
-        let first = usize::from(
-            self.session
-                .group(id)
-                .is_some_and(|group| group.parent.is_some()),
-        );
+        let first = self.menu_shown(id)[0];
         self.panel.menu_items[first].focus(window, cx);
         cx.notify();
     }
@@ -384,11 +448,11 @@ impl AppView {
             return;
         }
         let Some(id) = self.panel.menu else { return };
-        let nested = self
-            .session
-            .group(id)
-            .is_some_and(|group| group.parent.is_some());
-        let items = &self.panel.menu_items[usize::from(nested)..];
+        let items: Vec<&FocusHandle> = self
+            .menu_shown(id)
+            .into_iter()
+            .map(|at| &self.panel.menu_items[at])
+            .collect();
         let count = items.len();
         let at = items.iter().position(|item| item.is_focused(window));
         let next = match event.keystroke.key.as_str() {
@@ -1006,7 +1070,7 @@ impl AppView {
         let app = cx.weak_entity();
         let item =
             |name: &'static str,
-             label: &'static str,
+             label: SharedString,
              at: usize,
              icon: &'static [u8],
              act: fn(&mut AppView, GroupId, &mut Window, &mut Context<AppView>)| {
@@ -1022,6 +1086,27 @@ impl AppView {
                 .icon(Icon::default().data(icon))
             };
         let bounds = self.panel.menu_bounds.clone();
+        let nesting = self.nesting(id).map(|to| {
+            let (name, label, hint, icon) = match to {
+                Nesting::Into(above) => (
+                    "group-menu-into",
+                    text::move_into_group(l, &self.view_name(TaskList::Group(above))),
+                    "Alt+→",
+                    SUBGROUP_ICON,
+                ),
+                Nesting::OutOf(parent) => (
+                    "group-menu-out",
+                    text::move_out_of_group(l, &self.view_name(TaskList::Group(parent))),
+                    "Alt+←",
+                    GROUP_ICON,
+                ),
+            };
+            item(name, label.into(), 2, icon, |this, id, window, cx| {
+                this.panel.menu = None;
+                this.renest(id, window, cx);
+            })
+            .hint(hint)
+        });
         div()
             .id("group-menu")
             .test_support()
@@ -1054,7 +1139,7 @@ impl AppView {
             .children((!nested).then(|| {
                 item(
                     "group-menu-sub",
-                    text::new_subgroup(l),
+                    text::new_subgroup(l).into(),
                     0,
                     SUBGROUP_ICON,
                     |this, id, window, cx| this.start_edit(Target::New(Some(id)), window, cx),
@@ -1063,18 +1148,19 @@ impl AppView {
             .child(
                 item(
                     "group-menu-rename",
-                    text::rename(l),
+                    text::rename(l).into(),
                     1,
                     RENAME_ICON,
                     |this, id, window, cx| this.start_edit(Target::Rename(id), window, cx),
                 )
                 .hint("F2"),
             )
+            .children(nesting)
             .child(
                 item(
                     "group-menu-delete",
-                    text::delete_group(l),
-                    2,
+                    text::delete_group(l).into(),
+                    3,
                     TRASH_ICON,
                     |this, id, window, cx| this.ask_delete_group(id, window, cx),
                 )

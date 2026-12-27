@@ -346,6 +346,8 @@ fn groups_are_made_and_renamed_in_the_panel(cx: &mut TestAppContext) {
         assert!(!app.present("group-menu-sub"));
         assert!(has_focus(&mut app, "group-menu-rename"));
         key(&mut app, "down");
+        assert!(has_focus(&mut app, "group-menu-out"));
+        key(&mut app, "down");
         assert!(has_focus(&mut app, "group-menu-delete"));
         key(&mut app, "down");
         assert!(has_focus(&mut app, "group-menu-rename"));
@@ -758,4 +760,183 @@ fn the_menu_of_a_group_works_with_the_pointer_over_the_panel(cx: &mut TestAppCon
         assert!(!app.present("group-menu"));
         assert!(!app.present("task-panel"));
     }
+}
+
+fn tree(app: &mut Started) -> Vec<String> {
+    app.view.read_with(app.cx, |v, _| {
+        v.session
+            .groups()
+            .iter()
+            .map(|group| v.group_path(group.id))
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn alt_and_the_side_arrows_nest_a_group_and_take_it_out(cx: &mut TestAppContext) {
+    for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, locale, BIG);
+        let before = tree(&mut app);
+        let home = group_row(&mut app, "Hogar");
+        let university = group_row(&mut app, "Universidad");
+        // The first one, which also has subgroups, goes nowhere; nor does a top one out.
+        tab_to(&mut app, home.clone());
+        key(&mut app, "alt-right");
+        key(&mut app, "alt-left");
+        assert_eq!(tree(&mut app), before);
+
+        tab_to(&mut app, university.clone());
+        key(&mut app, "alt-right");
+        assert_eq!(
+            tree(&mut app),
+            [
+                "Hogar",
+                "Hogar › Cocina",
+                "Hogar › Oficina",
+                "Hogar › Universidad"
+            ]
+        );
+        // The parent opens and the focus goes with the group.
+        assert!(has_focus(&mut app, university.clone()));
+        assert_eq!(
+            announced(&mut app),
+            text::moved_to(language, "Universidad", 3, 3)
+        );
+        // There is no third level.
+        key(&mut app, "alt-right");
+        assert_eq!(tree(&mut app).len(), 4);
+        assert_eq!(tree(&mut app)[3], "Hogar › Universidad");
+
+        // Out from the middle: right after its parent.
+        let kitchen = group_row(&mut app, "Cocina");
+        tab_to(&mut app, kitchen.clone());
+        key(&mut app, "alt-left");
+        assert_eq!(
+            tree(&mut app),
+            ["Hogar", "Cocina", "Hogar › Oficina", "Hogar › Universidad"]
+        );
+        assert!(has_focus(&mut app, kitchen));
+        assert_eq!(
+            announced(&mut app),
+            text::moved_to(language, "Cocina", 2, 2)
+        );
+
+        // The first one without subgroups stays; a later one with them too.
+        let kitchen = group_row(&mut app, "Cocina");
+        key(&mut app, "alt-up");
+        key(&mut app, "alt-right");
+        assert_eq!(tree(&mut app)[0], "Cocina");
+        tab_to(&mut app, home);
+        key(&mut app, "alt-right");
+        assert_eq!(tree(&mut app)[1], "Hogar");
+        assert!(app.present(kitchen));
+    }
+}
+
+#[gpui_kit::test]
+fn a_group_is_not_nested_beside_one_of_its_name_with_the_keyboard(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    {
+        let mut session = Session::start(dirs(&tmp), None);
+        session.open(&tmp.path().join("ws").join("Mine"));
+        let home = session.groups()[0].id;
+        session.add_group("Universidad", Some(home)).unwrap();
+    }
+    let mut app = open(cx, &tmp, "es", BIG);
+    let before = tree(&mut app);
+    let top = app.view.read_with(app.cx, |v, _| {
+        let found = v
+            .session
+            .groups()
+            .iter()
+            .find(|group| group.name == "Universidad" && group.parent.is_none());
+        group_row_id(found.unwrap().id)
+    });
+    tab_to(&mut app, top.clone());
+    key(&mut app, "alt-right");
+    assert_eq!(tree(&mut app), before);
+    assert!(app.present("notice"));
+    assert!(has_focus(&mut app, top));
+}
+
+#[gpui_kit::test]
+fn the_menu_nests_a_group_and_takes_it_out_only_where_it_can(cx: &mut TestAppContext) {
+    for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, locale, SMALL);
+        // With subgroups and first: neither.
+        menu_over(&mut app, "Hogar");
+        assert!(!app.present("group-menu-into"));
+        assert!(!app.present("group-menu-out"));
+        key(&mut app, "escape");
+
+        menu_over(&mut app, "Universidad");
+        assert!(!app.present("group-menu-out"));
+        assert_eq!(
+            app.label("group-menu-into"),
+            format!("{}, Alt+→", text::move_into_group(language, "Hogar"))
+        );
+        app.cx.update(|window, _| {
+            let top = |id: &'static str| window.find(id).bounds().top();
+            assert!(top("group-menu-rename") < top("group-menu-into"));
+            assert!(top("group-menu-into") < top("group-menu-delete"));
+            let view = window.viewport_size();
+            let menu = window.find("group-menu").bounds();
+            assert!(menu.right() <= view.width && menu.bottom() <= view.height);
+        });
+        // New subgroup, Rename and then it.
+        key(&mut app, "down");
+        key(&mut app, "down");
+        assert!(has_focus(&mut app, "group-menu-into"));
+        key(&mut app, "enter");
+        assert_eq!(tree(&mut app)[3], "Hogar › Universidad");
+        let university = group_row(&mut app, "Universidad");
+        assert!(has_focus(&mut app, university));
+        assert!(app.present("task-panel"));
+
+        menu_over(&mut app, "Universidad");
+        assert!(!app.present("group-menu-into"));
+        assert_eq!(
+            app.label("group-menu-out"),
+            format!("{}, Alt+←", text::move_out_of_group(language, "Hogar"))
+        );
+        click(&mut app, "group-menu-out");
+        app.frame();
+        assert_eq!(tree(&mut app)[1], "Universidad");
+        assert!(app.present("task-panel"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_name_is_cut_in_the_menu_and_said_whole(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let long = "Un nombre de grupo larguísimo que no cabe de ninguna manera en el menú";
+    {
+        let mut session = Session::start(dirs(&tmp), None);
+        session.open(&tmp.path().join("ws").join("Mine"));
+        let home = session.groups()[0].id;
+        session.rename_group(home, long).unwrap();
+    }
+    let mut app = open(cx, &tmp, "es", BIG);
+    let university = group_row(&mut app, "Universidad");
+    tab_to(&mut app, university);
+    key(&mut app, "shift-f10");
+    assert_eq!(
+        app.label("group-menu-into"),
+        format!("{}, Alt+→", text::move_into_group(Language::Es, long))
+    );
+    app.cx.update(|window, _| {
+        let menu = window.find("group-menu").bounds();
+        let item = window.find("group-menu-into").bounds();
+        assert!(item.right() <= menu.right(), "{item:?} {menu:?}");
+        assert_eq!(
+            item.size.height,
+            window.find("group-menu-rename").bounds().size.height
+        );
+    });
 }

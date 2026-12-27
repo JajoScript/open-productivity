@@ -69,7 +69,7 @@ pub const MARGIN_NARROW: f32 = 16.;
 pub const NAV_WIDTH: f32 = 184.;
 pub const NAV_COLLAPSED: f32 = 50.;
 /// A menu of the actions on a group.
-pub const GROUP_MENU_WIDTH: f32 = 210.;
+pub const GROUP_MENU_WIDTH: f32 = 250.;
 /// The button that shows the subgroups, and the small ones of a group.
 pub const CHEVRON_WIDTH: f32 = 16.;
 pub const SMALL_BUTTON: f32 = 24.;

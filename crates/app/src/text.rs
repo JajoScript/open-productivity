@@ -39,6 +39,20 @@ pub fn rename(l: Language) -> &'static str {
     pick(l, "Renombrar", "Rename")
 }
 
+pub fn move_into_group(l: Language, name: &str) -> String {
+    match l {
+        Language::Es => format!("Mover dentro de {name}"),
+        Language::En => format!("Move into {name}"),
+    }
+}
+
+pub fn move_out_of_group(l: Language, name: &str) -> String {
+    match l {
+        Language::Es => format!("Sacar de {name}"),
+        Language::En => format!("Move out of {name}"),
+    }
+}
+
 pub fn delete_group(l: Language) -> &'static str {
     pick(l, "Eliminar grupo…", "Delete group…")
 }

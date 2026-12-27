@@ -1417,7 +1417,16 @@ impl RenderOnce for MenuItem {
             .when_some(self.icon, |this, icon| {
                 this.child(icon.size(px(ICON)).flex_none())
             })
-            .child(self.label)
+            // A long one is cut; the screen reader has it whole.
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .line_height(relative(1.4))
+                    .child(self.label),
+            )
             .when_some(self.hint, |this, hint| {
                 this.child(
                     div()
