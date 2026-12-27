@@ -375,6 +375,7 @@ impl Database {
             let mut inbox = task::in_group(tx, None)?;
             for gone in std::iter::once(id).chain(children(&groups, Some(id))) {
                 inbox.extend(task::in_group(tx, Some(gone))?);
+                task::release_deleted(tx, gone)?;
                 group::mark_deleted(tx, gone)?;
             }
             task::place(tx, &inbox, None)?;

@@ -256,6 +256,16 @@ pub(crate) struct Placed {
     pub pending: bool,
 }
 
+/// Takes the deleted tasks out of `group`, so that none points at a group that is gone.
+/// Nothing else of them changes.
+pub(crate) fn release_deleted(tx: &Transaction, group: GroupId) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET group_id = NULL WHERE group_id = ?1 AND deleted_at IS NOT NULL",
+        [group.to_string()],
+    )?;
+    Ok(())
+}
+
 /// The tasks of a group (or the inbox) that are not deleted, completed ones included, in
 /// manual order.
 pub(crate) fn in_group(conn: &Connection, group: Option<GroupId>) -> rusqlite::Result<Vec<Placed>> {

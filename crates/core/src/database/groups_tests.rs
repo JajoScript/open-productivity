@@ -324,6 +324,40 @@ fn deleting_a_group_sends_its_tasks_to_the_inbox_in_order() {
 }
 
 #[test]
+fn deleting_a_group_leaves_no_deleted_task_pointing_at_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let home = add_group(&mut a, "Home", None);
+    let kitchen = add_group(&mut a, "Kitchen", Some(home));
+    for group in [home, kitchen] {
+        let gone = add(&mut a, "gone", Some(group));
+        a.db.delete_task(&gone).unwrap();
+    }
+    add(&mut a, "kept", None);
+    let rows = |a: &Pc| -> Vec<(Option<String>, i64, i64)> {
+        let mut stmt =
+            a.db.conn
+                .prepare("SELECT group_id, position, updated_at FROM task ORDER BY id")
+                .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = rows(&a);
+    let counted = changes(&a);
+    a.db.delete_group(home).unwrap();
+    assert_eq!(changes(&a), counted + 1);
+    let after = rows(&a);
+    assert!(after.iter().all(|(group, ..)| group.is_none()), "{after:?}");
+    // Nothing else of them moves, nor of the one that was in the inbox.
+    let rest = |rows: &[(Option<String>, i64, i64)]| -> Vec<(i64, i64)> {
+        rows.iter().map(|&(_, at, when)| (at, when)).collect()
+    };
+    assert_eq!(rest(&after), rest(&before));
+}
+
+#[test]
 fn groups_order_and_moves_travel_to_another_computer() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut a, mut b) = synced_pair(tmp.path());
