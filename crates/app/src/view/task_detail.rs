@@ -4,6 +4,9 @@
 //! button to save: the toggles save as they are pressed, the date and the time when they are
 //! confirmed, and the title and the note when their field is left.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::{
     IconName, StyledExt as _,
     input::{IndentInline, InputEvent, OutdentInline, Textarea, TextareaState},
@@ -11,8 +14,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, Role,
-    ScrollHandle, Stateful, Subscription, TestSupportExt as _, Window, div, px, relative,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, Pixels, Role,
+    ScrollHandle, Stateful, Subscription, TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
 use open_productivity_core::dates::{Date, Time};
@@ -44,6 +47,9 @@ pub(super) struct TaskDetail {
     confirming: bool,
     delete: FocusHandle,
     cancel: FocusHandle,
+    /// The widths the title and the note were last drawn at.
+    title_width: Rc<Cell<Pixels>>,
+    note_width: Rc<Cell<Pixels>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -150,6 +156,8 @@ impl AppView {
             confirming: false,
             delete: cx.focus_handle().tab_stop(true),
             cancel: cx.focus_handle().tab_stop(true),
+            title_width: Rc::default(),
+            note_width: Rc::default(),
             _subscriptions: [titled, noted],
         }
     }
@@ -430,6 +438,8 @@ impl AppView {
                 text_box("detail-title", title_focused, false, p)
                     .test_support()
                     .flex_1()
+                    .relative()
+                    .child(redraw_on_new_width(detail.title_width.clone()))
                     .child(
                         Textarea::new(&detail.title)
                             .aria_label(text::title_label(l))
@@ -492,6 +502,8 @@ impl AppView {
                 p,
                 text_box("detail-note", note_focused, true, p)
                     .test_support()
+                    .relative()
+                    .child(redraw_on_new_width(detail.note_width.clone()))
                     .capture_action(|_: &IndentInline, window, cx| {
                         // Tab leaves the note instead of indenting it.
                         cx.stop_propagation();
@@ -651,6 +663,23 @@ fn text_box(id: &'static str, focused: bool, framed: bool, p: Palette) -> Statef
             this.p(px(2.))
         }
     })
+}
+
+/// Asks for one more frame when the box around a text of several lines has a new width, also
+/// the first one. The library counts the lines that fit while it paints, after the height is
+/// already set, and what it asks to redraw from there is dropped: without this the text stays
+/// at the height of the frame before, with lines cut off, until something else redraws.
+fn redraw_on_new_width(drawn: Rc<Cell<Pixels>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            if drawn.replace(bounds.size.width) != bounds.size.width {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 fn labelled(label: &'static str, p: Palette, field: AnyElement) -> Div {

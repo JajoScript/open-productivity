@@ -12,6 +12,7 @@ use super::tasks::{add_all, click, has_focus, key, mark, on_tasks, row, titles, 
 use super::*;
 use crate::state::Section;
 use crate::testing::{machine, open_on};
+use crate::view::scale::TEXT_DETAIL_TITLE;
 
 /// Past the width where the detail sits beside the list.
 const WIDE: (f32, f32) = (1200., 900.);
@@ -558,4 +559,57 @@ fn a_completed_task_is_not_told_as_late(cx: &mut TestAppContext) {
         let said = app.label(uno);
         assert!(said.ends_with("2026-12-01"), "{said}");
     }
+}
+
+/// Draws only what the application asks to draw, as the window does while nothing happens.
+/// `frame` would draw once more and hide a height that is a frame behind.
+fn settle(app: &mut Started) {
+    app.cx.run_until_parked();
+    while app.cx.update(|window, cx| window.simulate_next_frame(cx)) > 0 {
+        app.cx.run_until_parked();
+    }
+}
+
+fn title_height(app: &mut Started) -> f32 {
+    app.cx
+        .update(|window, _| f32::from(window.find("detail-title").bounds().size.height))
+}
+
+#[gpui_kit::test]
+fn the_title_shows_all_its_lines_whatever_changes_its_width(cx: &mut TestAppContext) {
+    // Two lines beside the list, one where the detail takes the whole window.
+    const TWO: &str = "Comprar tierra para el limonero";
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", WIDE);
+    add_all(&mut app, &["Uno", TWO]);
+    let (uno, two) = (row(&mut app, "Uno"), row(&mut app, TWO));
+    let line = TEXT_DETAIL_TITLE * 1.3;
+
+    app.click(uno.clone());
+    settle(&mut app);
+    let one_line = title_height(&mut app);
+
+    // Another task takes the detail, and then it is opened from closed.
+    app.click(two.clone());
+    settle(&mut app);
+    let two_lines = title_height(&mut app);
+    assert!(two_lines >= one_line + line - 1., "{two_lines} {one_line}");
+    app.press("escape");
+    settle(&mut app);
+    // Opened with nothing else that would draw again, such as the pointer over the row.
+    let id = task(&mut app, TWO).id;
+    app.cx.update(|window, cx| {
+        app.view
+            .update(cx, |view, cx| view.open_detail(id, window, cx))
+    });
+    settle(&mut app);
+    assert_eq!(title_height(&mut app), two_lines, "opened");
+
+    // In place of the list the box is wider, and beside it narrow again.
+    app.cx.simulate_resize(window_size(NARROW.0, NARROW.1));
+    settle(&mut app);
+    assert_eq!(title_height(&mut app), one_line, "wider");
+    app.cx.simulate_resize(window_size(WIDE.0, WIDE.1));
+    settle(&mut app);
+    assert_eq!(title_height(&mut app), two_lines, "narrower");
 }
