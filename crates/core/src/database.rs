@@ -12,8 +12,9 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
+use crate::dates::Date;
 use crate::device::Device;
-use crate::task::{self, Task, TaskChange, TaskError, TaskId};
+use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
 use crate::workspace::Workspace;
 
 mod arrival;
@@ -268,6 +269,34 @@ impl Database {
                 task::write_detail(tx, &new)?;
             }
             saved = Some(new);
+            Ok(differs)
+        })?;
+        saved.ok_or(TaskError::NotFound)
+    }
+
+    /// Moves the due date of these tasks to `date`, keeping each one's time, and returns them
+    /// as they are now. One change for all; the same date is not a change.
+    pub fn reschedule(&mut self, ids: &[TaskId], date: Date) -> Result<Vec<Task>, TaskError> {
+        let mut saved = None;
+        self.apply(|tx| {
+            let mut tasks = Vec::with_capacity(ids.len());
+            for id in ids {
+                match task::find(tx, id)? {
+                    Some(current) => tasks.push(current),
+                    None => return Ok(false),
+                }
+            }
+            let mut differs = false;
+            for current in &mut tasks {
+                let time = current.due.and_then(|due| due.time);
+                let new = task::changed(current, TaskChange::Due(Some(Due { date, time })));
+                if new != *current {
+                    task::write_detail(tx, &new)?;
+                    *current = new;
+                    differs = true;
+                }
+            }
+            saved = Some(tasks);
             Ok(differs)
         })?;
         saved.ok_or(TaskError::NotFound)

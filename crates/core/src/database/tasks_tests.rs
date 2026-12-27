@@ -520,3 +520,79 @@ fn a_date_or_time_that_cannot_be_read_is_left_out_and_the_list_is_read() {
             .unwrap();
     assert_eq!(kept, "x");
 }
+
+#[test]
+fn rescheduling_keeps_each_time_and_counts_one_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let mut ids = Vec::new();
+    for (title, before) in [
+        ("timed", Some(due(9, Some((21, 30))))),
+        ("untimed", Some(due(8, None))),
+        ("already there", Some(due(12, Some((7, 0))))),
+        ("no date", None),
+    ] {
+        let id = a.db.add_task(title).unwrap().id;
+        a.db.update_task(&id, TaskChange::Due(before)).unwrap();
+        ids.push(id);
+    }
+    let date = due(12, None).date;
+    let before = changes(&a);
+
+    let saved = a.db.reschedule(&ids, date).unwrap();
+    assert_eq!(a.db.tasks().unwrap(), saved);
+    let dues: Vec<_> = saved.iter().map(|t| t.due).collect();
+    assert_eq!(
+        dues,
+        [
+            Some(due(12, Some((21, 30)))),
+            Some(due(12, None)),
+            Some(due(12, Some((7, 0)))),
+            Some(due(12, None)),
+        ]
+    );
+    assert_eq!(changes(&a), before + 1);
+
+    let state = a.db.state().unwrap();
+    assert_eq!(a.db.reschedule(&ids, date).unwrap(), saved);
+    assert!(a.db.reschedule(&[], date).unwrap().is_empty());
+    assert_eq!(a.db.state().unwrap(), state);
+}
+
+#[test]
+fn rescheduling_a_missing_or_deleted_task_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let kept = a.db.add_task("kept").unwrap().id;
+    let deleted = a.db.add_task("deleted").unwrap().id;
+    a.db.delete_task(&deleted).unwrap();
+    let mut b = Pc::new(tmp.path(), "B", &tmp.path().join("other"));
+    let unknown = b.db.add_task("elsewhere").unwrap().id;
+    let tasks = a.db.tasks().unwrap();
+    let state = a.db.state().unwrap();
+
+    for missing in [deleted, unknown] {
+        assert!(matches!(
+            a.db.reschedule(&[kept, missing], due(12, None).date),
+            Err(TaskError::NotFound)
+        ));
+    }
+    assert_eq!(a.db.tasks().unwrap(), tasks);
+    assert_eq!(a.db.state().unwrap(), state);
+}
+
+#[test]
+fn rescheduled_tasks_travel_to_another_computer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = synced_pair(tmp.path());
+    let id = a.db.add_task("one").unwrap().id;
+    let timed = TaskChange::Due(Some(due(9, Some((21, 30)))));
+    a.db.update_task(&id, timed).unwrap();
+    a.publish();
+    b.sync_from();
+
+    a.db.reschedule(&[id], due(12, None).date).unwrap();
+    a.publish();
+    b.sync_from();
+    assert_eq!(b.db.tasks().unwrap()[0].due, Some(due(12, Some((21, 30)))));
+}
