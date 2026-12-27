@@ -6,7 +6,7 @@ CREATE TABLE task_group (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   deleted_at INTEGER
-);
+) STRICT;
 ALTER TABLE task ADD COLUMN group_id TEXT REFERENCES task_group(id);  -- NULL: Entrada
 ALTER TABLE task ADD COLUMN position INTEGER NOT NULL DEFAULT 0;      -- within its group or Entrada
 
