@@ -73,6 +73,9 @@ pub struct Preferences {
     pub theme: ThemePreference,
     pub sidebar_collapsed: bool,
     pub motion: MotionPreference,
+    /// The ids of the groups whose subgroups are shown. They are unique, so those of every
+    /// workspace share the list.
+    pub expanded_groups: Vec<String>,
     // Keys written by a newer version are kept so saving does not erase them.
     unknown: Map<String, Value>,
 }
@@ -93,6 +96,23 @@ fn read_recent(value: Option<Value>) -> Vec<RecentWorkspace> {
         }
     }
     list.truncate(MAX_RECENT_WORKSPACES);
+    list
+}
+
+/// The ids that can be read, without repeating them.
+fn read_expanded(value: Option<Value>) -> Vec<String> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    let mut list: Vec<String> = Vec::new();
+    for item in items {
+        if let Value::String(id) = item
+            && uuid::Uuid::parse_str(&id).is_ok()
+            && !list.contains(&id)
+        {
+            list.push(id);
+        }
+    }
     list
 }
 
@@ -144,6 +164,7 @@ impl Preferences {
             theme: take(&mut map, "theme").unwrap_or_default(),
             sidebar_collapsed: take(&mut map, "sidebar_collapsed").unwrap_or_default(),
             motion: take(&mut map, "motion").unwrap_or_default(),
+            expanded_groups: read_expanded(map.remove("expanded_groups")),
             unknown: map,
         }
     }
@@ -166,6 +187,10 @@ impl Preferences {
         put("theme", serde_json::to_value(self.theme)?);
         put("sidebar_collapsed", Value::Bool(self.sidebar_collapsed));
         put("motion", serde_json::to_value(self.motion)?);
+        put(
+            "expanded_groups",
+            serde_json::to_value(&self.expanded_groups)?,
+        );
         let json = serde_json::to_vec_pretty(&map)?;
         write_atomic(&config_dir.join(FILE_NAME), &json)
     }
@@ -484,5 +509,44 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, [FILE_NAME]);
+    }
+
+    const ID: &str = "0193e0a0-0000-7000-8000-000000000001";
+    const OTHER_ID: &str = "0193e0a0-0000-7000-8000-000000000002";
+
+    #[test]
+    fn the_expanded_groups_go_and_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = Preferences {
+            expanded_groups: vec![ID.into(), OTHER_ID.into()],
+            ..Default::default()
+        };
+        prefs.save(dir.path()).unwrap();
+        assert_eq!(Preferences::load(dir.path()), prefs);
+    }
+
+    #[test]
+    fn a_file_from_before_the_groups_has_none_expanded() {
+        let prefs = load_str(r#"{"last_workspace": "/a", "theme": "dark"}"#);
+        assert!(prefs.expanded_groups.is_empty());
+        assert_eq!(prefs.theme, ThemePreference::Dark);
+    }
+
+    #[test]
+    fn a_damaged_expanded_group_is_dropped_and_the_rest_is_kept() {
+        let prefs = load_str(&format!(
+            r#"{{"theme": "dark", "future": 1,
+                "expanded_groups": ["{ID}", 7, "nonsense", null, "{ID}", "{OTHER_ID}"]}}"#
+        ));
+        assert_eq!(prefs.expanded_groups, [ID, OTHER_ID]);
+        assert_eq!(prefs.theme, ThemePreference::Dark);
+        assert_eq!(prefs.unknown["future"], 1);
+        for bad in [r#""x""#, "4", "null", "{}"] {
+            let prefs = load_str(&format!(
+                r#"{{"theme": "light", "expanded_groups": {bad}}}"#
+            ));
+            assert!(prefs.expanded_groups.is_empty(), "{bad}");
+            assert_eq!(prefs.theme, ThemePreference::Light, "{bad}");
+        }
     }
 }
