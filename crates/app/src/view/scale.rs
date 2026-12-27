@@ -79,6 +79,8 @@ pub const SUBGROUP_INDENT: f32 = 16.;
 /// The list of where a task can be moved, and the most its options take before they scroll.
 pub const PICKER_WIDTH: f32 = 320.;
 pub const PICKER_LIST_HEIGHT: f32 = 200.;
+/// The copy of a row that follows the pointer while it is dragged.
+pub const DRAG_COPY_WIDTH: f32 = 240.;
 /// A menu of dates, wide enough for a day and its date.
 pub const MENU_WIDTH: f32 = 220.;
 /// The panel of the tasks beside their list, and over it where there is no room for both.

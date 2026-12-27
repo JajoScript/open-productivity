@@ -5,6 +5,8 @@ mod cell_field;
 mod conflict;
 mod controls;
 mod date_picker;
+mod drag;
+mod drop_target;
 mod home;
 mod layout;
 mod move_picker;
@@ -33,9 +35,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, App, Context, ElementId, Entity, FocusHandle, KeyBinding, PathPromptOptions, Pixels,
-    Point, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window,
-    WindowAppearance, actions, div, px,
+    Action, App, Context, ElementId, Entity, FocusHandle, KeyBinding, KeyDownEvent,
+    PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, StyleRefinement, Subscription,
+    Task, Window, WindowAppearance, actions, div, px,
 };
 
 use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
@@ -126,6 +128,9 @@ pub struct AppView {
     reschedule: Entity<reschedule::Reschedule>,
     panel: task_panel::PanelState,
     picker: move_picker::PickerState,
+    /// What is being dragged, and what was measured of the screen to drop it.
+    drag: Option<drag::DragState>,
+    marks: drag::Marks,
     /// What a screen reader is told of the last thing that was moved.
     announcement: SharedString,
     /// The task whose detail is shown.
@@ -349,6 +354,8 @@ impl AppView {
             reschedule,
             panel,
             picker,
+            drag: None,
+            marks: drag::Marks::default(),
             announcement: SharedString::default(),
             detail: None,
             work,
@@ -908,6 +915,11 @@ impl Render for AppView {
         if !matches!(self.session.section, Section::Tasks(_)) {
             self.reset_panel();
         }
+        // A drag that ended without a drop, as one let go outside the window.
+        if !cx.has_active_drag() {
+            self.drag = None;
+        }
+        self.marks.clear();
         self.sync_detail(window, cx);
         self.follow_rows(window, cx);
         let l = self.session.language();
@@ -1033,7 +1045,15 @@ impl Render for AppView {
         let radii = window_corner_radii(window, cx);
         div()
             .size_full()
+            .relative()
             .v_flex()
+            // Before anything else takes the key: Esc only cancels the drag.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && this.drag.is_some() {
+                    cx.stop_propagation();
+                    this.cancel_drag(window, cx);
+                }
+            }))
             .overflow_hidden()
             .rounded_tl(radii.top_left)
             .rounded_tr(radii.top_right)
@@ -1050,6 +1070,8 @@ impl Render for AppView {
                     .size_0()
                     .overflow_hidden(),
             )
+            .children(self.drag_line(cx))
+            .child(self.drag_layer(cx))
     }
 }
 

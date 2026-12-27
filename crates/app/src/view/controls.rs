@@ -16,10 +16,11 @@ use gpui_kit::component::{Icon, IconName, StyledExt as _, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AccessibleAction, Anchor, AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle,
-    FontWeight, Hsla, KeyDownEvent, KeyboardButton, PathBuilder, Pixels, Role, SharedString,
-    Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
+    FontWeight, Hsla, KeyDownEvent, KeyboardButton, MouseButton, PathBuilder, Pixels, Role,
+    SharedString, Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
 };
 
+use super::drag::DragSource;
 use super::parts::{label_text, title};
 use super::scale::*;
 use crate::fonts;
@@ -638,6 +639,9 @@ pub struct TaskRow {
     box_id: ElementId,
     detail: RowDetail,
     open: bool,
+    drag: Option<DragSource>,
+    /// It is the one being dragged: it stays in its place, dimmed.
+    dragged: bool,
 }
 
 impl TaskRow {
@@ -664,6 +668,8 @@ impl TaskRow {
             box_id: box_id.into(),
             detail: RowDetail::default(),
             open: false,
+            drag: None,
+            dragged: false,
         }
     }
 
@@ -675,6 +681,12 @@ impl TaskRow {
     /// Whether the detail of this task is the one shown.
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    pub fn drag(mut self, source: Option<DragSource>, dragged: bool) -> Self {
+        self.drag = source;
+        self.dragged = dragged;
         self
     }
 
@@ -702,7 +714,8 @@ impl RenderOnce for TaskRow {
         let focused = on_box || focus_visible(&self.focus.body, window);
         // Kept here and not left to a hover style: the box and the title change color too.
         let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
-        let inverted = self.open || focused || *hovered.read(cx);
+        let dragged = self.dragged;
+        let inverted = !dragged && (self.open || focused || *hovered.read(cx));
         let paper = color(p.paper);
         let quiet = if theme::is_dark(cx) {
             p.rule
@@ -711,6 +724,8 @@ impl RenderOnce for TaskRow {
         };
         let (ink, soft) = if inverted {
             (paper, color(quiet))
+        } else if dragged {
+            (color(p.past), color(p.past))
         } else {
             (color(p.ink), color(p.ink_soft))
         };
@@ -751,7 +766,11 @@ impl RenderOnce for TaskRow {
             });
         let place = detail.place;
         let due = detail.due.map(|(said, past)| {
-            let tint = if past && !inverted { error } else { soft };
+            let tint = if past && !inverted && !dragged {
+                error
+            } else {
+                soft
+            };
             div()
                 .h_flex()
                 .items_center()
@@ -807,10 +826,15 @@ impl RenderOnce for TaskRow {
             .on_key_down(walk(previous_box, next_box))
             .flex_none()
             .size(px(CHECK_TARGET))
+            .child(mark);
+        // The one place of the row that does not drag it.
+        let check = div()
+            .flex_none()
             // The box it draws sits at the padding of the row, on the first line.
             .ml(px(ROW_PAD - (CHECK_TARGET - CHECK_ROW) / 2.))
             .mt(px(ROW_PAD + (TEXT * 1.4 - CHECK_TARGET) / 2.))
-            .child(mark);
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(check);
 
         let body = Pressable::new(self.id.clone())
             .accessibility_label(self.title)
@@ -909,7 +933,13 @@ impl RenderOnce for TaskRow {
             .when(inverted, |this| this.bg(fill))
             .child(check)
             .child(body)
-            .when(focused, |this| this.child(focus_line(Line::Inside(paper))))
+            .when(focused && !dragged, |this| {
+                this.child(focus_line(Line::Inside(paper)))
+            })
+            .map(|this| match self.drag {
+                Some(source) => source.wire(this),
+                None => this,
+            })
     }
 }
 
@@ -1156,6 +1186,8 @@ pub struct NavItem {
     name: Option<SharedString>,
     focus: Option<FocusHandle>,
     on_press: Option<OnPress>,
+    /// A drop now would go into it.
+    target: bool,
 }
 
 impl NavItem {
@@ -1176,7 +1208,13 @@ impl NavItem {
             name: None,
             focus: None,
             on_press: None,
+            target: false,
         }
+    }
+
+    pub fn target(mut self, target: bool) -> Self {
+        self.target = target;
+        self
     }
 
     /// A handle of the caller's, to put the focus on it.
@@ -1211,7 +1249,10 @@ impl RenderOnce for NavItem {
         let focused = focus_visible(&handle, window);
         let (ink, paper) = (color(p.ink), color(p.paper));
         let hover = color(p.rule_faint);
-        let active = self.active;
+        // As the destination of a drop it is inverted, and the one on screen, which already
+        // is, takes a line inside.
+        let active = self.active || self.target;
+        let marked = self.active && self.target;
         let collapsed = self.collapsed;
         let on_press = self.on_press;
         let name = self.name.unwrap_or_else(|| self.label.clone());
@@ -1229,7 +1270,7 @@ impl RenderOnce for NavItem {
         Pressable::new(self.id)
             .accessibility_label(name)
             .role(Role::TreeItem)
-            .aria_selected(active)
+            .aria_selected(self.active)
             .track_focus(&handle)
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
@@ -1278,7 +1319,7 @@ impl RenderOnce for NavItem {
             .when(collapsed, |this| {
                 this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
-            .when(focused, |this| {
+            .when(focused || marked, |this| {
                 this.child(focus_line(Line::Inside(if active { paper } else { ink })))
             })
     }
@@ -1898,6 +1939,11 @@ pub struct GroupRow {
     /// Where the button of the menu was drawn: pressing it is not pressing outside.
     pub more_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub menu: Option<AnyElement>,
+    pub drag: DragSource,
+    /// It is the one being dragged: it stays in its place, dimmed.
+    pub dragged: bool,
+    /// A drop now would go into it.
+    pub target: bool,
 }
 
 impl RenderOnce for GroupRow {
@@ -1907,19 +1953,30 @@ impl RenderOnce for GroupRow {
         let (more_id, more_name, more_focus, on_more) = self.more;
         let focused = focus_visible(&self.focus, window) || focus_visible(&more_focus, window);
         let held = self.focus.is_focused(window) || more_focus.is_focused(window);
-        let inverted = self.active || focused || self.menu_open;
-        let over = *hovered.read(cx);
+        let (dragged, target) = (self.dragged, self.target);
+        let inverted = !dragged && (self.active || focused || self.menu_open || target);
+        let over = !dragged && *hovered.read(cx);
         let (ink, paper) = (color(p.ink), color(p.paper));
         let hover = color(p.rule_faint);
-        let soft = if !inverted {
+        let soft = if dragged {
+            p.past
+        } else if !inverted {
             p.ink_soft
         } else if theme::is_dark(cx) {
             p.rule
         } else {
             p.rule_faint
         };
-        let text = if inverted { paper } else { ink };
-        let show_more = self.active || over || held || self.menu_open;
+        let text = if inverted {
+            paper
+        } else if dragged {
+            color(p.past)
+        } else {
+            ink
+        };
+        // Already inverted as the one on screen, the destination takes a line inside.
+        let marked = target && self.active;
+        let show_more = !dragged && (self.active || over || held || self.menu_open);
 
         let chevron = self.expanded.map(|expanded| {
             let (id, name) = self.chevron;
@@ -2020,7 +2077,10 @@ impl RenderOnce for GroupRow {
                 .when_some(self.menu, |this, menu| this.content(menu))
         });
 
-        let row_focused = focus_visible(&self.focus, window);
+        let row_focused = !dragged && focus_visible(&self.focus, window);
+        // Neither the arrow nor the menu drag the row.
+        let stays =
+            |this: Div| this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         div()
             .id((self.id, "row"))
             .on_hover(move |over, _, cx| {
@@ -2055,13 +2115,16 @@ impl RenderOnce for GroupRow {
                     .flex_none()
                     .w(px(CHEVRON_WIDTH))
                     .h(px(SMALL_BUTTON))
+                    // Without subgroups the room for the arrow is part of the row.
+                    .when(chevron.is_some(), stays)
                     .children(chevron),
             )
             .child(body)
-            .children(more.map(|more| div().flex_none().ml(px(LABEL_GAP)).child(more)))
-            .when(row_focused, |this| {
+            .children(more.map(|more| stays(div()).flex_none().ml(px(LABEL_GAP)).child(more)))
+            .when(row_focused || marked, |this| {
                 this.child(focus_line(Line::Inside(paper)))
             })
+            .map(|this| self.drag.wire(this))
     }
 }
 

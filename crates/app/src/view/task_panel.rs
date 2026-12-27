@@ -26,6 +26,7 @@ use super::AppView;
 use super::controls::{
     Chip, ChipLook, GroupRow, IconButton, MenuItem, NavItem, OnKey, OnPress, framed_field_focus,
 };
+use super::drag::{DragSource, Dragged, Mark};
 use super::parts::{follow, label_text};
 use super::scale::*;
 use super::tasks::pending_in;
@@ -72,13 +73,13 @@ pub(super) struct PanelState {
     pub button: FocusHandle,
     /// The fixed lists, in the order of `TaskList::ALL`.
     lists: [FocusHandle; 4],
-    scroll: ScrollHandle,
+    pub scroll: ScrollHandle,
     /// "New group".
     new_button: FocusHandle,
     /// The row of each group and the button of its menu.
     groups: HashMap<GroupId, GroupFocus>,
     /// The group whose menu is open.
-    menu: Option<GroupId>,
+    pub menu: Option<GroupId>,
     menu_focus: FocusHandle,
     /// New subgroup, rename and delete.
     menu_items: [FocusHandle; 3],
@@ -92,8 +93,8 @@ pub(super) struct PanelState {
 }
 
 #[derive(Clone)]
-struct GroupFocus {
-    row: FocusHandle,
+pub(super) struct GroupFocus {
+    pub row: FocusHandle,
     more: FocusHandle,
 }
 
@@ -209,7 +210,7 @@ impl AppView {
         true
     }
 
-    fn group_focus(&mut self, id: GroupId, cx: &mut Context<Self>) -> GroupFocus {
+    pub(super) fn group_focus(&mut self, id: GroupId, cx: &mut Context<Self>) -> GroupFocus {
         self.panel
             .groups
             .entry(id)
@@ -610,6 +611,7 @@ impl AppView {
             )
             .children(close);
 
+        let into = self.drop_into();
         let lists = TaskList::ALL
             .into_iter()
             .zip(self.panel.lists.clone())
@@ -618,7 +620,7 @@ impl AppView {
                 let pending = (!unknown)
                     .then(|| pending_in(self.session.tasks(), self.session.groups(), list, today));
                 let app = cx.weak_entity();
-                NavItem::new(
+                let item = NavItem::new(
                     id,
                     text::list_title(l, list),
                     Icon::default().data(icon),
@@ -628,9 +630,16 @@ impl AppView {
                 .named(text::list_name(l, list, pending))
                 .count(pending)
                 .focus(focus)
+                .target(list == TaskList::Inbox && into == Some(None))
                 .on_press(move |_, cx| {
                     app.update(cx, |this, cx| this.choose_list(list, cx)).ok();
-                })
+                });
+                div()
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .children((list == TaskList::Inbox).then(|| self.marks.measure(Mark::Inbox)))
+                    .child(item)
             })
             .collect::<Vec<_>>();
 
@@ -728,6 +737,7 @@ impl AppView {
                     .flex_1()
                     .min_h_0()
                     .relative()
+                    .child(self.marks.measure(Mark::PanelView))
                     .child(
                         div()
                             .id("panel-scroll")
@@ -878,8 +888,18 @@ impl AppView {
             ),
             more_bounds: self.panel.more_bounds.clone(),
             menu,
+            drag: DragSource {
+                app: cx.weak_entity(),
+                item: Dragged::Group(id),
+                title: name,
+            },
+            dragged: self.dragged() == Some(Dragged::Group(id)),
+            target: self.drop_into() == Some(Some(id)),
         };
-        self.followed(at, window, cx).child(row).into_any_element()
+        self.followed(at, window, cx)
+            .child(self.marks.measure(Mark::Group(id)))
+            .child(row)
+            .into_any_element()
     }
 
     /// A box for the row at `at` that the panel scrolls to when the focus moves into it.

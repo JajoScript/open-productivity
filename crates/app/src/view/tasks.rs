@@ -24,6 +24,7 @@ use super::AppView;
 use super::controls::{
     Chip, ChipLook, Disclosure, RowDetail, RowFocus, TaskRow, framed_field_focus,
 };
+use super::drag::{DragSource, Dragged, Mark};
 use super::layout;
 use super::move_picker;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
@@ -217,7 +218,7 @@ impl AppView {
         .collect()
     }
 
-    fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
+    pub(super) fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
         self.task_focus
             .entry(id)
             .or_insert_with(|| RowFocus::new(cx))
@@ -565,6 +566,7 @@ impl AppView {
             .flex_1()
             .min_h_0()
             .relative()
+            .child(self.marks.measure(Mark::ListView))
             .child(
                 div()
                     .id("tasks-scroll")
@@ -726,6 +728,8 @@ impl AppView {
             .map(|picker| picker.task);
         let mut popup = picking.and_then(|_| self.picker_popup(cx));
         let open_id = self.detail_id();
+        let marks = self.marks.clone();
+        let dragged = self.dragged();
         let mut place = 0;
         let mut row = |part: Part, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
             let id = task.id;
@@ -784,6 +788,7 @@ impl AppView {
                 .flex_none()
                 .border_b_1()
                 .border_color(color(p.rule))
+                .child(marks.measure(Mark::Row(part, id)))
                 .child(
                     canvas(
                         move |bounds, window, _| {
@@ -805,6 +810,11 @@ impl AppView {
                     this.key_on_task(id, event, window, cx)
                 }))
                 .child({
+                    let drag = (!completed).then(|| DragSource {
+                        app: app.clone(),
+                        item: Dragged::Task(id),
+                        title: task.title.clone().into(),
+                    });
                     let task_row = TaskRow::new(
                         row_id(id),
                         box_id(id),
@@ -817,6 +827,7 @@ impl AppView {
                     .neighbours(previous, next)
                     .detail(detail)
                     .open(open_id == Some(id))
+                    .drag(drag, dragged == Some(Dragged::Task(id)))
                     .on_open(move |window, cx| {
                         opener
                             .update(cx, |this, cx| this.open_detail(id, window, cx))
@@ -838,7 +849,9 @@ impl AppView {
         };
 
         let mut body = div()
+            .relative()
             .v_flex()
+            .child(self.marks.measure(Mark::Body))
             .px(px(lay.pad_x))
             // The headings of Scheduled bring their own space.
             .when(list != TaskList::Scheduled, |this| {
@@ -960,7 +973,9 @@ impl AppView {
                             .test_support()
                             .role(Role::Heading)
                             .aria_label(name.clone())
+                            .relative()
                             .flex_none()
+                            .child(self.marks.measure(Mark::Heading(part)))
                             .h_flex()
                             .items_end()
                             .gap(px(CONTROL_GAP))
@@ -997,7 +1012,9 @@ impl AppView {
                     .test_support()
                     .role(Role::List)
                     .aria_label(said)
+                    .relative()
                     .v_flex()
+                    .child(self.marks.measure(Mark::List(part)))
                     // No rule above the first row: what is over it has its own.
                     .children(rows),
             );
