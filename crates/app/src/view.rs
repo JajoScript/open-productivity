@@ -14,6 +14,7 @@ pub(crate) mod scale;
 mod settings;
 mod sidebar;
 mod task_detail;
+mod task_panel;
 mod tasks;
 mod welcome;
 
@@ -35,7 +36,6 @@ use gpui_kit::{
     div, px,
 };
 
-use open_productivity_core::dates::Date;
 use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
 
 use self::background::Work;
@@ -122,6 +122,7 @@ pub struct AppView {
     /// The language and list the field for a new task was last set up for.
     field_for: (Language, TaskList),
     reschedule: Entity<reschedule::Reschedule>,
+    panel: task_panel::PanelState,
     /// The task whose detail is shown.
     detail: Option<task_detail::TaskDetail>,
     work: Work,
@@ -227,6 +228,7 @@ impl AppView {
         });
 
         let moment = time();
+        let panel = task_panel::PanelState::new(window, cx);
         let toggle_focus = cx.focus_handle();
         let reschedule = cx.new(|cx| {
             let app = view.clone();
@@ -260,7 +262,7 @@ impl AppView {
         });
         let sidebar = cx.new(|_| {
             Panel::new(
-                sidebar_props(&session, "", moment.minute().0, &toggle_focus),
+                sidebar_props(&session, "", &toggle_focus),
                 view.clone(),
                 sidebar::build,
             )
@@ -339,6 +341,7 @@ impl AppView {
             rows: Vec::new(),
             field_for: (language, TaskList::Inbox),
             reschedule,
+            panel,
             detail: None,
             work,
             versions_scroll: ScrollHandle::default(),
@@ -397,6 +400,11 @@ impl AppView {
             self.session.go_to(section);
             cx.notify();
         }
+    }
+
+    /// The module of the tasks, on what was seen last of it.
+    pub(super) fn open_tasks(&mut self, cx: &mut Context<Self>) {
+        self.go_to(Section::Tasks(self.session.last_list), cx);
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -777,19 +785,12 @@ fn tones(cx: &App) -> Tones {
     }
 }
 
-fn sidebar_props(
-    session: &Session,
-    name: &str,
-    today: Date,
-    toggle: &FocusHandle,
-) -> sidebar::SidebarProps {
+fn sidebar_props(session: &Session, name: &str, toggle: &FocusHandle) -> sidebar::SidebarProps {
     sidebar::SidebarProps {
         language: session.language(),
         name: name.to_string(),
         collapsed: session.sidebar_collapsed(),
         section: session.section,
-        pending: (!session.tasks_unknown())
-            .then(|| TaskList::ALL.map(|list| tasks::pending_in(session.tasks(), list, today))),
         toggle: toggle.clone(),
     }
 }
@@ -943,8 +944,7 @@ impl Render for AppView {
                     let (w, h) = layout::content(window_w, window_h, collapsed);
                     let moment = self.moment;
 
-                    let props =
-                        sidebar_props(&self.session, &name, self.today(), &self.toggle_focus);
+                    let props = sidebar_props(&self.session, &name, &self.toggle_focus);
                     self.sidebar
                         .update(cx, |sidebar, cx| sidebar.set(props, cx));
 
@@ -1486,7 +1486,7 @@ mod nav_tests {
     }
 
     #[gpui_kit::test]
-    fn the_sidebar_lists_the_workspace_home_the_task_lists_and_settings(cx: &mut TestAppContext) {
+    fn the_sidebar_has_only_the_modules(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (handle, _view) = open_in_workspace(cx, &tmp);
         cx.update_window(handle.into(), |_, window, cx| {
@@ -1494,15 +1494,13 @@ mod nav_tests {
             assert_eq!(window.find("workspace-name").label().unwrap(), "Mine");
             assert_eq!(
                 window.find_all_by_role(Role::TreeItem).len(),
-                6,
+                3,
                 "no modules that do not exist yet"
             );
             assert_eq!(window.find_by_label("Inicio").selected(), Some(true));
-            // A title, which opens nothing.
-            assert_eq!(window.find("nav-tasks").role(), Some(Role::Heading));
-            for list in ["Hoy", "Entrada", "Programadas", "Todas"] {
-                let item = window.find_by_label(&format!("{list}, sin pendientes"));
-                assert_eq!(item.selected(), Some(false));
+            assert_eq!(window.find_by_label("Tareas").selected(), Some(false));
+            for list in ["nav-today", "nav-inbox", "nav-scheduled", "nav-all"] {
+                assert!(window.try_find(list).is_none(), "{list} is in the panel");
             }
             assert_eq!(
                 window.find_by_label("Configuración").selected(),
@@ -1778,14 +1776,13 @@ mod nav_tests {
             window.press("shift-tab", cx);
             window.press("enter", cx);
             assert!(window.try_find("tasks").is_some());
+            assert_eq!(window.find("nav-tasks").selected(), Some(true));
             assert_eq!(
-                window.find("nav-all").selected(),
+                window.find("nav-today").selected(),
                 Some(true),
-                "the last list is the one before Settings"
+                "Today the first time"
             );
-            for _ in 0..4 {
-                window.press("shift-tab", cx);
-            }
+            window.press("shift-tab", cx);
             window.press("enter", cx);
             assert!(window.try_find("tasks").is_none());
             assert!(!settings_open(window));

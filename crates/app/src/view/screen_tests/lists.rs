@@ -129,7 +129,10 @@ fn each_list_has_its_name_number_header_and_shortcut(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         seed(&tmp, &MIXED);
         let mut app = start(cx, &tmp, locale, None, window_size(BIG.0, BIG.1));
-        // Counted from Home too: today and the overdue ones make Today.
+        // The panel is only in Tasks.
+        assert!(!app.present("nav-today"));
+        click(&mut app, "nav-tasks");
+        // Today and the overdue ones make Today.
         let names = [
             ("nav-today", TaskList::Today, 5),
             ("nav-inbox", TaskList::Inbox, 8),
@@ -469,15 +472,20 @@ fn a_low_narrow_window_holds_the_lists_also_with_the_sidebar_collapsed(cx: &mut 
     for collapsed in [false, true] {
         if collapsed {
             key(&mut app, "ctrl-b");
-            assert!(!app.present("nav-tasks"));
         }
-        for id in [
-            "nav-home",
-            "nav-today",
-            "nav-inbox",
-            "nav-all",
-            "nav-settings",
-        ] {
+        for id in ["nav-home", "nav-tasks", "nav-settings"] {
+            app.cx.update(|window, _| {
+                let found = window.find(id);
+                assert!(found.visible(), "{id}");
+                assert!(found.bounds().bottom() <= px(SMALL.1), "{id}");
+            });
+        }
+        // Collapsed, the sidebar leaves room for the panel beside the list.
+        assert_eq!(app.present("lists"), !collapsed);
+        if !collapsed {
+            click(&mut app, "lists");
+        }
+        for id in ["nav-today", "nav-inbox", "nav-all"] {
             app.cx.update(|window, _| {
                 let found = window.find(id);
                 assert!(found.visible(), "{id}");
@@ -488,6 +496,9 @@ fn a_low_narrow_window_holds_the_lists_also_with_the_sidebar_collapsed(cx: &mut 
             app.label("nav-today"),
             text::list_name(Language::Es, TaskList::Today, Some(5))
         );
+        if !collapsed {
+            key(&mut app, "escape");
+        }
         click(&mut app, "reschedule");
         app.cx.update(|window, _| {
             let menu = window.find("reschedule-menu").bounds();

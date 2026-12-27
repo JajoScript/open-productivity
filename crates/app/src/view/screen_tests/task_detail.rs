@@ -204,7 +204,7 @@ fn closing_saves_what_is_written_and_so_does_leaving_the_tasks(cx: &mut TestAppC
     write(&mut app, "detail-title", "Uno");
     write(&mut app, "date-input", "mañana");
     click(&mut app, "nav-home");
-    click(&mut app, "nav-inbox");
+    click(&mut app, "nav-tasks");
     assert!(!app.present("detail"));
     let due = task(&mut app, "Uno").due.expect("a date");
     assert_eq!(due.date, date(12, 13));
@@ -410,7 +410,7 @@ fn changes_in_the_detail_are_published(cx: &mut TestAppContext) {
     let spy = Spy::default();
     let mut app = launch(cx, dirs(&tmp), "es", &spy, WIDE);
     app.pass(PUBLISH_DELAY + SECOND);
-    click(&mut app, "nav-inbox");
+    key(&mut app, "ctrl-2");
     let before = spy.started().len();
     open(&mut app, "Uno");
     click(&mut app, "detail-note");
@@ -524,7 +524,7 @@ fn what_is_written_and_not_confirmed_is_saved_and_published_on_closing(cx: &mut 
         let spy = Spy::default();
         let mut app = launch(cx, dirs(&tmp), "es", &spy, WIDE);
         app.pass(PUBLISH_DELAY + SECOND);
-        click(&mut app, "nav-inbox");
+        key(&mut app, "ctrl-2");
         open(&mut app, "Uno");
         write(&mut app, field, typed);
         close_from_the_title_bar(&mut app);

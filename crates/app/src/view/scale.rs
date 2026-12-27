@@ -68,10 +68,13 @@ pub const MARGIN_NARROW: f32 = 16.;
 // Widths.
 pub const NAV_WIDTH: f32 = 184.;
 pub const NAV_COLLAPSED: f32 = 50.;
-/// Where the items under a title of the sidebar start.
-pub const NAV_INDENT: f32 = 28.;
 /// A menu of dates, wide enough for a day and its date.
 pub const MENU_WIDTH: f32 = 220.;
+/// The panel of the tasks beside their list, and over it where there is no room for both.
+pub const PANEL_WIDTH: f32 = 200.;
+pub const PANEL_OVERLAY_WIDTH: f32 = 240.;
+/// The least a list of tasks takes with something beside it.
+pub const LIST_MIN_WIDTH: f32 = 440.;
 /// The detail of a task when it sits beside the list.
 pub const DETAIL_WIDTH: f32 = 360.;
 pub const TIME_WIDTH: f32 = 100.;

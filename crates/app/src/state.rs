@@ -366,6 +366,8 @@ pub struct Session {
     pub screen: Screen,
     notices: Vec<Notice>,
     pub section: Section,
+    /// The list of tasks seen last in this session, where "Tasks" goes back to.
+    pub last_list: TaskList,
     // Open while the workspace is; holds its per-workspace settings.
     database: Option<Database>,
     /// The tasks of the open workspace, as read when they were last shown or changed.
@@ -461,7 +463,8 @@ impl Session {
 
     pub fn go_to(&mut self, section: Section) {
         self.section = section;
-        if matches!(section, Section::Tasks(_)) {
+        if let Section::Tasks(list) = section {
+            self.last_list = list;
             self.read_tasks();
         }
     }
@@ -660,6 +663,7 @@ impl Session {
             screen: Screen::Welcome,
             notices: Vec::new(),
             section: Section::Home,
+            last_list: TaskList::Today,
             database: None,
             tasks: Vec::new(),
             tasks_unread: false,
@@ -793,6 +797,7 @@ impl Session {
         self.tasks_unread = false;
         self.screen = Screen::Workspace(workspace);
         self.section = Section::Home;
+        self.last_list = TaskList::Today;
         // The sidebar counts them from any section.
         self.read_tasks();
         self.dirty = publish;

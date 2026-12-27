@@ -328,12 +328,16 @@ pub struct Tasks {
     pub hint: bool,
 }
 
-/// From this width right of the sidebar there is room for the list and the detail.
-const DETAIL_BESIDE: f32 = 900.;
+/// Whether the panel of the tasks stays beside the list; else it opens over it. `w` is the
+/// width right of the sidebar.
+pub fn panel_fixed(w: f32) -> bool {
+    w - PANEL_WIDTH >= LIST_MIN_WIDTH
+}
 
-/// Whether the detail of a task goes beside the list; else it takes its place.
+/// Whether the detail of a task goes beside the list, with the panel; else it takes the
+/// place of the list.
 pub fn detail_beside(w: f32) -> bool {
-    w >= DETAIL_BESIDE
+    w - PANEL_WIDTH - DETAIL_WIDTH >= LIST_MIN_WIDTH
 }
 
 /// `w` is the width right of the sidebar.
@@ -490,13 +494,15 @@ mod tests {
     }
 
     #[test]
-    fn the_detail_goes_beside_the_list_from_900() {
-        assert!(!detail_beside(899.));
-        assert!(detail_beside(900.));
+    fn the_panel_and_then_the_detail_go_beside_the_list_as_it_keeps_its_width() {
+        assert!(!panel_fixed(639.));
+        assert!(panel_fixed(640.));
+        assert!(!detail_beside(999.));
+        assert!(detail_beside(1000.));
         assert!(detail_beside(content(1200., 760., false).0));
-        assert!(!detail_beside(content(800., 600., true).0));
-        // What is left for the list is enough for its small margins.
-        const { assert!(DETAIL_BESIDE - DETAIL_WIDTH >= 500.) };
+        assert!(panel_fixed(content(800., 600., true).0));
+        assert!(!panel_fixed(content(800., 600., false).0));
+        assert!(!panel_fixed(content(720., 480., false).0));
     }
 
     /// The sizes the application has to work at, as window sizes, and the sidebar states.

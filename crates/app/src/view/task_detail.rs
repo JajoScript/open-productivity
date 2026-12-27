@@ -305,13 +305,19 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn escape_detail(
+    /// Esc closes the panel over the list, or else the detail.
+    pub(super) fn escape_tasks(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+            return;
+        }
+        if self.panel.overlay {
+            cx.stop_propagation();
+            self.close_panel(cx);
             return;
         }
         let Some(detail) = &self.detail else { return };

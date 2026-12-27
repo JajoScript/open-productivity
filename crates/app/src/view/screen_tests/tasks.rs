@@ -26,7 +26,7 @@ pub(super) fn on_tasks<'a>(
         Some("Mine"),
         window_size(window.0, window.1),
     );
-    app.click("nav-inbox");
+    app.press("ctrl-2");
     app.frame();
     app
 }
@@ -457,7 +457,7 @@ fn several_changes_in_a_row_are_published_once(cx: &mut TestAppContext) {
     let mut app = launch(cx, dirs(&tmp), "es", &spy, BIG);
     app.pass(PUBLISH_DELAY + SECOND);
     let before = spy.started().len();
-    click(&mut app, "nav-inbox");
+    key(&mut app, "ctrl-2");
     add_all(&mut app, &["Uno", "Dos"]);
     let uno = mark(&mut app, "Uno");
     click(&mut app, uno);
@@ -477,7 +477,7 @@ fn completing_and_taking_back_are_published_on_their_own(cx: &mut TestAppContext
     let spy = Spy::default();
     let mut app = launch(cx, dirs(&tmp), "es", &spy, BIG);
     app.pass(PUBLISH_DELAY + SECOND);
-    click(&mut app, "nav-inbox");
+    key(&mut app, "ctrl-2");
     let uno = mark(&mut app, "Uno");
     for completed in [true, false] {
         let before = spy.started().len();
@@ -527,7 +527,7 @@ fn tasks_that_cannot_be_read_are_not_shown_as_none(cx: &mut TestAppContext) {
         assert!(!app.present("tasks-empty"));
         // The next read that works puts the screen back.
         click(&mut app, "nav-home");
-        click(&mut app, "nav-inbox");
+        click(&mut app, "nav-tasks");
         assert!(app.present("tasks-empty"));
         assert!(app.present("tasks-count"));
         assert!(!app.present("tasks-unknown"));

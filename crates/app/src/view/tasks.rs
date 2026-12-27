@@ -118,6 +118,7 @@ impl AppView {
         self.task_reveal = None;
         self.task_scroll.set_offset(Point::default());
         self.reschedule.update(cx, |menu, cx| menu.close(cx));
+        self.panel.overlay = false;
     }
 
     /// Whether the rows of a part are shown: some parts open and close.
@@ -304,10 +305,23 @@ impl AppView {
         let l = self.session.language();
         let p = theme::palette(cx);
         let rule = color(p.rule);
+        let fixed = layout::panel_fixed(w);
+        if fixed {
+            self.panel.overlay = false;
+        } else if !self.panel.overlay && self.panel.focus.contains_focused(window, cx) {
+            // What had the focus is put away with the panel.
+            self.panel.button.focus(window, cx);
+        }
         let beside = layout::detail_beside(w);
         let detail = self.detail_panel(beside, window, cx);
         let shown_beside = beside && detail.is_some();
-        let lay = layout::tasks(if shown_beside { w - DETAIL_WIDTH } else { w });
+        let list_w = w - if fixed { PANEL_WIDTH } else { 0. };
+        let lay = layout::tasks(if shown_beside {
+            list_w - DETAIL_WIDTH
+        } else {
+            list_w
+        });
+        let panel = (fixed || self.panel.overlay).then(|| self.task_panel(!fixed, cx));
         let today = self.today();
         let pending = pending_in(self.session.tasks(), list, today);
         let unknown = self.session.tasks_unknown();
@@ -315,6 +329,7 @@ impl AppView {
         self.reschedule
             .update(cx, |menu, cx| menu.set(settings, window, cx));
 
+        let lists_button = (!fixed).then(|| self.lists_button(cx));
         let header = div()
             .id("tasks-header")
             .test_support()
@@ -328,8 +343,10 @@ impl AppView {
             .pb(px(lay.head_pad_bottom))
             .border_b_1()
             .border_color(rule)
+            .children(lists_button)
             .child(
                 div()
+                    .flex_1()
                     .v_flex()
                     .items_start()
                     .min_w_0()
@@ -404,8 +421,12 @@ impl AppView {
             .id("tasks")
             .test_support()
             .size_full()
+            .relative()
+            .h_flex()
             // Below the list and the detail, so Esc closes it from either.
-            .on_key_down(cx.listener(Self::escape_detail));
+            .on_key_down(cx.listener(Self::escape_tasks));
+        let (beside_list, over) = if fixed { (panel, None) } else { (None, panel) };
+        let screen = screen.children(beside_list);
         let list_part = div()
             .v_flex()
             .flex_1()
@@ -416,9 +437,12 @@ impl AppView {
             .child(rows);
         match detail {
             // It takes the place of the list.
-            Some(detail) if !beside => screen.child(detail),
-            detail => screen.h_flex().child(list_part).children(detail),
+            Some(detail) if !beside => {
+                screen.child(div().flex_1().min_w_0().h_full().child(detail))
+            }
+            detail => screen.child(list_part).children(detail),
         }
+        .children(over)
         .into_any_element()
     }
 

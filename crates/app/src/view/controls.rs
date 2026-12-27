@@ -1121,10 +1121,10 @@ pub struct NavItem {
     icon: Icon,
     active: bool,
     collapsed: bool,
-    indented: bool,
     /// How many pending tasks the list has, and what is said of it.
     count: Option<usize>,
     name: Option<SharedString>,
+    focus: Option<FocusHandle>,
     on_press: Option<OnPress>,
 }
 
@@ -1142,16 +1142,16 @@ impl NavItem {
             icon: icon.into(),
             active,
             collapsed,
-            indented: false,
             count: None,
             name: None,
+            focus: None,
             on_press: None,
         }
     }
 
-    /// One of the items under a title of the sidebar.
-    pub fn indented(mut self) -> Self {
-        self.indented = true;
+    /// A handle of the caller's, to put the focus on it.
+    pub fn focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
         self
     }
 
@@ -1175,7 +1175,9 @@ impl NavItem {
 impl RenderOnce for NavItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme::palette(cx);
-        let handle = focus_handle(&self.id, window, cx);
+        let handle = self
+            .focus
+            .unwrap_or_else(|| focus_handle(&self.id, window, cx));
         let focused = focus_visible(&handle, window);
         let (ink, paper) = (color(p.ink), color(p.paper));
         let hover = color(p.rule_faint);
@@ -1192,7 +1194,6 @@ impl RenderOnce for NavItem {
         } else {
             p.rule_faint
         };
-        let indented = self.indented;
         let count = self.count.filter(|_| !collapsed);
 
         Pressable::new(self.id)
@@ -1207,11 +1208,7 @@ impl RenderOnce for NavItem {
             .flex_none()
             .gap(px(ROW_PAD))
             .when(collapsed, |this| this.justify_center())
-            .when(!collapsed, |this| {
-                this.px(px(ITEM_GAP))
-                    .when(indented, |this| this.pl(px(NAV_INDENT)))
-                    .justify_start()
-            })
+            .when(!collapsed, |this| this.px(px(ITEM_GAP)).justify_start())
             .cursor_pointer()
             .text_size(px(TEXT))
             .map(|this| {

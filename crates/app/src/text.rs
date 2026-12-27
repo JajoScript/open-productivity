@@ -23,6 +23,19 @@ pub fn nav_tasks(l: Language) -> &'static str {
     pick(l, "Tareas", "Tasks")
 }
 
+/// The button that opens the panel of the tasks where it does not fit beside them.
+pub fn lists_button(l: Language) -> &'static str {
+    pick(l, "Listas", "Lists")
+}
+
+pub fn close_lists(l: Language) -> &'static str {
+    pick(l, "Cerrar listas", "Close lists")
+}
+
+pub fn lists_and_groups(l: Language) -> &'static str {
+    pick(l, "Listas y grupos de Tareas", "Lists and groups of Tasks")
+}
+
 pub fn list_title(l: Language, list: TaskList) -> &'static str {
     match list {
         TaskList::Today => pick(l, "Hoy", "Today"),
