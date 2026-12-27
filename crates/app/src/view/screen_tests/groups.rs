@@ -681,3 +681,32 @@ fn groups_are_ordered_with_alt_and_the_arrows_among_their_siblings(cx: &mut Test
     let order: Vec<_> = session.groups().iter().map(|g| g.name.as_str()).collect();
     assert_eq!(order, ["Universidad", "Hogar", "Oficina", "Cocina"]);
 }
+
+#[gpui_kit::test]
+fn the_list_of_groups_fits_a_small_window_and_the_inbox_is_ordered(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", SMALL);
+    add(&mut app, "Pan");
+    let (dentist, bread) = (row(&mut app, "Dentista"), row(&mut app, "Pan"));
+    tab_to(&mut app, bread.clone());
+    key(&mut app, "alt-up");
+    assert_eq!(shown(&mut app), ["Pan", "Dentista"]);
+    assert!(has_focus(&mut app, bread));
+    let inside = |app: &mut Started| {
+        app.cx.update(|window, _| {
+            let list = window.find("move-picker").bounds();
+            let view = window.viewport_size();
+            assert!(list.left() >= px(0.) && list.right() <= view.width);
+            assert!(list.top() >= px(0.) && list.bottom() <= view.height);
+        });
+    };
+    // From a row, and from the field of the detail that takes the place of the list.
+    tab_to(&mut app, dentist.clone());
+    key(&mut app, "ctrl-shift-m");
+    inside(&mut app);
+    key(&mut app, "escape");
+    click(&mut app, dentist);
+    click(&mut app, "detail-group");
+    inside(&mut app);
+}
