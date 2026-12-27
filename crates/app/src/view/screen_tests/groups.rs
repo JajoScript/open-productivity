@@ -970,3 +970,32 @@ fn changing_list_with_the_list_of_groups_open_keeps_tab_working(cx: &mut TestApp
     assert!(!app.present("move-picker"));
     assert!(tab_reaches(&mut app));
 }
+
+#[gpui_kit::test]
+fn folding_the_parent_drops_the_name_being_written_under_it(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    let home = group_row(&mut app, "Hogar");
+    let chevron = group_chevron_id(group(&mut app, "Hogar"));
+    click(&mut app, chevron.clone());
+    // Renaming a subgroup.
+    let kitchen = group_row(&mut app, "Cocina");
+    tab_to(&mut app, kitchen);
+    key(&mut app, "f2");
+    click(&mut app, chevron.clone());
+    app.frame();
+    assert!(!app.present("group-field"));
+    assert!(has_focus(&mut app, home.clone()));
+    assert!(tab_reaches(&mut app));
+    // Making one.
+    tab_to(&mut app, home.clone());
+    key(&mut app, "shift-f10");
+    key(&mut app, "enter");
+    assert!(app.present("group-field"));
+    click(&mut app, chevron.clone());
+    app.frame();
+    assert!(has_focus(&mut app, home));
+    click(&mut app, chevron);
+    assert!(!app.present("group-field"));
+}

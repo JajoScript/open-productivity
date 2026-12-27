@@ -258,8 +258,30 @@ impl AppView {
         shown
     }
 
-    fn set_expanded(&mut self, id: GroupId, expanded: bool, cx: &mut Context<Self>) {
+    fn set_expanded(
+        &mut self,
+        id: GroupId,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.session.set_expanded(id, expanded);
+        // A name being written under it goes out of sight.
+        let hidden = !expanded
+            && self
+                .panel
+                .edit
+                .as_ref()
+                .is_some_and(|edit| match edit.target {
+                    Target::New(parent) => parent == Some(id),
+                    Target::Rename(child) => {
+                        self.session.group(child).and_then(|group| group.parent) == Some(id)
+                    }
+                });
+        if hidden {
+            self.panel.edit = None;
+            self.focus_group(id, window, cx);
+        }
         cx.notify();
     }
 
@@ -307,12 +329,12 @@ impl AppView {
             "up" => at.checked_sub(1).map(|at| shown[at]),
             "down" => shown.get(at + 1).copied(),
             "left" if expanded && !children.is_empty() => {
-                self.set_expanded(id, false, cx);
+                self.set_expanded(id, false, window, cx);
                 None
             }
             "left" => parent,
             "right" if !expanded && !children.is_empty() => {
-                self.set_expanded(id, true, cx);
+                self.set_expanded(id, true, window, cx);
                 None
             }
             "right" => children.first().copied(),
@@ -914,10 +936,10 @@ impl AppView {
         };
         let on_toggle: OnPress = {
             let app = app.clone();
-            Rc::new(move |_, cx| {
+            Rc::new(move |window, cx| {
                 app.update(cx, |this, cx| {
                     let expanded = this.session.is_expanded(id);
-                    this.set_expanded(id, !expanded, cx);
+                    this.set_expanded(id, !expanded, window, cx);
                 })
                 .ok();
             })
