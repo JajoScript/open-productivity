@@ -208,7 +208,13 @@ impl AppView {
     pub(super) fn escape_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.panel.menu.is_some() {
             self.leave_menu(window, cx);
-        } else if self.panel.edit.is_some() {
+        } else if self
+            .panel
+            .edit
+            .as_ref()
+            // Elsewhere, Esc is for what has the focus, and what was written stays.
+            .is_some_and(|edit| edit.input.focus_handle(cx).is_focused(window))
+        {
             self.cancel_edit(window, cx);
         } else if self.panel.deleting.is_some() {
             self.cancel_delete_group(window, cx);

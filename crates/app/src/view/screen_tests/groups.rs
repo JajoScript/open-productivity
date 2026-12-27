@@ -999,3 +999,49 @@ fn folding_the_parent_drops_the_name_being_written_under_it(cx: &mut TestAppCont
     click(&mut app, chevron);
     assert!(!app.present("group-field"));
 }
+
+#[gpui_kit::test]
+fn escape_away_from_the_name_being_written_keeps_it(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    click(&mut app, "group-new");
+    write(&mut app, "Viajes");
+    let dentist = row(&mut app, "Dentista");
+    click(&mut app, dentist);
+    assert!(app.present("detail"));
+    key(&mut app, "escape");
+    assert!(!app.present("detail"));
+    click(&mut app, "group-name");
+    app.cx.update(|window, cx| window.press("enter", cx));
+    app.frame();
+    assert!(names(&mut app).contains(&"Viajes".to_string()));
+}
+
+#[gpui_kit::test]
+fn a_panel_that_the_width_hides_drops_what_it_had_open(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    let resize = |app: &mut Started, (w, h): (f32, f32)| {
+        app.cx.simulate_resize(window_size(w, h));
+        app.frame();
+        app.frame();
+    };
+    for (opened, keys) in [
+        ("group-field", &["f2"][..]),
+        ("group-menu", &["shift-f10"][..]),
+        ("group-confirm", &["shift-f10", "end", "enter"][..]),
+    ] {
+        let university = group_row(&mut app, "Universidad");
+        tab_to(&mut app, university);
+        for k in keys {
+            key(&mut app, k);
+        }
+        assert!(app.present(opened), "{opened}");
+        resize(&mut app, SMALL);
+        resize(&mut app, BIG);
+        assert!(!app.present(opened), "{opened}");
+        assert!(tab_reaches(&mut app), "{opened}");
+    }
+}

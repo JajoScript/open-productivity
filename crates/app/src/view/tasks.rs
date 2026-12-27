@@ -463,6 +463,10 @@ impl AppView {
             // What had the focus is put away with the panel.
             self.panel.button.focus(window, cx);
         }
+        if !fixed && !self.panel.overlay {
+            // Nothing is left open where it cannot be seen.
+            self.reset_panel();
+        }
         let beside = layout::detail_beside(w);
         let detail = self.detail_panel(beside, window, cx);
         let shown_beside = beside && detail.is_some();
