@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::dates::Date;
 use crate::device::Device;
 use crate::group::{self, Group, GroupError, GroupId};
-use crate::recurrence::Recurrence;
+use crate::recurrence::{self, Recurrence};
 use crate::subtask::{self, Subtask};
 use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
 use crate::task_lists::day_of;
@@ -30,6 +30,8 @@ mod fixes;
 mod groups_tests;
 mod lock;
 mod publish;
+#[cfg(test)]
+mod recurrence_tests;
 #[cfg(test)]
 mod scenarios;
 #[cfg(test)]
@@ -678,7 +680,8 @@ fn complete(
     let done = now.date();
     let due = current.due.map_or(done, |due| due.date);
     let date = rule.next(due, done);
-    if date <= due || date <= done {
+    // Counting from the completion, finishing early still gives a date before the old one.
+    if date <= done || (rule.from == recurrence::From::Due && date <= due) {
         // The end of the calendar: there is no later date to repeat on.
         return Ok(None);
     }
