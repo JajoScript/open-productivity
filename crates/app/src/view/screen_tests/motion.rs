@@ -196,6 +196,8 @@ fn the_detail_comes_from_the_right_and_stays_put_for_another_task(cx: &mut TestA
         add(&mut app, "Uno");
         add(&mut app, "Dos");
         moving(&mut app);
+        // In the second window the movement is already on, and the rows are still arriving.
+        app.pass(DONE);
         let one = row(&mut app, "Uno");
         click(&mut app, one);
         arrives(&mut app, |app| left(app, "detail"), 8.);

@@ -11,11 +11,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _,
+    Anchor, AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _, Hsla,
     KeyDownEvent, Point, Role, SharedString, TestSupportExt as _, Window, canvas, div, px,
     relative,
 };
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
 
 use open_productivity_core::dates::Date;
 use open_productivity_core::{Group, GroupId, Language, Task, TaskId, task_lists};
@@ -28,8 +31,10 @@ use super::drag::{DragSource, Dragged, Mark};
 use super::layout;
 use super::move_picker;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
+use super::rows::merge;
 use super::scale::*;
-use super::transitions::FoldKey;
+use super::ticks::{self, Ticker};
+use super::transitions::{self, FoldKey};
 use crate::state::{Section, TaskList};
 use crate::text;
 use crate::theme::{self, Palette, color};
@@ -43,8 +48,15 @@ pub(super) fn box_id(id: TaskId) -> ElementId {
     ElementId::Name(format!("check-{id}").into())
 }
 
+/// What a row that leaves is painted with: what it was last drawn with.
+pub(super) struct Face {
+    title: SharedString,
+    detail: RowDetail,
+    completed: bool,
+}
+
 /// The part of a list a row is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Part {
     Overdue,
     Today,
@@ -576,10 +588,13 @@ impl AppView {
         let field =
             (list != TaskList::Scheduled).then(|| self.new_task_field(list, &lay, window, cx));
 
+        // With the detail in its place, what changes in the list is not seen.
+        let hidden = detail.is_some() && !beside;
         let body = if unknown {
+            self.motions.tasks = Default::default();
             unknown_tasks(l, p, &lay)
         } else {
-            self.task_lists(list, &lay, window, cx)
+            self.task_lists(list, &lay, hidden, window, cx)
         };
         let scroll = self.task_scroll.clone();
         let rows = div()
@@ -698,6 +713,7 @@ impl AppView {
         &mut self,
         list: TaskList,
         lay: &layout::Tasks,
+        hidden: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -728,19 +744,48 @@ impl AppView {
                 Some((text::no_group_tasks_title(l), text::no_group_tasks_body(l)))
             }
         };
+        // What was drawn before, to see what arrives, leaves or changes place.
+        let mut rows = std::mem::take(&mut self.motions.tasks);
+        let now = cx.background_executor().now();
+        let live: Vec<(Part, TaskId)> = parts
+            .iter()
+            .flat_map(|(part, tasks)| tasks.iter().map(|task| (*part, task.id)))
+            .collect();
+        let still = hidden || transitions::still(cx) || self.drag.is_some();
+        let epoch = cx.global::<ticks::Epoch>().0;
+        rows.update(epoch, &live, now, still, |id, face| {
+            // Completed now, and not when it was drawn: the box is seen filling first.
+            let ticked = face.is_some_and(|face| !face.completed)
+                && tasks
+                    .iter()
+                    .any(|task| task.id == *id && task.completed_at.is_some());
+            if ticked {
+                transitions::STAGGER + transitions::TICK
+            } else {
+                Duration::ZERO
+            }
+        });
+        let seen = |part: Part| part != Part::Completed || self.completed_open;
+        let going = rows
+            .items()
+            .iter()
+            .any(|item| item.leaving() && seen(item.part));
         if parts.is_empty()
+            && !going
             && let Some((said, body)) = empty
         {
+            self.motions.tasks = rows;
             return no_tasks(said, body, p, lay);
         }
 
         // The rows on screen, in order: what the arrows walk along.
-        let shown: Vec<RowFocus> = self
-            .shown_rows()
-            .into_iter()
-            .map(|(_, id)| self.row_focus(id, cx))
+        let on_screen = self.shown_rows();
+        let shown: Vec<RowFocus> = on_screen
+            .iter()
+            .map(|&(_, id)| self.row_focus(id, cx))
             .collect();
         let reveal = self.task_reveal.take();
+        let added = reveal.and_then(|place| on_screen.get(place).map(|&(_, id)| id));
         // The row that the list of groups hangs from.
         let picking = self
             .picker
@@ -795,27 +840,51 @@ impl AppView {
             let detail = RowDetail {
                 place: place_name.map(|name| name.clone().into()),
                 due: due.map(|(said, past)| (said.into(), past)),
-                steps: steps.map(|(done, count)| format!("{done}/{count}").into()),
+                steps: steps
+                    .map(|(done, count)| (done * 1000 + count, format!("{done}/{count}").into())),
                 urgent: task.urgent.then(|| text::urgent(l).into()),
                 important: task.important.then(|| text::important(l).into()),
             };
             (name, detail)
         };
         let task_scroll = self.task_scroll.clone();
-        let mut row = |part: Part, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
+        let mut row = |part: Part,
+                       task: &Task,
+                       moving: bool,
+                       was_moving: &Rc<Cell<bool>>,
+                       wanted: &Rc<Cell<bool>>,
+                       window: &mut Window,
+                       cx: &mut Context<Self>| {
             let id = task.id;
             let (follows, drawn) = follow(("task-follow", place), &task_scroll, window, cx);
             let app = cx.weak_entity();
             let opener = app.clone();
             let completed = task.completed_at.is_some();
             let (name, detail) = describe(part, task);
+            let face = Face {
+                title: task.title.clone().into(),
+                detail: detail.clone(),
+                completed,
+            };
             let previous = place.checked_sub(1).map(|i| shown[i].clone());
             let next = shown.get(place + 1).cloned();
             let new = reveal == Some(place);
             let scroll = task_scroll.clone();
             let focus = shown[place].clone();
+            // While it moves, and as it stops, what is wanted in view is kept there: the row
+            // that was added, and the one the keyboard is on.
+            let keep = was_moving.replace(moving) || moving;
+            if !keep {
+                wanted.set(false);
+            }
+            if new {
+                wanted.set(true);
+            }
+            let on_it = window.last_input_was_keyboard()
+                && (focus.body.is_focused(window) || focus.check.is_focused(window));
+            let follow_it = new || keep && (wanted.get() || on_it);
             place += 1;
-            div()
+            let element = div()
                 .id(("task-item", place - 1))
                 .role(Role::ListItem)
                 .track_focus(&follows)
@@ -829,7 +898,7 @@ impl AppView {
                         move |bounds, window, _| {
                             drawn.set(bounds);
                             let below = bounds.bottom() - scroll.bounds().bottom();
-                            if new && below > px(0.) {
+                            if follow_it && below > px(0.) {
                                 let mut at = scroll.offset();
                                 at.y -= below;
                                 scroll.set_offset(at);
@@ -880,7 +949,8 @@ impl AppView {
                             .into_any_element(),
                         None => task_row.into_any_element(),
                     }
-                })
+                });
+            (element, face)
         };
 
         let mut body = div()
@@ -893,17 +963,39 @@ impl AppView {
                 this.pt(px(lay.list_pad_top))
             })
             .pb(px(lay.list_pad_bottom));
-        for (index, (part, tasks)) in parts.iter().enumerate() {
-            let part = *part;
+        // The parts there are, and those with rows still leaving them.
+        let mut left: Vec<Part> = rows.items().iter().map(|item| item.part).collect();
+        left.dedup();
+        let current: Vec<Part> = parts.iter().map(|(part, _)| *part).collect();
+        let mut items_of: HashMap<Part, Vec<usize>> = HashMap::new();
+        for (at, item) in rows.items().iter().enumerate() {
+            items_of.entry(item.part).or_default().push(at);
+        }
+        let mut live_parts = 0;
+        for (position, part) in merge(&left, &current).into_iter().enumerate() {
+            let items = items_of.remove(&part).unwrap_or_default();
+            let listed = parts.iter().find(|(other, _)| *other == part);
+            let tasks: &[&Task] = listed.map_or(&[], |(_, tasks)| tasks);
             let count = tasks.len();
+            // Only rows that leave are left: what heads them has no names or presses.
+            let gone = listed.is_none();
+            let index = live_parts;
+            live_parts += usize::from(!gone);
             let open = self.part_open(part);
+            if gone && !open {
+                continue;
+            }
             let turned = match FoldKey::of(part) {
                 Some(key) => self.motions.fold(key, open, window, cx).0,
                 None => 1.,
             };
             // Apart from the part before it.
-            let apart = index > 0;
+            let apart = position > 0;
             let label = match part {
+                Part::Completed if gone => Some(("tasks-completed", String::new())),
+                Part::Overdue if gone && list == TaskList::Today => {
+                    Some(("tasks-overdue", String::new()))
+                }
                 Part::Completed => {
                     let app = cx.weak_entity();
                     body = body.child(
@@ -1008,30 +1100,42 @@ impl AppView {
                         format!("{said}, {aside}")
                     };
                     let overdue = part == Part::Overdue;
-                    body = body.child(
-                        div()
+                    let heading = div()
+                        .relative()
+                        .flex_none()
+                        .h_flex()
+                        .items_end()
+                        .gap(px(CONTROL_GAP))
+                        .mt(px(BLOCK_GAP))
+                        .pl(px(INLINE_GAP))
+                        .pb(px(INLINE_GAP))
+                        .border_b_1()
+                        .border_color(color(p.ink))
+                        .child(
+                            title(TEXT)
+                                .when(overdue, |this| this.text_color(color(p.error)))
+                                .child(said),
+                        );
+                    let counted =
+                        matches!(part, Part::Overdue | Part::Subgroup(_) | Part::Section(_));
+                    let aside = if counted {
+                        let key = format!("heading-{part:?}");
+                        Ticker::new(key, count, aside).into_any_element()
+                    } else {
+                        aside.into_any_element()
+                    };
+                    body = body.child(if gone {
+                        heading.into_any_element()
+                    } else {
+                        heading
+                            .child(label_text(p).flex_none().child(aside))
                             .id(("tasks-day", index))
                             .test_support()
                             .role(Role::Heading)
                             .aria_label(name.clone())
-                            .relative()
-                            .flex_none()
                             .child(self.marks.measure(Mark::Heading(part)))
-                            .h_flex()
-                            .items_end()
-                            .gap(px(CONTROL_GAP))
-                            .mt(px(BLOCK_GAP))
-                            .pl(px(INLINE_GAP))
-                            .pb(px(INLINE_GAP))
-                            .border_b_1()
-                            .border_color(color(p.ink))
-                            .child(
-                                title(TEXT)
-                                    .when(overdue, |this| this.text_color(color(p.error)))
-                                    .child(said),
-                            )
-                            .child(label_text(p).flex_none().child(aside)),
-                    );
+                            .into_any_element()
+                    });
                     Some(("tasks-day-list", text::tasks_of(l, &name)))
                 }
             };
@@ -1044,25 +1148,61 @@ impl AppView {
                 id.into()
             };
             let list = if open {
-                let rows: Vec<_> = tasks
-                    .iter()
-                    .map(|task| row(part, task, window, cx))
-                    .collect();
-                div()
-                    .id(id)
-                    .test_support()
-                    .role(Role::List)
-                    .aria_label(said)
-                    .relative()
-                    .v_flex()
-                    .child(self.marks.measure(Mark::List(part)))
-                    // No rule above the first row: what is over it has its own.
-                    .children(rows)
-                    .into_any_element()
+                let by_id: HashMap<TaskId, &Task> =
+                    tasks.iter().map(|&task| (task.id, task)).collect();
+                let mut drawn_rows = Vec::new();
+                for &at in &items {
+                    let item = &rows.items()[at];
+                    let id = item.key;
+                    // The one to be seen is not hurried.
+                    let wanted = item.wanted.get() || added == Some(id);
+                    if !wanted && item.out_of_view(&task_scroll) {
+                        item.hurry();
+                    }
+                    let look = item.look(now);
+                    if look.moving {
+                        window.request_animation_frame();
+                    }
+                    let (drawn_row, face) = if item.leaving() {
+                        let Some(face) = &item.face else { continue };
+                        let ghost = leaving_row(id, face, look.check, color(p.rule), cx);
+                        (ghost, None)
+                    } else {
+                        let Some(task) = by_id.get(&id) else { continue };
+                        let moving = look.moving || turned < 1.;
+                        let (element, face) = row(
+                            part,
+                            task,
+                            moving,
+                            &item.was_moving,
+                            &item.wanted,
+                            window,
+                            cx,
+                        );
+                        (element.into_any_element(), Some(face))
+                    };
+                    drawn_rows.push(item.frame(look, drawn_row));
+                    if face.is_some() {
+                        rows.items_mut()[at].face = face;
+                    }
+                }
+                let list = div().relative().v_flex();
+                if gone {
+                    list.children(drawn_rows).into_any_element()
+                } else {
+                    list.id(id)
+                        .test_support()
+                        .role(Role::List)
+                        .aria_label(said)
+                        .child(self.marks.measure(Mark::List(part)))
+                        // No rule above the first row: what is over it has its own.
+                        .children(drawn_rows)
+                        .into_any_element()
+                }
             } else {
                 // A part that is closing keeps no focus, names or presses.
-                let mut rows = Vec::new();
-                for task in tasks {
+                let mut closing = Vec::new();
+                for &task in tasks {
                     let (name, detail) = describe(part, task);
                     let row = TaskRow::new(
                         row_id(task.id),
@@ -1076,12 +1216,12 @@ impl AppView {
                     .detail(detail)
                     .inert();
                     let item = div().flex_none().border_b_1().border_color(color(p.rule));
-                    rows.push(item.child(row));
+                    closing.push(item.child(row));
                 }
                 div()
                     .debug_selector(|| "part-leaving".into())
                     .v_flex()
-                    .children(rows)
+                    .children(closing)
                     .into_any_element()
             };
             body = body.child(match FoldKey::of(part) {
@@ -1094,8 +1234,38 @@ impl AppView {
                 None => list,
             });
         }
+        self.motions.tasks = rows;
         body
     }
+}
+
+/// A task only painted, on its way out.
+fn leaving_row(
+    id: TaskId,
+    face: &Face,
+    ticking: Option<(f32, f32)>,
+    rule: Hsla,
+    cx: &mut App,
+) -> AnyElement {
+    let row = TaskRow::new(
+        row_id(id),
+        box_id(id),
+        SharedString::default(),
+        SharedString::default(),
+        breakable_name(&face.title),
+        face.completed || ticking.is_some(),
+        RowFocus::new(cx),
+    )
+    .detail(face.detail.clone())
+    .ticking(ticking)
+    .inert();
+    div()
+        .debug_selector(move || format!("leaving-{id}"))
+        .flex_none()
+        .border_b_1()
+        .border_color(rule)
+        .child(row)
+        .into_any_element()
 }
 
 /// What the list shows with nothing to show: an invitation on the empty grid.

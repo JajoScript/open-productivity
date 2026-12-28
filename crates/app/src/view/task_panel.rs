@@ -7,6 +7,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::component::{
@@ -33,6 +34,7 @@ use super::drag::{DragSource, Dragged, Mark};
 use super::parts::{follow, label_text};
 use super::scale::*;
 use super::tasks::pending_in;
+use super::ticks::Epoch;
 use super::transitions::{self, FoldKey};
 use crate::state::{Section, TaskList};
 use crate::theme::{self, color};
@@ -899,6 +901,7 @@ impl AppView {
             at_row - 1
         };
         let tops = self.children(None);
+        self.sync_group_rows(cx);
         for (at, &top) in tops.iter().enumerate() {
             rows.push(if target == Some(Target::Rename(top)) {
                 self.edit_row(false, next(), window, cx)
@@ -950,6 +953,19 @@ impl AppView {
         self.motions
             .menu
             .toward(menu.is_some(), transitions::CLOSE, window, cx);
+    }
+
+    /// Which groups change place. Those that arrive or leave have their own movement.
+    fn sync_group_rows(&mut self, cx: &mut Context<Self>) {
+        let live: Vec<((), GroupId)> = self.shown_groups().into_iter().map(|id| ((), id)).collect();
+        let now = cx.background_executor().now();
+        let still = transitions::still(cx) || self.drag.is_some();
+        let epoch = cx.global::<Epoch>().0;
+        let rows = &mut self.motions.groups;
+        rows.update(epoch, &live, now, still, |_, _| Duration::ZERO);
+        for item in rows.items() {
+            item.height.set(NAV_ITEM_HEIGHT);
+        }
     }
 
     fn leaving_row(&mut self, id: GroupId, cx: &mut Context<Self>) -> AnyElement {
@@ -1071,7 +1087,22 @@ impl AppView {
             dragged: self.dragged() == Some(Dragged::Group(id)),
             target: self.drop_into() == Some(Some(id)),
         };
+        let now = cx.background_executor().now();
+        let offset = self
+            .motions
+            .groups
+            .items()
+            .iter()
+            .find(|item| item.key == id && !item.leaving())
+            .map_or(0., |item| {
+                let look = item.look(now);
+                if look.moving {
+                    window.request_animation_frame();
+                }
+                look.offset
+            });
         self.followed(at, window, cx)
+            .when(offset != 0., |this| this.top(px(offset)))
             .child(self.marks.measure(Mark::Group(id)))
             .child(row)
             .into_any_element()

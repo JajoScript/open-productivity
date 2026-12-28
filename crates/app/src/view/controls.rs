@@ -23,6 +23,7 @@ use gpui_kit::{
 use super::drag::DragSource;
 use super::parts::{label_text, title};
 use super::scale::*;
+use super::ticks::{Ticker, check_square, ticking};
 use crate::fonts;
 use crate::theme::{self, Palette, color};
 
@@ -577,14 +578,14 @@ fn mark_icon(id: &'static str, name: SharedString, glyph: Glyph, ink: Hsla) -> i
 }
 
 /// What a row says of a task besides its title.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RowDetail {
     /// The group the task is in, where the list does not say it.
     pub place: Option<SharedString>,
     /// When it is due, and whether that day is already past.
     pub due: Option<(SharedString, bool)>,
-    /// How many of its steps are done, as "2/5".
-    pub steps: Option<SharedString>,
+    /// How many of its steps are done, as "2/5", and a number that grows with it.
+    pub steps: Option<(usize, SharedString)>,
     /// The name of each mark the task has.
     pub urgent: Option<SharedString>,
     pub important: Option<SharedString>,
@@ -659,6 +660,8 @@ pub struct TaskRow {
     /// It is the one being dragged: it stays in its place, dimmed.
     dragged: bool,
     inert: bool,
+    /// How far its box is on the way of being completed, in a row that leaves.
+    ticking: Option<(f32, f32)>,
 }
 
 impl TaskRow {
@@ -688,7 +691,13 @@ impl TaskRow {
             drag: None,
             dragged: false,
             inert: false,
+            ticking: None,
         }
+    }
+
+    pub fn ticking(mut self, ticking: Option<(f32, f32)>) -> Self {
+        self.ticking = ticking;
+        self
     }
 
     /// Only painted, in a part that is closing.
@@ -738,9 +747,11 @@ impl RenderOnce for TaskRow {
         let on_box = !inert && focus_visible(&self.focus.check, window);
         let focused = !inert && (on_box || focus_visible(&self.focus.body, window));
         // Kept here and not left to a hover style: the box and the title change color too.
-        let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
+        let hovered =
+            (!inert).then(|| window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false));
         let dragged = self.dragged;
-        let inverted = !inert && !dragged && (self.open || focused || *hovered.read(cx));
+        let over = hovered.as_ref().is_some_and(|hovered| *hovered.read(cx));
+        let inverted = !inert && !dragged && (self.open || focused || over);
         let paper = color(p.paper);
         let quiet = if theme::is_dark(cx) {
             p.rule
@@ -763,23 +774,8 @@ impl RenderOnce for TaskRow {
         let detail = self.detail;
         let error = color(p.error);
 
-        let mark = div()
-            .flex_none()
-            .size(px(CHECK_ROW))
-            .h_flex()
-            .items_center()
-            .justify_center()
-            .map(|this| {
-                if completed {
-                    this.bg(soft).child(
-                        Icon::new(IconName::Check)
-                            .size(px(ICON_SMALL))
-                            .text_color(if inverted { fill } else { paper }),
-                    )
-                } else {
-                    this.border_2().border_color(ink)
-                }
-            });
+        let tick = if inverted { fill } else { paper };
+        let mark = check_square(CHECK_ROW, completed, self.ticking, ink, soft, tick);
         // The row looks the same with the focus on either control: the box says it is its.
         // Around a square of its own, so the border of the box does not move the line.
         let mark = div()
@@ -816,7 +812,8 @@ impl RenderOnce for TaskRow {
                 .child(said)
         });
         let after_due = due.is_some();
-        let steps = detail.steps.map(|said| {
+        let id = self.id.clone();
+        let steps = detail.steps.map(|(value, said)| {
             div()
                 .h_flex()
                 .items_center()
@@ -835,7 +832,13 @@ impl RenderOnce for TaskRow {
                         this.child(icon.id("row-steps").test_support())
                     }
                 })
-                .child(said)
+                .map(|this| {
+                    if inert {
+                        this.child(said)
+                    } else {
+                        this.child(Ticker::new(format!("steps-{id}"), value, said))
+                    }
+                })
         });
         let marks = (detail.urgent.is_some() || detail.important.is_some()).then(|| {
             div()
@@ -987,10 +990,12 @@ impl RenderOnce for TaskRow {
 
         div()
             .id((self.id, "row"))
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
+            .when_some(hovered, |this, hovered| {
+                this.on_hover(move |over, _, cx| {
+                    hovered.update(cx, |hovered, cx| {
+                        *hovered = *over;
+                        cx.notify();
+                    })
                 })
             })
             // The space around the box opens too, as the rest of the row.
@@ -1120,6 +1125,7 @@ impl RenderOnce for Disclosure {
         let on_press = self.on_press;
         let chevron = chevron(self.turned);
 
+        let counted = format!("{}", self.id);
         Pressable::new(self.id)
             .accessibility_label(self.name)
             .aria_expanded(self.open)
@@ -1140,7 +1146,7 @@ impl RenderOnce for Disclosure {
             .hover(|style| style.bg(hover))
             .child(chevron)
             .child(title(TEXT).child(self.label))
-            .child(label_text(p).child(self.count.to_string()))
+            .child(label_text(p).child(Ticker::new(counted, self.count, self.count.to_string())))
             .when(focused, |this| this.child(focus_line(Line::Inside(ink))))
     }
 }
@@ -1346,6 +1352,7 @@ impl NavItem {
 
 impl RenderOnce for NavItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let counted = format!("{}", self.id);
         let p = theme::palette(cx);
         let handle = self
             .focus
@@ -1416,7 +1423,7 @@ impl RenderOnce for NavItem {
                         .justify_end()
                         .text_size(px(TEXT_SECONDARY))
                         .text_color(color(quiet))
-                        .child(count.to_string()),
+                        .child(Ticker::new(counted, count, count.to_string())),
                 )
             })
             // Collapsed, the name appears next to the icon under the cursor.
@@ -1876,6 +1883,8 @@ pub struct CheckBox {
     small: bool,
     focus: Option<FocusHandle>,
     on_press: Option<OnPress>,
+    /// What it is the box of, where its id does not say it.
+    of: SharedString,
 }
 
 impl CheckBox {
@@ -1887,7 +1896,13 @@ impl CheckBox {
             small: false,
             focus: None,
             on_press: None,
+            of: SharedString::default(),
         }
+    }
+
+    pub fn of(mut self, of: impl ToString) -> Self {
+        self.of = of.to_string().into();
+        self
     }
 
     /// The size of the one in a row, with the same room around it to be pressed.
@@ -1924,24 +1939,9 @@ impl RenderOnce for CheckBox {
         } else {
             (CHECK_DETAIL, CHECK_DETAIL)
         };
-        let mark = div()
-            .relative()
-            .flex_none()
-            .size(px(side))
-            .h_flex()
-            .items_center()
-            .justify_center()
-            .map(|this| {
-                if self.checked {
-                    this.bg(ink).child(
-                        Icon::new(IconName::Check)
-                            .size(px(ICON_SMALL))
-                            .text_color(color(p.paper)),
-                    )
-                } else {
-                    this.border_2().border_color(ink)
-                }
-            })
+        let key: SharedString = format!("{}{}", self.id, self.of).into();
+        let ticking = ticking(key, self.checked, window, cx);
+        let mark = check_square(side, self.checked, ticking, ink, ink, color(p.paper))
             .when(focused, |this| {
                 this.child(focus_line(Line::Outside(ink, border)))
             });
@@ -2122,6 +2122,7 @@ pub struct GroupRow {
 
 impl RenderOnce for GroupRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let counted = format!("{}", self.id);
         let p = theme::palette(cx);
         let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
         let (more_id, more_name, more_focus, on_more) = self.more;
@@ -2207,7 +2208,7 @@ impl RenderOnce for GroupRow {
                         .flex_none()
                         .text_size(px(TEXT_SECONDARY))
                         .text_color(color(soft))
-                        .child(count.to_string()),
+                        .child(Ticker::new(counted, count, count.to_string())),
                 )
             });
 

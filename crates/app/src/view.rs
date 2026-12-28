@@ -13,6 +13,7 @@ mod move_picker;
 mod panel;
 mod parts;
 mod reschedule;
+mod rows;
 pub(crate) mod scale;
 mod settings;
 mod sidebar;
@@ -20,11 +21,13 @@ mod subtasks;
 mod task_detail;
 mod task_panel;
 mod tasks;
+mod ticks;
 mod transitions;
 mod welcome;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -848,6 +851,21 @@ fn settings_props(
 }
 
 impl AppView {
+    /// What rows and numbers on screen are of: another workspace, list, day or language.
+    fn sync_epoch(&mut self, cx: &mut Context<Self>) {
+        let mut what = DefaultHasher::new();
+        if let Screen::Workspace(ws) = &self.session.screen {
+            ws.root.hash(&mut what);
+        }
+        std::mem::discriminant(&self.session.section).hash(&mut what);
+        if let Section::Tasks(list) = self.session.section {
+            format!("{list:?}").hash(&mut what);
+        }
+        std::mem::discriminant(&self.session.language()).hash(&mut what);
+        self.today().hash(&mut what);
+        cx.set_global(ticks::Epoch(what.finish()));
+    }
+
     pub fn set_language(
         &mut self,
         language: Option<Language>,
@@ -943,7 +961,12 @@ impl Render for AppView {
             self.drag = None;
         }
         self.marks.clear();
+        self.sync_epoch(cx);
+        if self.detail.is_none() {
+            self.motions.steps = Default::default();
+        }
         self.sync_detail(window, cx);
+        self.sync_step_rows(cx);
         self.sync_menu_motion(window, cx);
         self.follow_rows(window, cx);
         let l = self.session.language();

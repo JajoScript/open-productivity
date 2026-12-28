@@ -445,6 +445,7 @@ impl AppView {
                 text::completed_box(l),
                 task.completed_at.is_some(),
             )
+            .of(id)
             .on_press(move |_, cx| {
                 app.update(cx, |this, cx| this.toggle_task(id, cx)).ok();
             })

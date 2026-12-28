@@ -15,15 +15,22 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Window, canvas, div, px};
+use gpui_kit::{App, Div, SharedString, Window, canvas, div, px};
 
-use open_productivity_core::GroupId;
+use open_productivity_core::{GroupId, TaskId};
 
-use super::tasks::Part;
+use super::rows::Rows;
+use super::tasks::{Face, Part};
 
 pub(super) const OPEN: Duration = Duration::from_millis(200);
 /// Leaving is always shorter than arriving.
 pub(super) const CLOSE: Duration = Duration::from_millis(150);
+/// The box of what is completed fills, and then, a moment into it, its mark is drawn.
+pub(super) const FILL: Duration = Duration::from_millis(100);
+pub(super) const TICK: Duration = Duration::from_millis(150);
+pub(super) const STAGGER: Duration = Duration::from_millis(40);
+/// How far a number comes from when it changes.
+pub(super) const SHIFT_NUMBER: f32 = 3.;
 /// How far a menu comes from, and a panel or a notice.
 pub(super) const SHIFT: f32 = 4.;
 pub(super) const SHIFT_PANEL: f32 = 8.;
@@ -36,7 +43,7 @@ pub(super) struct MovingInTests;
 #[cfg(test)]
 impl gpui_kit::Global for MovingInTests {}
 
-fn still(cx: &App) -> bool {
+pub(super) fn still(cx: &App) -> bool {
     #[cfg(test)]
     if !cx.has_global::<MovingInTests>() {
         return true;
@@ -45,7 +52,7 @@ fn still(cx: &App) -> bool {
 }
 
 /// The y of the curve at the time `x`, both from 0 to 1.
-fn smooth_out(x: f32) -> f32 {
+pub(super) fn smooth_out(x: f32) -> f32 {
     let [x1, y1, x2, y2] = SMOOTH_OUT;
     let at = |a: f32, b: f32, s: f32| {
         let r = 1. - s;
@@ -169,6 +176,12 @@ impl Fold {
     }
 }
 
+/// What a step that leaves is painted with.
+pub(super) struct StepFace {
+    pub title: SharedString,
+    pub completed: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum FoldKey {
     Overdue,
@@ -197,6 +210,10 @@ pub(super) struct Motions {
     pub(super) menu_of: Option<GroupId>,
     pub(super) notices: Transition,
     folds: HashMap<FoldKey, Fold>,
+    /// The rows of the list, the steps of the detail and the groups of the panel.
+    pub(super) tasks: Rows<Part, TaskId, Face>,
+    pub(super) steps: Rows<(), TaskId, StepFace>,
+    pub(super) groups: Rows<(), GroupId, ()>,
 }
 
 impl Motions {

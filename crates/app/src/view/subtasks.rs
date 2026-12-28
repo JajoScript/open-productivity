@@ -5,7 +5,9 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::base::Button as Pressable;
 use gpui_kit::component::{
@@ -30,6 +32,8 @@ use super::parts::{breakable_name, label_text};
 use super::scale::*;
 use super::task_detail::{TaskDetail, one_line, redraw_on_new_width};
 use super::tasks::paste_in_one_line;
+use super::ticks::{Epoch, Ticker, check_square};
+use super::transitions::{self, StepFace};
 use crate::text;
 use crate::theme::{self, Palette, color};
 
@@ -107,12 +111,16 @@ fn placed(
     bounds: Rc<Cell<Bounds<Pixels>>>,
     reveal: Rc<Cell<Option<Reveal>>>,
     scroll: ScrollHandle,
+    moving: bool,
 ) -> impl IntoElement {
     canvas(
         move |drawn, window, _| {
             bounds.set(drawn);
             if reveal.get() == Some(what) {
-                reveal.set(None);
+                // While rows are moving it is not where it will end up.
+                if !moving {
+                    reveal.set(None);
+                }
                 bring_into_view(&scroll, drawn, window);
             }
         },
@@ -122,6 +130,53 @@ fn placed(
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// A step only painted, on its way out.
+fn leaving_step(id: TaskId, face: &StepFace, p: Palette) -> AnyElement {
+    let ink = color(p.ink);
+    let mark = check_square(CHECK_ROW, face.completed, None, ink, ink, color(p.paper));
+    div()
+        .debug_selector(move || format!("leaving-{id}"))
+        .flex_none()
+        .h_flex()
+        .items_start()
+        .gap(px(ROW_PAD - (CHECK_TARGET - CHECK_ROW) / 2.))
+        .border_b_1()
+        .border_color(color(p.rule_faint))
+        .child(
+            div()
+                .flex_none()
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .size(px(CHECK_TARGET))
+                .ml(px(-(CHECK_TARGET - CHECK_ROW) / 2.))
+                .mt(px((FIELD_HEIGHT - CHECK_TARGET) / 2.))
+                .child(mark),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(FIELD_HEIGHT))
+                .h_flex()
+                .py(px(LABEL_GAP))
+                .pr(px(BLOCK_GAP))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(TEXT))
+                        .line_height(px(STEP_LINE))
+                        .text_color(color(if face.completed { p.ink_soft } else { p.ink }))
+                        .when(face.completed, |this| this.line_through())
+                        .child(breakable_name(&face.title)),
+                ),
+        )
+        // The room of the button to delete.
+        .child(div().flex_none().w(px(SMALL_BUTTON)))
+        .into_any_element()
 }
 
 fn step_id(part: &str, id: TaskId) -> gpui_kit::ElementId {
@@ -177,7 +232,7 @@ impl AppView {
         {
             steps.edit = None;
         }
-        for id in ids {
+        for &id in &ids {
             steps.focus.entry(id).or_insert_with(|| {
                 let row = cx.focus_handle();
                 let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
@@ -191,6 +246,32 @@ impl AppView {
                     _followed: followed,
                 }
             });
+        }
+    }
+
+    /// Before drawing: which steps arrive, leave or change place.
+    pub(super) fn sync_step_rows(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.open_task_of_detail() else {
+            return;
+        };
+        let live: Vec<((), TaskId)> = task.subtasks.iter().map(|step| ((), step.id)).collect();
+        let faces: Vec<StepFace> = task
+            .subtasks
+            .iter()
+            .map(|step| StepFace {
+                title: step.title.clone().into(),
+                completed: step.completed_at.is_some(),
+            })
+            .collect();
+        let mut what = DefaultHasher::new();
+        (cx.global::<Epoch>().0, task.id).hash(&mut what);
+        let now = cx.background_executor().now();
+        let still = transitions::still(cx) || self.drag.is_some();
+        let rows = &mut self.motions.steps;
+        rows.update(what.finish(), &live, now, still, |_, _| Duration::ZERO);
+        let mut faces = faces.into_iter();
+        for item in rows.items_mut().iter_mut().filter(|item| !item.leaving()) {
+            item.face = faces.next();
         }
     }
 
@@ -439,6 +520,12 @@ impl AppView {
         handle.focus(window, cx);
     }
 
+    fn steps_moving(&self, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        let items = self.motions.steps.items();
+        items.iter().any(|item| item.look(now).moving)
+    }
+
     pub(super) fn steps_section(
         &self,
         detail: &TaskDetail,
@@ -454,12 +541,35 @@ impl AppView {
             .iter()
             .filter(|step| step.completed_at.is_some())
             .count();
-        let rows: Vec<AnyElement> = task
-            .subtasks
-            .iter()
-            .enumerate()
-            .filter_map(|(at, step)| self.step_row(detail, step, at, count, p, window, cx))
-            .collect();
+        let now = cx.background_executor().now();
+        let moving = self.steps_moving(cx);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for item in self.motions.steps.items() {
+            if item.out_of_view(&detail.scroll) {
+                item.hurry();
+            }
+            let look = item.look(now);
+            if look.moving {
+                window.request_animation_frame();
+            }
+            let row = if item.leaving() {
+                item.face
+                    .as_ref()
+                    .map(|face| leaving_step(item.key, face, p))
+            } else {
+                task.subtasks
+                    .iter()
+                    .position(|step| step.id == item.key)
+                    .and_then(|at| {
+                        let step = &task.subtasks[at];
+                        self.step_row(detail, step, at, count, p, window, cx)
+                    })
+            };
+            if let Some(row) = row {
+                rows.push(item.frame(look, row).into_any_element());
+            }
+        }
+        let listed = !rows.is_empty();
         div()
             .id("steps")
             .test_support()
@@ -479,26 +589,33 @@ impl AppView {
                                 .test_support()
                                 .role(Role::Label)
                                 .aria_label(said.clone())
-                                .child(said),
+                                .child(Ticker::new(
+                                    format!("steps-done-{}", task.id),
+                                    done * 1000 + count,
+                                    said,
+                                )),
                         )
                     }),
             )
-            .when(count > 0, |this| {
-                this.child(
-                    div()
-                        .id("steps-list")
+            .when(listed, |this| {
+                let list = div()
+                    .relative()
+                    .v_flex()
+                    .border_t_1()
+                    .border_color(color(p.rule));
+                this.child(if count > 0 {
+                    list.id("steps-list")
                         .test_support()
                         .role(Role::List)
                         .aria_label(text::subtasks(l))
-                        .relative()
-                        .v_flex()
-                        .border_t_1()
-                        .border_color(color(p.rule))
                         .child(self.marks.measure(Mark::Steps))
-                        .children(rows),
-                )
+                        .children(rows)
+                        .into_any_element()
+                } else {
+                    list.children(rows).into_any_element()
+                })
             })
-            .child(self.add_step_field(detail, count == 0, p, window, cx))
+            .child(self.add_step_field(detail, count == 0, moving, p, window, cx))
             .into_any_element()
     }
 
@@ -712,6 +829,7 @@ impl AppView {
                 focus.bounds.clone(),
                 detail.steps.reveal.clone(),
                 detail.scroll.clone(),
+                self.steps_moving(cx),
             ))
             .child(check)
             .child(content)
@@ -727,6 +845,7 @@ impl AppView {
         &self,
         detail: &TaskDetail,
         alone: bool,
+        moving: bool,
         p: Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -781,6 +900,7 @@ impl AppView {
                 detail.steps.add_bounds.clone(),
                 detail.steps.reveal.clone(),
                 detail.scroll.clone(),
+                moving,
             ))
             .into_any_element()
     }
