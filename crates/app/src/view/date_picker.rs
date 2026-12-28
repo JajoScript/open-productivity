@@ -164,7 +164,8 @@ impl DateField {
         let calendar = cx.focus_handle();
         // Tab or a click took the focus somewhere else: it stays there.
         let left = cx.on_focus_out(&calendar, window, |this, _, window, cx| {
-            if !this.pressing_button(window) {
+            // Also said when the window is left, with everything still in use.
+            if window.is_window_active() && !this.pressing_button(window) {
                 this.close(cx);
             }
         });

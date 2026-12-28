@@ -65,7 +65,8 @@ impl PickerState {
                     .field_bounds
                     .get()
                     .contains(&window.mouse_position());
-            if !pressing {
+            // Also said when the window is left, with everything still in use.
+            if window.is_window_active() && !pressing {
                 this.close_picker(cx);
             }
         });

@@ -136,7 +136,7 @@ impl PanelState {
         let menu_focus = cx.focus_handle();
         let menu_left = cx.on_focus_out(&menu_focus, window, |this, _, window, cx| {
             // A press on its button closes it there.
-            if !this.pressing_more(window) {
+            if window.is_window_active() && !this.pressing_more(window) {
                 this.close_menu(cx);
             }
         });
