@@ -1696,6 +1696,38 @@ mod tests {
     }
 
     #[test]
+    fn completing_a_task_that_repeats_adds_the_next_one_to_the_list_and_reopening_takes_it_out() {
+        use open_productivity_core::recurrence::{self, Every, Recurrence};
+
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), None);
+        session.create(&env.ws_parent.join("A"));
+        let today = jiff::ZonedDateTime::now().date();
+        let id = session.add_task_on("one", Some(today)).unwrap();
+        let rule = Recurrence {
+            interval: 1,
+            every: Every::Days,
+            from: recurrence::From::Due,
+        };
+        let db = session.database.as_mut().unwrap();
+        db.set_task_recurrence(&id, Some(rule), today).unwrap();
+        // Not a change, but it reads the list again, where the rule is now.
+        session.set_task_completed(&id, false);
+        assert_eq!(session.tasks().len(), 1);
+
+        session.set_task_completed(&id, true);
+        let tasks = session.tasks();
+        assert_eq!(tasks.len(), 2);
+        let next = tasks.iter().find(|t| t.completed_at.is_none()).unwrap();
+        assert_ne!(next.id, id);
+        assert!(next.due.unwrap().date > today);
+
+        session.set_task_completed(&id, false);
+        assert_eq!(session.tasks().len(), 1);
+        assert!(session.tasks()[0].completed_at.is_none());
+    }
+
+    #[test]
     fn picker_failure_is_shown() {
         let env = env();
         let mut session = Session::start(env.dirs.clone(), None);
