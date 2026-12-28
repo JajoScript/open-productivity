@@ -18,7 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AccessibleAction, AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle,
     Focusable as _, KeyDownEvent, KeyboardButton, MouseButton, Pixels, Role, ScrollHandle,
-    SharedString, Subscription, TestSupportExt as _, Window, canvas, div, point, px, relative,
+    SharedString, Subscription, TestSupportExt as _, Window, canvas, div, point, px,
 };
 
 use open_productivity_core::{Subtask, Task, TaskId};
@@ -243,7 +243,10 @@ impl AppView {
     }
 
     fn edit_step(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_step(cx);
+        // One that could not be saved stays open: another would take its place.
+        if !self.commit_step(cx) {
+            return;
+        }
         let Some(title) = self
             .open_task_of_detail()
             .and_then(|task| task.subtasks.iter().find(|step| step.id == id))
@@ -253,7 +256,8 @@ impl AppView {
         };
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 6)
+                // As many rows as it takes: all of the text is seen.
+                .auto_grow(1, 100)
                 .submit_on_enter(true)
         });
         // Written in, and not given as its value, to leave the cursor at the end.
@@ -267,10 +271,14 @@ impl AppView {
                 window,
                 move |this, _, event, window, cx| match event {
                     InputEvent::PressEnter { .. } => {
-                        this.commit_step(cx);
-                        this.focus_step(id, window, cx);
+                        if this.commit_step(cx) {
+                            this.focus_step(id, window, cx);
+                        }
                     }
-                    InputEvent::Blur => this.commit_step(cx),
+                    // Also said when the window is left, with the field still in use.
+                    InputEvent::Blur if window.is_window_active() => {
+                        this.commit_step(cx);
+                    }
                     _ => {}
                 },
             );
@@ -287,19 +295,24 @@ impl AppView {
     }
 
     /// Saves the text being changed, if there is one, and closes its field. An empty one
-    /// leaves the step as it was.
-    fn commit_step(&mut self, cx: &mut Context<Self>) {
+    /// leaves the step as it was. `false` if it could not be saved: the field stays, with
+    /// what was written.
+    fn commit_step(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(edit) = self
             .detail
-            .as_mut()
-            .and_then(|detail| detail.steps.edit.take())
+            .as_ref()
+            .and_then(|detail| detail.steps.edit.as_ref())
         else {
-            return;
+            return true;
         };
-        let typed = one_line(&edit.field.read(cx).value());
-        self.session.rename_subtask(&edit.id, &typed);
+        let (id, typed) = (edit.id, one_line(&edit.field.read(cx).value()));
+        let saved = self.session.rename_subtask(&id, &typed);
+        if saved && let Some(detail) = &mut self.detail {
+            detail.steps.edit = None;
+        }
         self.changed(cx);
         cx.notify();
+        saved
     }
 
     fn cancel_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -570,7 +583,8 @@ impl AppView {
                         .appearance(false)
                         // The smallest paddings the library has, for a row of one line.
                         .with_size(Size::XSmall)
-                        .text_size(px(TEXT)),
+                        .text_size(px(TEXT))
+                        .line_height(px(STEP_LINE)),
                 )
                 .into_any_element(),
             None => {
@@ -612,12 +626,15 @@ impl AppView {
                     .justify_start()
                     .cursor_pointer()
                     .py(px(LABEL_GAP))
+                    // The field takes this much on that side, its border, its padding and the
+                    // room the library leaves for the cursor, so both break into the same lines.
+                    .pr(px(BLOCK_GAP))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .text_size(px(TEXT))
-                            .line_height(relative(1.4))
+                            .line_height(px(STEP_LINE))
                             .text_color(if completed { soft } else { ink })
                             .when(completed, |this| this.line_through())
                             .child(breakable_name(&step.title)),
@@ -775,6 +792,16 @@ impl AppView {
         self.detail.as_ref().map_or(String::new(), |detail| {
             detail.steps.add.read(cx).value().to_string()
         })
+    }
+
+    /// What the field of the step being edited has.
+    pub(super) fn step_edited(&self, cx: &App) -> String {
+        self.detail
+            .as_ref()
+            .and_then(|detail| detail.steps.edit.as_ref())
+            .map_or(String::new(), |edit| {
+                edit.field.read(cx).value().to_string()
+            })
     }
 
     pub(super) fn typing_step(&self, window: &Window, cx: &App) -> bool {

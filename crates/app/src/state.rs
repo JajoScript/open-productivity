@@ -710,21 +710,28 @@ impl Session {
     }
 
     /// As with a task: the same title is not a change, and an empty one is not saved.
-    pub fn rename_subtask(&mut self, id: &TaskId, title: &str) {
+    /// `false` only if it could not be saved.
+    pub fn rename_subtask(&mut self, id: &TaskId, title: &str) -> bool {
         let same = self
             .tasks
             .iter()
             .flat_map(|task| &task.subtasks)
             .any(|step| step.id == *id && step.title == title.trim());
-        let Some(db) = &mut self.database else { return };
         if same {
-            return;
+            return true;
         }
+        let Some(db) = &mut self.database else {
+            return false;
+        };
         match db.rename_subtask(id, title) {
             Ok(()) => self.task_saved(),
             Err(TaskError::EmptyTitle) => {}
-            Err(e) => self.task_failed(&e),
+            Err(e) => {
+                self.task_failed(&e);
+                return false;
+            }
         }
+        true
     }
 
     pub fn set_subtask_completed(&mut self, id: &TaskId, completed: bool) {

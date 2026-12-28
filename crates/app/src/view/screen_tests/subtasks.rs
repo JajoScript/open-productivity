@@ -9,7 +9,9 @@ use open_productivity_core::{Language, TaskId};
 
 use super::drag::{drag, hold, line, release, run_frames};
 use super::sync::{SECOND, Spy, launch};
-use super::tasks::{add_all, click, has_focus, key, on_tasks, row, titles};
+use super::tasks::{
+    add_all, block_saving, click, has_focus, key, on_tasks, row, switch_windows, titles,
+};
 use super::*;
 use crate::state::{Section, TaskList};
 use crate::testing::{machine, open_on};
@@ -453,7 +455,8 @@ fn steps_are_ordered_by_dragging(cx: &mut TestAppContext) {
         let to = over(&mut app, "A", 0.2);
         hold(&mut app, from, to);
         assert!(line(&mut app).is_some());
-        assert!(app.present("drag-copy"));
+        let copy = bounds(&mut app, "drag-copy");
+        assert!(copy.right() <= px(window.0), "{copy:?}");
         let trash = part(&mut app, "delete-shown", "C");
         assert!(!app.present(trash));
         release(&mut app, to);
@@ -687,4 +690,171 @@ fn a_change_of_steps_is_published(cx: &mut TestAppContext) {
     add_step(&mut app, "A");
     app.pass(5 * SECOND);
     assert_eq!(spy.started().len(), before + 1);
+}
+
+#[gpui_kit::test]
+fn switching_windows_keeps_the_step_being_edited(cx: &mut TestAppContext) {
+    for window in [WIDE, SMALL] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = with_steps(cx, &tmp, window, &["A"]);
+        click_part(&mut app, "text", "A");
+        app.cx.update(|window, cx| window.input(" med", cx));
+        app.frame();
+        switch_windows(&mut app);
+        assert!(app.present("step-field"));
+        app.cx.update(|window, cx| window.input("io", cx));
+        app.frame();
+        key(&mut app, "enter");
+        assert_eq!(names(&mut app, "Uno"), ["A medio"]);
+        assert!(has_part_focus(&mut app, "text", "A medio"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_step_that_cannot_be_saved_stays_in_its_field(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = with_steps(cx, &tmp, WIDE, &["A", "B"]);
+    let lock = block_saving(&tmp);
+    click_part(&mut app, "text", "A");
+    retype(&mut app, "cambiada");
+    key(&mut app, "enter");
+    assert!(app.present("step-field"));
+    assert!(
+        app.label("notice")
+            .starts_with("No se pudo guardar la tarea")
+    );
+    // Also leaving it, and going to another step: what was written is still there.
+    click(&mut app, "step-new");
+    click_part(&mut app, "text", "B");
+    assert_eq!(
+        app.view.read_with(app.cx, |v, cx| v.step_edited(cx)),
+        "cambiada"
+    );
+    std::fs::remove_dir(&lock).unwrap();
+    click(&mut app, "step-field");
+    key(&mut app, "enter");
+    assert!(!app.present("step-field"));
+    assert_eq!(names(&mut app, "Uno"), ["cambiada", "B"]);
+    assert!(!app.present("notice"));
+}
+
+#[gpui_kit::test]
+fn closing_with_a_step_that_cannot_be_saved_closes_as_with_the_note(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = with_steps(cx, &tmp, WIDE, &["A"]);
+    let _lock = block_saving(&tmp);
+    click_part(&mut app, "text", "A");
+    retype(&mut app, "cambiada");
+    click(&mut app, "detail-close");
+    assert!(!app.present("detail"));
+    assert!(app.present("notice"));
+    assert_eq!(names(&mut app, "Uno"), ["A"]);
+}
+
+#[gpui_kit::test]
+fn the_row_of_a_long_step_is_as_tall_while_it_is_edited(cx: &mut TestAppContext) {
+    let two = "una subtarea con un texto tan largo que no cabe en una sola linea";
+    let many = [two; 9].join(" ");
+    for window in [WIDE, SMALL] {
+        for long in [two, many.as_str()] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut app = with_steps(cx, &tmp, window, &[long]);
+            let row = part(&mut app, "row", long);
+            let height = bounds(&mut app, row.clone()).size.height;
+            // Over the start of the text: the middle of a tall row may be out of view.
+            let from = bounds(&mut app, row.clone()).origin + point(px(80.), px(12.));
+            app.cx.update(|window, cx| {
+                window.pointer_move(from, None, cx);
+                window.pointer_down(from, MouseButton::Left, cx);
+                window.pointer_up(from, MouseButton::Left, cx);
+            });
+            app.cx.run_until_parked();
+            run_frames(&mut app, Duration::from_millis(100));
+            assert!(app.present("step-field"));
+            let edited = bounds(&mut app, row).size.height;
+            assert!(
+                (edited - height).abs() <= px(1.),
+                "{window:?}: {edited:?} and not {height:?}"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_box_and_the_button_of_the_step_being_edited_work(cx: &mut TestAppContext) {
+    for window in [WIDE, SMALL] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = with_steps(cx, &tmp, window, &["A", "B"]);
+        click_part(&mut app, "text", "A");
+        retype(&mut app, "cambiada");
+        click_part(&mut app, "check", "A");
+        assert_eq!(
+            steps(&mut app, "Uno"),
+            [("cambiada".into(), true), ("B".into(), false)]
+        );
+        assert!(!app.present("step-field"));
+        click_part(&mut app, "text", "cambiada");
+        retype(&mut app, "otra");
+        click_part(&mut app, "delete", "cambiada");
+        assert_eq!(names(&mut app, "Uno"), ["B"]);
+        assert!(has_part_focus(&mut app, "text", "B"));
+    }
+}
+
+#[gpui_kit::test]
+fn the_rows_of_today_scheduled_and_a_group_say_the_steps_done(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let group = {
+        let mut session = Session::start(dirs(&tmp), Some("es".into()));
+        session.create(&tmp.path().join("ws").join("Mine"));
+        let group = session.add_group("Hogar", None).unwrap();
+        // The day of the clock of the tests.
+        let today = open_productivity_core::dates::Date::constant(2026, 12, 12);
+        let task = session
+            .add_task_in("Uno", Some(group), Some(today))
+            .unwrap();
+        let step = session.add_subtask(&task, "A").unwrap();
+        session.add_subtask(&task, "B").unwrap();
+        session.set_subtask_completed(&step, true);
+        group
+    };
+    let mut app = start(cx, &tmp, "es", None, window_size(WIDE.0, WIDE.1));
+    app.cx.run_until_parked();
+    app.frame();
+    key(&mut app, "ctrl-2");
+    let steps = text::subtasks_done(Language::Es, 1, 2);
+    let group_row = crate::view::task_panel::group_row_id(group);
+    for (list, keys) in [
+        ("today", Some("ctrl-1")),
+        ("scheduled", Some("ctrl-3")),
+        ("group", None),
+    ] {
+        match keys {
+            Some(keys) => key(&mut app, keys),
+            None => click(&mut app, group_row.clone()),
+        }
+        let uno = row(&mut app, "Uno");
+        assert!(app.label(uno).ends_with(&steps), "{list}");
+        assert!(app.present("row-steps"), "{list}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_copy_of_a_step_stays_inside_the_window(cx: &mut TestAppContext) {
+    for (w, h) in [WIDE, SMALL] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = with_steps(cx, &tmp, (w, h), &["A", "B", "C"]);
+        let from = over(&mut app, "A", 0.5);
+        for to in [point(px(w - 4.), from.y), point(px(w - 4.), px(h - 4.))] {
+            hold(&mut app, from, to);
+            let copy = bounds(&mut app, "drag-copy");
+            assert!(
+                copy.right() <= px(w) && copy.bottom() <= px(h),
+                "{to:?}: {copy:?}"
+            );
+            assert!(!copy.contains(&to), "{to:?}: {copy:?}");
+            key(&mut app, "escape");
+            release(&mut app, to);
+        }
+    }
 }

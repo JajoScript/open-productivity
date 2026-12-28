@@ -26,6 +26,9 @@ pub const TEXT_SECONDARY: f32 = 12.;
 pub const TEXT_TITLE_BAR: f32 = 13.;
 
 // Heights.
+/// A line of the text of a step, the same written and being written, so its row does not
+/// change of height.
+pub const STEP_LINE: f32 = 20.;
 pub const BUTTON_HEIGHT: f32 = 40.;
 /// Fields and options.
 pub const FIELD_HEIGHT: f32 = 34.;
