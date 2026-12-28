@@ -377,8 +377,67 @@ pub fn delete_task(l: Language) -> &'static str {
     pick(l, "Eliminar tarea", "Delete task")
 }
 
-pub fn delete_question(l: Language) -> &'static str {
-    pick(l, "¿Eliminar la tarea?", "Delete the task?")
+/// The question before deleting a task that has `steps` subtasks.
+pub fn delete_question(l: Language, steps: usize) -> String {
+    match (l, steps) {
+        (Language::Es, 0) => "¿Eliminar la tarea?".into(),
+        (Language::En, 0) => "Delete the task?".into(),
+        (Language::Es, 1) => "¿Eliminar esta tarea y su subtarea?".into(),
+        (Language::En, 1) => "Delete this task and its subtask?".into(),
+        (Language::Es, n) => format!("¿Eliminar esta tarea y sus {n} subtareas?"),
+        (Language::En, n) => format!("Delete this task and its {n} subtasks?"),
+    }
+}
+
+pub fn subtasks(l: Language) -> &'static str {
+    pick(l, "Subtareas", "Subtasks")
+}
+
+pub fn add_subtask(l: Language) -> &'static str {
+    pick(l, "Agregar subtarea", "Add subtask")
+}
+
+/// "2 of 5": how many steps are done, or the place of one.
+pub fn of_count(l: Language, part: usize, count: usize) -> String {
+    match l {
+        Language::Es => format!("{part} de {count}"),
+        Language::En => format!("{part} of {count}"),
+    }
+}
+
+/// What a row says of the steps of its task.
+pub fn subtasks_done(l: Language, done: usize, count: usize) -> String {
+    let steps = match (l, count) {
+        (Language::Es, 1) => "subtarea",
+        (Language::Es, _) => "subtareas",
+        (Language::En, 1) => "subtask",
+        (Language::En, _) => "subtasks",
+    };
+    format!("{} {steps}", of_count(l, done, count))
+}
+
+/// What a screen reader says of a step: its text, whether it is done and its place.
+pub fn subtask_name(
+    l: Language,
+    title: &str,
+    completed: bool,
+    place: usize,
+    count: usize,
+) -> String {
+    let state = if completed {
+        pick(l, "completada", "completed")
+    } else {
+        pick(l, "pendiente", "not completed")
+    };
+    format!("{title}, {state}, {}", of_count(l, place, count))
+}
+
+pub fn delete_subtask(l: Language, title: &str) -> String {
+    format!("{} {title}", pick(l, "Eliminar subtarea", "Delete subtask"))
+}
+
+pub fn subtask_label(l: Language) -> &'static str {
+    pick(l, "Texto de la subtarea", "Subtask text")
 }
 
 pub fn delete(l: Language) -> &'static str {
@@ -397,6 +456,8 @@ pub fn task_row_name(
     title: &str,
     group: Option<&str>,
     due: Option<(&str, bool)>,
+    // Done and in all; `None` with no steps.
+    steps: Option<(usize, usize)>,
     urgent_mark: bool,
     important_mark: bool,
 ) -> String {
@@ -409,6 +470,9 @@ pub fn task_row_name(
         if past {
             name = format!("{name}, {}", pick(l, "atrasada", "overdue"));
         }
+    }
+    if let Some((done, count)) = steps {
+        name = format!("{name}, {}", subtasks_done(l, done, count));
     }
     for (shown, mark) in [(urgent_mark, urgent(l)), (important_mark, important(l))] {
         if shown {

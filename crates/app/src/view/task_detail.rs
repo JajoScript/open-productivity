@@ -26,9 +26,11 @@ use open_productivity_core::{Due, Language, Task, TaskChange, TaskId};
 use super::AppView;
 use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, PlaceField, Toggle};
 use super::date_picker::{DateField, DateSettings, TimeField};
+use super::drag::Mark;
 use super::move_picker;
 use super::parts::label_text;
 use super::scale::*;
+use super::subtasks::Steps;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::{Section, TaskList};
 use crate::text;
@@ -37,7 +39,7 @@ use crate::theme::{self, Palette, color};
 /// The fields of the task that is open. A new one for each task, so nothing typed for one
 /// reaches another.
 pub(super) struct TaskDetail {
-    id: TaskId,
+    pub(super) id: TaskId,
     /// The list it was opened in.
     list: TaskList,
     title: Entity<TextareaState>,
@@ -48,7 +50,7 @@ pub(super) struct TaskDetail {
     settings: DateSettings,
     /// On the panel itself, where the focus goes when it opens.
     focus: FocusHandle,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// The question before deleting is shown.
     confirming: bool,
     delete: FocusHandle,
@@ -56,6 +58,7 @@ pub(super) struct TaskDetail {
     /// The widths the title and the note were last drawn at.
     title_width: Rc<Cell<Pixels>>,
     note_width: Rc<Cell<Pixels>>,
+    pub(super) steps: Steps,
     _subscriptions: [Subscription; 2],
 }
 
@@ -69,7 +72,7 @@ impl AppView {
         self.detail.as_ref().map(|detail| detail.id)
     }
 
-    fn task(&self, id: TaskId) -> Option<&Task> {
+    pub(super) fn task(&self, id: TaskId) -> Option<&Task> {
         self.session.tasks().iter().find(|task| task.id == id)
     }
 
@@ -165,6 +168,7 @@ impl AppView {
             cancel: cx.focus_handle().tab_stop(true),
             title_width: Rc::default(),
             note_width: Rc::default(),
+            steps: self.new_steps(id, window, cx),
             _subscriptions: [titled, noted],
         }
     }
@@ -201,6 +205,7 @@ impl AppView {
                     .update(cx, |date, cx| date.set(settings, value, window, cx));
             }
         }
+        self.sync_steps(window, cx);
     }
 
     /// Saves what is written in the fields and not confirmed yet. It has to be called before
@@ -217,6 +222,7 @@ impl AppView {
         let value = time.read(cx).value();
         // Also an emptied one: the field says so later, and the window may be gone by then.
         self.save_time(id, value, window, cx);
+        self.flush_steps(window, cx);
     }
 
     fn save(&mut self, id: TaskId, change: TaskChange, cx: &mut Context<Self>) {
@@ -494,6 +500,7 @@ impl AppView {
             .px(px(PANEL_PAD))
             .py(px(BLOCK_GAP))
             .child(title_row)
+            .child(self.steps_section(detail, &task, window, cx))
             .child(labelled(
                 text::group_label(l),
                 p,
@@ -536,7 +543,8 @@ impl AppView {
             ));
 
         let footer = if detail.confirming {
-            self.delete_question(detail, l, p, cx).into_any_element()
+            self.delete_question(detail, task.subtasks.len(), l, p, cx)
+                .into_any_element()
         } else {
             let app = app.clone();
             div()
@@ -586,6 +594,7 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .relative()
+                        .child(self.marks.measure(Mark::DetailView))
                         .child(
                             div()
                                 .id("detail-scroll")
@@ -667,6 +676,7 @@ impl AppView {
     fn delete_question(
         &self,
         detail: &TaskDetail,
+        steps: usize,
         l: Language,
         p: Palette,
         cx: &mut Context<Self>,
@@ -677,7 +687,7 @@ impl AppView {
             .id("detail-confirm")
             .test_support()
             .role(Role::AlertDialog)
-            .aria_label(text::delete_question(l))
+            .aria_label(text::delete_question(l, steps))
             .flex_none()
             .h_flex()
             .flex_wrap()
@@ -693,7 +703,7 @@ impl AppView {
                 div()
                     .text_size(px(TEXT))
                     .font_bold()
-                    .child(text::delete_question(l)),
+                    .child(text::delete_question(l, steps)),
             )
             .child(
                 div()
@@ -738,7 +748,7 @@ fn text_box(id: &'static str, focused: bool, framed: bool, p: Palette) -> Statef
 /// the first one. The library counts the lines that fit while it paints, after the height is
 /// already set, and what it asks to redraw from there is dropped: without this the text stays
 /// at the height of the frame before, with lines cut off, until something else redraws.
-fn redraw_on_new_width(drawn: Rc<Cell<Pixels>>) -> impl IntoElement {
+pub(super) fn redraw_on_new_width(drawn: Rc<Cell<Pixels>>) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             if drawn.replace(bounds.size.width) != bounds.size.width {
@@ -770,7 +780,7 @@ fn show(field: &Entity<TextareaState>, text: String, window: &mut Window, cx: &m
 }
 
 /// A title is one line: what was pasted or typed with breaks is joined.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split(['\n', '\r', '\t'])
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()

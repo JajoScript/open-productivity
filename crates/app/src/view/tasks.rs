@@ -772,17 +772,23 @@ impl AppView {
                 .group
                 .filter(|_| says_group)
                 .and_then(|id| paths.get(&id));
+            let steps = (!task.subtasks.is_empty()).then(|| {
+                let done = task.subtasks.iter().filter(|s| s.completed_at.is_some());
+                (done.count(), task.subtasks.len())
+            });
             let name = text::task_row_name(
                 l,
                 &task.title,
                 place_name.map(String::as_str),
                 due.as_ref().map(|(said, past)| (said.as_str(), *past)),
+                steps,
                 task.urgent,
                 task.important,
             );
             let detail = RowDetail {
                 place: place_name.map(|name| name.clone().into()),
                 due: due.map(|(said, past)| (said.into(), past)),
+                steps: steps.map(|(done, count)| format!("{done}/{count}").into()),
                 urgent: task.urgent.then(|| text::urgent(l).into()),
                 important: task.important.then(|| text::important(l).into()),
             };
@@ -1092,7 +1098,7 @@ fn card(p: Palette) -> Div {
 
 /// The field takes a single line and the library drops the breaks, which would join the
 /// words around them: a pasted text with any of them is put in one line first.
-fn paste_in_one_line(
+pub(super) fn paste_in_one_line(
     input: Entity<InputState>,
 ) -> impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool {
     move |clipboard, window, cx| {

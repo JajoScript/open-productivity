@@ -50,13 +50,13 @@ fn wire_press(control: Pressable, on_press: OnPress) -> Pressable {
 }
 
 /// The line is drawn only when the keyboard put the focus there, as a click would not need it.
-fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
+pub(super) fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
 }
 
 /// Where the focus line goes.
 #[derive(Clone, Copy)]
-enum Line {
+pub(super) enum Line {
     /// 2 px thick, with 2 px of space between it and the edge of the control, whose border
     /// is as wide as the second value: the line is placed from inside of it.
     Outside(Hsla, f32),
@@ -64,7 +64,7 @@ enum Line {
     Inside(Hsla),
 }
 
-fn focus_line(line: Line) -> impl IntoElement {
+pub(super) fn focus_line(line: Line) -> impl IntoElement {
     let (color, inset) = match line {
         Line::Outside(color, border) => (color, -4. - border),
         Line::Inside(color) => (color, 2.),
@@ -497,6 +497,8 @@ pub enum Glyph {
     Bolt,
     Flag,
     Trash,
+    /// Two ticked lines: the steps of a task.
+    Steps,
 }
 
 impl Glyph {
@@ -524,17 +526,29 @@ impl Glyph {
                 &[(6., 4.), (6., 2.), (10., 2.), (10., 4.)],
                 &[(4., 4.), (4.8, 14.5), (11.2, 14.5), (12., 4.)],
             ],
+            Glyph::Steps => &[
+                &[(1.5, 4.), (3., 5.5), (6., 2.5)],
+                &[(1.5, 11.), (3., 12.5), (6., 9.5)],
+                &[(8.5, 4.5), (14.5, 4.5)],
+                &[(8.5, 11.5), (14.5, 11.5)],
+            ],
         }
     }
 
     pub fn draw(self, ink: Hsla) -> impl IntoElement {
+        self.draw_sized(ink, ICON)
+    }
+
+    /// The strokes are laid on a square of `ICON`, and scaled to `side`.
+    fn draw_sized(self, ink: Hsla, side: f32) -> impl IntoElement {
+        let scale = side / ICON;
         canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
                 for stroke in self.strokes() {
                     let mut path = PathBuilder::stroke(px(1.4));
                     for (i, (x, y)) in stroke.iter().enumerate() {
-                        let at = bounds.origin + point(px(*x), px(*y));
+                        let at = bounds.origin + point(px(*x * scale), px(*y * scale));
                         if i == 0 {
                             path.move_to(at);
                         } else {
@@ -548,7 +562,7 @@ impl Glyph {
             },
         )
         .flex_none()
-        .size(px(ICON))
+        .size(px(side))
     }
 }
 
@@ -569,6 +583,8 @@ pub struct RowDetail {
     pub place: Option<SharedString>,
     /// When it is due, and whether that day is already past.
     pub due: Option<(SharedString, bool)>,
+    /// How many of its steps are done, as "2/5".
+    pub steps: Option<SharedString>,
     /// The name of each mark the task has.
     pub urgent: Option<SharedString>,
     pub important: Option<SharedString>,
@@ -789,6 +805,25 @@ impl RenderOnce for TaskRow {
                 })
                 .child(said)
         });
+        let after_due = due.is_some();
+        let steps = detail.steps.map(|said| {
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(INLINE_GAP))
+                .text_size(px(TEXT_SECONDARY))
+                .line_height(relative(1.3))
+                .text_color(soft)
+                .when(after_due, |this| this.child("·"))
+                .child(
+                    div()
+                        .id("row-steps")
+                        .test_support()
+                        .flex_none()
+                        .child(Glyph::Steps.draw_sized(soft, ICON_SMALL)),
+                )
+                .child(said)
+        });
         let marks = (detail.urgent.is_some() || detail.important.is_some()).then(|| {
             div()
                 .flex_none()
@@ -885,29 +920,33 @@ impl RenderOnce for TaskRow {
                             })
                             .child(self.shown),
                     )
-                    .when(place.is_some() || due.is_some(), |this| {
-                        this.child(
-                            div()
-                                .h_flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(INLINE_GAP))
-                                .children(place.map(|place| {
-                                    let said = if due.is_some() {
-                                        format!("{place} ·")
-                                    } else {
-                                        place.to_string()
-                                    };
-                                    div()
-                                        .min_w_0()
-                                        .text_size(px(TEXT_SECONDARY))
-                                        .line_height(relative(1.3))
-                                        .text_color(soft)
-                                        .child(said)
-                                }))
-                                .children(due),
-                        )
-                    }),
+                    .when(
+                        place.is_some() || due.is_some() || steps.is_some(),
+                        |this| {
+                            this.child(
+                                div()
+                                    .h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(INLINE_GAP))
+                                    .children(place.map(|place| {
+                                        let said = if due.is_some() || steps.is_some() {
+                                            format!("{place} ·")
+                                        } else {
+                                            place.to_string()
+                                        };
+                                        div()
+                                            .min_w_0()
+                                            .text_size(px(TEXT_SECONDARY))
+                                            .line_height(relative(1.3))
+                                            .text_color(soft)
+                                            .child(said)
+                                    }))
+                                    .children(due)
+                                    .children(steps),
+                            )
+                        },
+                    ),
             )
             .children(marks);
 
@@ -1447,6 +1486,7 @@ pub struct IconButton {
     id: ElementId,
     name: SharedString,
     icon: IconName,
+    glyph: Option<Glyph>,
     focus: Option<FocusHandle>,
     /// Side of the square.
     size: f32,
@@ -1461,12 +1501,19 @@ impl IconButton {
             id: id.into(),
             name: name.into(),
             icon,
+            glyph: None,
             focus: None,
             size: ICON_BUTTON,
             framed: false,
             expanded: None,
             on_press: None,
         }
+    }
+
+    /// One of the design's own icons, in the place of the library's.
+    pub fn glyph(mut self, glyph: Glyph) -> Self {
+        self.glyph = Some(glyph);
+        self
     }
 
     /// A handle that outlives the button, for one that moves in the tree and must not lose
@@ -1528,7 +1575,10 @@ impl RenderOnce for IconButton {
             .text_color(ink)
             .hover(|style| style.bg(hover))
             .active(|style| style.bg(pressed))
-            .child(Icon::new(self.icon).size(px(ICON)))
+            .map(|this| match self.glyph {
+                Some(glyph) => this.child(glyph.draw(ink)),
+                None => this.child(Icon::new(self.icon).size(px(ICON))),
+            })
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             .when(focused, |this| {
                 this.child(focus_line(Line::Outside(ink, border)))
@@ -1741,6 +1791,8 @@ pub struct CheckBox {
     id: ElementId,
     name: SharedString,
     checked: bool,
+    small: bool,
+    focus: Option<FocusHandle>,
     on_press: Option<OnPress>,
 }
 
@@ -1750,8 +1802,22 @@ impl CheckBox {
             id: id.into(),
             name: name.into(),
             checked,
+            small: false,
+            focus: None,
             on_press: None,
         }
+    }
+
+    /// The size of the one in a row, with the same room around it to be pressed.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    /// A handle of whoever needs to move the focus here.
+    pub fn focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
     }
 
     pub fn on_press(mut self, on_press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -1763,26 +1829,26 @@ impl CheckBox {
 impl RenderOnce for CheckBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme::palette(cx);
-        let handle = focus_handle(&self.id, window, cx);
+        let handle = match self.focus {
+            Some(handle) => handle,
+            None => focus_handle(&self.id, window, cx),
+        };
         let focused = focus_visible(&handle, window);
         let ink = color(p.ink);
         let on_press = self.on_press;
         let border = if self.checked { 0. } else { 2. };
-
-        Pressable::new(self.id)
-            .accessibility_label(self.name)
-            .role(Role::CheckBox)
-            .aria_toggled(if self.checked {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .track_focus(&handle)
-            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+        let (side, target) = if self.small {
+            (CHECK_ROW, CHECK_TARGET)
+        } else {
+            (CHECK_DETAIL, CHECK_DETAIL)
+        };
+        let mark = div()
             .relative()
             .flex_none()
-            .size(px(CHECK_DETAIL))
-            .cursor_pointer()
+            .size(px(side))
+            .h_flex()
+            .items_center()
+            .justify_center()
             .map(|this| {
                 if self.checked {
                     this.bg(ink).child(
@@ -1796,7 +1862,22 @@ impl RenderOnce for CheckBox {
             })
             .when(focused, |this| {
                 this.child(focus_line(Line::Outside(ink, border)))
+            });
+
+        Pressable::new(self.id)
+            .accessibility_label(self.name)
+            .role(Role::CheckBox)
+            .aria_toggled(if self.checked {
+                Toggled::True
+            } else {
+                Toggled::False
             })
+            .track_focus(&handle)
+            .when_some(on_press, |this, on_press| wire_press(this, on_press))
+            .flex_none()
+            .size(px(target))
+            .cursor_pointer()
+            .child(mark)
     }
 }
 

@@ -39,7 +39,7 @@ fn group_at(app: &mut Started, name: &str, fraction: f32) -> Point<Pixels> {
 }
 
 /// Presses at `from` and moves to `to`, without letting go.
-fn hold(app: &mut Started, from: Point<Pixels>, to: Point<Pixels>) {
+pub(super) fn hold(app: &mut Started, from: Point<Pixels>, to: Point<Pixels>) {
     app.cx.update(|window, cx| {
         window.pointer_move(from, None, cx);
         window.pointer_down(from, MouseButton::Left, cx);
@@ -57,7 +57,7 @@ fn move_to(app: &mut Started, to: Point<Pixels>) {
     app.frame();
 }
 
-fn release(app: &mut Started, at: Point<Pixels>) {
+pub(super) fn release(app: &mut Started, at: Point<Pixels>) {
     app.cx.update(|window, cx| {
         window.pointer_up(at, MouseButton::Left, cx);
     });
@@ -65,13 +65,13 @@ fn release(app: &mut Started, at: Point<Pixels>) {
     app.frame();
 }
 
-fn drag(app: &mut Started, from: Point<Pixels>, to: Point<Pixels>) {
+pub(super) fn drag(app: &mut Started, from: Point<Pixels>, to: Point<Pixels>) {
     hold(app, from, to);
     release(app, to);
 }
 
 /// Lets `time` pass, delivering one display frame at a time.
-fn run_frames(app: &mut Started, time: Duration) {
+pub(super) fn run_frames(app: &mut Started, time: Duration) {
     for _ in 0..time.as_millis() / FRAME.as_millis() {
         app.cx.executor().advance_clock(FRAME);
         app.cx.update(|window, cx| {
@@ -87,7 +87,7 @@ fn dragging(app: &mut Started) -> bool {
 }
 
 /// Whether the line of a destination is drawn, and where.
-fn line(app: &mut Started) -> Option<Bounds<Pixels>> {
+pub(super) fn line(app: &mut Started) -> Option<Bounds<Pixels>> {
     app.present("drag-line")
         .then(|| app.cx.update(|window, _| window.find("drag-line").bounds()))
 }

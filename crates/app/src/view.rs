@@ -16,6 +16,7 @@ mod reschedule;
 pub(crate) mod scale;
 mod settings;
 mod sidebar;
+mod subtasks;
 mod task_detail;
 mod task_panel;
 mod tasks;

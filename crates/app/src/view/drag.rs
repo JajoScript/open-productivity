@@ -43,6 +43,8 @@ const LINE: f32 = 2.;
 pub(super) enum Dragged {
     Task(TaskId),
     Group(GroupId),
+    /// A step of the task whose detail is open.
+    Step(TaskId),
 }
 
 /// Something of the screen that a drop is measured against.
@@ -60,6 +62,10 @@ pub(super) enum Mark {
     PanelView,
     Inbox,
     Group(GroupId),
+    /// What is seen of the detail of a task, its list of steps and each of them.
+    DetailView,
+    Steps,
+    Step(TaskId),
 }
 
 type Measure = (Mark, Bounds<Pixels>);
@@ -175,6 +181,8 @@ pub(super) enum Target {
     Into(Option<GroupId>),
     /// A place in the tree of groups.
     Tree(GroupPlace),
+    /// The final place of a step among its siblings.
+    Step(usize),
 }
 
 pub(super) struct DragState {
@@ -224,6 +232,7 @@ impl AppView {
         match item {
             Dragged::Task(id) => self.row_focus(id, cx).body.focus(window, cx),
             Dragged::Group(id) => self.group_focus(id, cx).row.focus(window, cx),
+            Dragged::Step(id) => self.focus_step(id, window, cx),
         }
         self.panel.menu = None;
         let running = self.drag.is_some();
@@ -278,6 +287,12 @@ impl AppView {
             && let Some(view) = self.marks.get(Mark::ListView)
         {
             scrolled |= scroll_near_edge(&self.task_scroll, view, pointer, elapsed);
+        }
+        if matches!(item, Dragged::Step(_))
+            && let Some(view) = self.marks.get(Mark::DetailView)
+            && let Some(detail) = &self.detail
+        {
+            scrolled |= scroll_near_edge(&detail.scroll, view, pointer, elapsed);
         }
         self.open_held_group(item, pointer, now, cx);
         if self.retarget() || scrolled {
@@ -402,6 +417,9 @@ impl AppView {
             .get(Mark::PanelView)
             .filter(|panel| panel.contains(&pointer));
         match (item, panel) {
+            (Dragged::Step(id), None) => self.step_target(id, pointer),
+            // The panel over the list is also over the detail.
+            (Dragged::Step(_), Some(_)) => None,
             (Dragged::Task(id), Some(_)) => {
                 let task = self.session.tasks().iter().find(|task| task.id == id)?;
                 let group = match self.group_under(pointer) {
@@ -483,6 +501,36 @@ impl AppView {
         }
     }
 
+    /// Where a step would land, only among its siblings.
+    fn step_target(
+        &self,
+        id: TaskId,
+        pointer: Point<Pixels>,
+    ) -> Option<(Target, Option<Bounds<Pixels>>)> {
+        let view = self
+            .marks
+            .get(Mark::DetailView)
+            .filter(|view| view.contains(&pointer))?;
+        let list = self.marks.get(Mark::Steps)?;
+        let section: Section = Section {
+            group: None,
+            top: f32::from(list.top()),
+            bottom: f32::from(list.bottom()),
+            rows: self
+                .marks
+                .all()
+                .into_iter()
+                .filter_map(|(mark, row)| match mark {
+                    Mark::Step(id) => Some((id, f32::from(row.top()), f32::from(row.bottom()))),
+                    _ => None,
+                })
+                .collect(),
+        };
+        let place = task_place(&[section], id, f32::from(pointer.y), BLOCK_GAP)?;
+        let line = line_at(place.line, list.left(), list.right(), view);
+        Some((Target::Step(place.index), Some(line)))
+    }
+
     /// Looks again for the destination. `true` if what is marked changed.
     fn retarget(&mut self) -> bool {
         let Some(drag) = &self.drag else {
@@ -527,6 +575,10 @@ impl AppView {
             }
             (Dragged::Task(id), Target::Into(group)) => self.drop_task(id, group, None, window, cx),
             (Dragged::Group(id), Target::Tree(place)) => self.drop_group(id, place, window, cx),
+            (Dragged::Step(id), Target::Step(index)) => {
+                self.move_step(id, index, cx);
+                self.focus_step(id, window, cx);
+            }
             _ => {}
         }
     }

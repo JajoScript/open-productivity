@@ -1291,6 +1291,7 @@ mod lists;
 #[cfg(test)]
 mod recent;
 #[cfg(test)]
+mod subtasks;
 mod sync;
 #[cfg(test)]
 mod task_detail;

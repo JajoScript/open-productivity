@@ -692,6 +692,83 @@ impl Session {
         }
     }
 
+    /// The new step, at the end of those of `parent`. A title with nothing but spaces is not
+    /// one, and is not an error.
+    pub fn add_subtask(&mut self, parent: &TaskId, title: &str) -> Option<TaskId> {
+        let db = self.database.as_mut()?;
+        match db.add_subtask(parent, title) {
+            Ok(step) => {
+                self.task_saved();
+                Some(step.id)
+            }
+            Err(TaskError::EmptyTitle) => None,
+            Err(e) => {
+                self.task_failed(&e);
+                None
+            }
+        }
+    }
+
+    /// As with a task: the same title is not a change, and an empty one is not saved.
+    pub fn rename_subtask(&mut self, id: &TaskId, title: &str) {
+        let same = self
+            .tasks
+            .iter()
+            .flat_map(|task| &task.subtasks)
+            .any(|step| step.id == *id && step.title == title.trim());
+        let Some(db) = &mut self.database else { return };
+        if same {
+            return;
+        }
+        match db.rename_subtask(id, title) {
+            Ok(()) => self.task_saved(),
+            Err(TaskError::EmptyTitle) => {}
+            Err(e) => self.task_failed(&e),
+        }
+    }
+
+    pub fn set_subtask_completed(&mut self, id: &TaskId, completed: bool) {
+        let Some(db) = &mut self.database else { return };
+        match db.set_subtask_completed(id, completed) {
+            Ok(()) => self.task_saved(),
+            Err(e) => self.task_failed(&e),
+        }
+    }
+
+    /// Moves the step to `index` among its siblings. `true` if it was saved.
+    pub fn move_subtask(&mut self, id: &TaskId, index: usize) -> bool {
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        match db.move_subtask(id, index) {
+            Ok(()) => {
+                self.task_saved();
+                true
+            }
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
+        }
+    }
+
+    /// `true` if the step is gone.
+    pub fn delete_subtask(&mut self, id: &TaskId) -> bool {
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        match db.delete_subtask(id) {
+            Ok(()) => {
+                self.task_saved();
+                true
+            }
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
+        }
+    }
+
     fn task_saved(&mut self) {
         self.clear_save_failure();
         self.dirty = true;
