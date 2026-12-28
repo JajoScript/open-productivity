@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::database::{now_millis, uuid_column};
 use crate::dates::{Date, Time};
 use crate::group::GroupId;
+use crate::subtask::{self, Subtask};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(pub(crate) Uuid);
@@ -36,6 +37,8 @@ pub struct Task {
     pub group: Option<GroupId>,
     /// The manual order within its group or the inbox.
     pub position: i64,
+    /// Its steps, in order.
+    pub subtasks: Vec<Subtask>,
 }
 
 /// Local, without a time zone. Times are kept to the minute.
@@ -98,7 +101,7 @@ pub(crate) fn insert(
 ) -> rusqlite::Result<Task> {
     let position: i64 = tx.query_row(
         "SELECT COALESCE(MAX(position) + 1, 0) FROM task
-         WHERE group_id IS ?1 AND deleted_at IS NULL",
+         WHERE group_id IS ?1 AND parent_id IS NULL AND deleted_at IS NULL",
         [group.map(|g| g.to_string())],
         |r| r.get(0),
     )?;
@@ -113,6 +116,7 @@ pub(crate) fn insert(
         important: false,
         group,
         position,
+        subtasks: Vec::new(),
     };
     tx.execute(
         "INSERT INTO task (id, title, created_at, updated_at, group_id, position)
@@ -133,23 +137,38 @@ const COLUMNS: &str = "id, title, created_at, completed_at, note, due_date, due_
 
 pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM task WHERE deleted_at IS NULL
+        "SELECT {COLUMNS} FROM task WHERE parent_id IS NULL AND deleted_at IS NULL
          ORDER BY completed_at IS NOT NULL, created_at, id"
     ))?;
-    let tasks = stmt.query_map([], from_row)?;
-    tasks.collect()
+    let mut tasks = stmt
+        .query_map([], from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut subtasks = subtask::all(conn)?;
+    for task in &mut tasks {
+        task.subtasks = subtasks.remove(&task.id).unwrap_or_default();
+    }
+    Ok(tasks)
 }
 
 /// `None` if the task does not exist or was deleted.
 pub(crate) fn find(conn: &Connection, id: &TaskId) -> rusqlite::Result<Option<Task>> {
-    conn.query_row(
-        &format!("SELECT {COLUMNS} FROM task WHERE id = ?1 AND deleted_at IS NULL"),
-        [id.to_string()],
-        from_row,
-    )
-    .optional()
+    let mut task = conn
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM task
+                 WHERE id = ?1 AND parent_id IS NULL AND deleted_at IS NULL"
+            ),
+            [id.to_string()],
+            from_row,
+        )
+        .optional()?;
+    if let Some(task) = &mut task {
+        task.subtasks = subtask::of(conn, id)?;
+    }
+    Ok(task)
 }
 
+/// The task without its steps, which are read apart.
 fn from_row(r: &Row) -> rusqlite::Result<Task> {
     let date: Option<Date> = due_column(r, 5)?;
     let time = due_column(r, 6)?;
@@ -165,6 +184,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Task> {
         important: r.get(8)?,
         group: group.map(|id| uuid_column(&id)).transpose()?.map(GroupId),
         position: r.get(10)?,
+        subtasks: Vec::new(),
     })
 }
 
@@ -202,7 +222,7 @@ pub(crate) fn write_detail(tx: &Transaction, task: &Task) -> rusqlite::Result<()
         .map(|t| format!("{:02}:{:02}", t.hour(), t.minute()));
     tx.execute(
         "UPDATE task SET title = ?2, note = ?3, due_date = ?4, due_time = ?5, urgent = ?6,
-         important = ?7, updated_at = ?8 WHERE id = ?1",
+         important = ?7, updated_at = ?8 WHERE id = ?1 AND parent_id IS NULL",
         params![
             task.id.to_string(),
             task.title,
@@ -217,20 +237,31 @@ pub(crate) fn write_detail(tx: &Transaction, task: &Task) -> rusqlite::Result<()
     Ok(())
 }
 
-/// Marks the task as deleted; `false` if there was none to mark.
+/// Marks the task and its steps as deleted, at the same moment; `false` if there was no
+/// task to mark. Steps deleted before keep their own moment.
 pub(crate) fn mark_deleted(tx: &Transaction, id: &TaskId) -> rusqlite::Result<bool> {
     let now = now_millis();
     let rows = tx.execute(
-        "UPDATE task SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+        "UPDATE task SET deleted_at = ?2, updated_at = ?2
+         WHERE id = ?1 AND parent_id IS NULL AND deleted_at IS NULL",
         params![id.to_string(), now],
     )?;
-    Ok(rows > 0)
+    if rows == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "UPDATE task SET deleted_at = ?2, updated_at = ?2
+         WHERE parent_id = ?1 AND deleted_at IS NULL",
+        params![id.to_string(), now],
+    )?;
+    Ok(true)
 }
 
 /// Whether the task is completed; `None` if it does not exist.
 pub(crate) fn is_completed(conn: &Connection, id: &TaskId) -> rusqlite::Result<Option<bool>> {
     conn.query_row(
-        "SELECT completed_at IS NOT NULL FROM task WHERE id = ?1 AND deleted_at IS NULL",
+        "SELECT completed_at IS NOT NULL FROM task
+         WHERE id = ?1 AND parent_id IS NULL AND deleted_at IS NULL",
         [id.to_string()],
         |r| r.get(0),
     )
@@ -244,7 +275,7 @@ pub(crate) fn write_completed(
 ) -> rusqlite::Result<()> {
     let now = now_millis();
     tx.execute(
-        "UPDATE task SET completed_at = ?2, updated_at = ?3 WHERE id = ?1",
+        "UPDATE task SET completed_at = ?2, updated_at = ?3 WHERE id = ?1 AND parent_id IS NULL",
         params![id.to_string(), completed.then_some(now), now],
     )?;
     Ok(())
@@ -260,7 +291,8 @@ pub(crate) struct Placed {
 /// Nothing else of them changes.
 pub(crate) fn release_deleted(tx: &Transaction, group: GroupId) -> rusqlite::Result<()> {
     tx.execute(
-        "UPDATE task SET group_id = NULL WHERE group_id = ?1 AND deleted_at IS NOT NULL",
+        "UPDATE task SET group_id = NULL
+         WHERE group_id = ?1 AND parent_id IS NULL AND deleted_at IS NOT NULL",
         [group.to_string()],
     )?;
     Ok(())
@@ -270,7 +302,8 @@ pub(crate) fn release_deleted(tx: &Transaction, group: GroupId) -> rusqlite::Res
 /// manual order.
 pub(crate) fn in_group(conn: &Connection, group: Option<GroupId>) -> rusqlite::Result<Vec<Placed>> {
     let mut stmt = conn.prepare(
-        "SELECT id, completed_at IS NULL FROM task WHERE group_id IS ?1 AND deleted_at IS NULL
+        "SELECT id, completed_at IS NULL FROM task
+         WHERE group_id IS ?1 AND parent_id IS NULL AND deleted_at IS NULL
          ORDER BY position, created_at, id",
     )?;
     let tasks = stmt.query_map([group.map(|g| g.to_string())], |r| {
@@ -290,7 +323,7 @@ pub(crate) fn place(
 ) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(
         "UPDATE task SET group_id = ?2, position = ?3, updated_at = ?4
-         WHERE id = ?1 AND (group_id IS NOT ?2 OR position <> ?3)",
+         WHERE id = ?1 AND parent_id IS NULL AND (group_id IS NOT ?2 OR position <> ?3)",
     )?;
     let group = group.map(|g| g.to_string());
     let now = now_millis();

@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::dates::Date;
 use crate::device::Device;
 use crate::group::{self, Group, GroupError, GroupId};
+use crate::subtask::{self, Subtask};
 use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
 use crate::workspace::Workspace;
 
@@ -29,18 +30,21 @@ mod publish;
 #[cfg(test)]
 mod scenarios;
 #[cfg(test)]
+mod subtasks_tests;
+#[cfg(test)]
 mod tasks_tests;
 
 pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version};
 pub use publish::publish;
 
 /// Migration N is at index N-1 and sets `user_version` to N.
-const MIGRATIONS: [&str; 5] = [
+const MIGRATIONS: [&str; 6] = [
     include_str!("../migrations/0001_setting.sql"),
     include_str!("../migrations/0002_sync.sql"),
     include_str!("../migrations/0003_task.sql"),
     include_str!("../migrations/0004_task_detail.sql"),
     include_str!("../migrations/0005_task_group.sql"),
+    include_str!("../migrations/0006_subtask.sql"),
 ];
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
@@ -440,10 +444,11 @@ impl Database {
     pub fn reschedule(&mut self, ids: &[TaskId], date: Date) -> Result<Vec<Task>, TaskError> {
         let mut saved = None;
         self.apply(|tx| {
+            let all = task::list(tx)?;
             let mut tasks = Vec::with_capacity(ids.len());
             for id in ids {
-                match task::find(tx, id)? {
-                    Some(current) => tasks.push(current),
+                match all.iter().find(|task| task.id == *id) {
+                    Some(current) => tasks.push(current.clone()),
                     None => return Ok(false),
                 }
             }
@@ -463,7 +468,7 @@ impl Database {
         saved.ok_or(TaskError::NotFound)
     }
 
-    /// Sets `deleted_at`; it no longer appears in `tasks`.
+    /// Sets `deleted_at` on the task and its steps; none of them appears in `tasks` again.
     pub fn delete_task(&mut self, id: &TaskId) -> Result<(), TaskError> {
         let mut deleted = false;
         self.apply(|tx| {
@@ -475,6 +480,75 @@ impl Database {
         } else {
             Err(TaskError::NotFound)
         }
+    }
+
+    /// Adds a step at the end of those of `parent`, which has to be a task and not a step.
+    /// Trims the title; an empty one is `Err(TaskError::EmptyTitle)`.
+    pub fn add_subtask(&mut self, parent: &TaskId, title: &str) -> Result<Subtask, TaskError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(TaskError::EmptyTitle);
+        }
+        self.try_apply(|tx| {
+            task::is_completed(tx, parent)?.ok_or(TaskError::NotFound)?;
+            Ok((subtask::insert(tx, parent, title)?, true))
+        })
+    }
+
+    /// Trims the title; an empty one is refused. Saving the title it has is not a change.
+    pub fn rename_subtask(&mut self, id: &TaskId, title: &str) -> Result<(), TaskError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(TaskError::EmptyTitle);
+        }
+        self.try_apply(|tx| {
+            let (_, current) = subtask::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            if current.title == title {
+                return Ok(((), false));
+            }
+            subtask::write_title(tx, id, title)?;
+            Ok(((), true))
+        })
+    }
+
+    /// It stays in its place. Setting the state it already has is not a change.
+    pub fn set_subtask_completed(&mut self, id: &TaskId, completed: bool) -> Result<(), TaskError> {
+        self.try_apply(|tx| {
+            let (_, current) = subtask::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            if current.completed_at.is_some() == completed {
+                return Ok(((), false));
+            }
+            subtask::write_completed(tx, id, completed)?;
+            Ok(((), true))
+        })
+    }
+
+    /// Moves a step to `index` among those of its task, completed ones included and itself
+    /// not counted; past the last one puts it at the end. Leaving it where it is is not a
+    /// change.
+    pub fn move_subtask(&mut self, id: &TaskId, index: usize) -> Result<(), TaskError> {
+        self.try_apply(|tx| {
+            let (parent, _) = subtask::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            let mut ids: Vec<TaskId> = subtask::of(tx, &parent)?.iter().map(|s| s.id).collect();
+            let before = ids.iter().position(|other| other == id);
+            ids.retain(|other| other != id);
+            let index = index.min(ids.len());
+            if before == Some(index) {
+                return Ok(((), false));
+            }
+            ids.insert(index, *id);
+            subtask::place(tx, &ids)?;
+            Ok(((), true))
+        })
+    }
+
+    /// Sets `deleted_at`; the step keeps pointing at its task.
+    pub fn delete_subtask(&mut self, id: &TaskId) -> Result<(), TaskError> {
+        self.try_apply(|tx| {
+            subtask::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            subtask::mark_deleted(tx, id)?;
+            Ok(((), true))
+        })
     }
 
     /// The only way to change data: runs `change` in a transaction and, if it returns `true`,
@@ -851,7 +925,7 @@ mod tests {
         assert!(!root.join("data/open-productivity.db").exists());
 
         let conn = &db.conn;
-        assert_eq!(user_version(conn).unwrap(), 5);
+        assert_eq!(user_version(conn).unwrap(), 6);
         let fk: bool = conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
@@ -909,7 +983,7 @@ mod tests {
 
         match Database::open(&data, &ws, &device("A")) {
             Err(DatabaseError::NewerSchema { found, supported }) => {
-                assert_eq!((found, supported), (99, 5));
+                assert_eq!((found, supported), (99, 6));
             }
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }

@@ -159,6 +159,7 @@ mod tests {
             important: false,
             group: None,
             position: created_at,
+            subtasks: Vec::new(),
         }
     }
 
