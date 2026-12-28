@@ -222,7 +222,7 @@ impl AppView {
         let list = div()
             .v_flex()
             .child(
-                div().children(notices(self.session.notices(), l, p).map(|list| {
+                div().children(notices(self.session.notices(), l, p, true).map(|list| {
                     div()
                         .px(px(lay.pad_x))
                         .py(px(ITEM_GAP))

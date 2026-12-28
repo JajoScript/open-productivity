@@ -23,6 +23,7 @@ use open_productivity_core::{GroupId, TaskId};
 use super::AppView;
 use super::scale::*;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
+use super::transitions;
 use crate::state::TaskList;
 use crate::text;
 use crate::theme::{self, color};
@@ -316,8 +317,10 @@ impl AppView {
                         .child(place.name),
                 )
         });
+        let arrived = self.motions.picker.value();
+        let picker_box = div();
         Some(
-            div()
+            transitions::arrive(picker_box, arrived, 0., -transitions::SHIFT)
                 .id("move-picker")
                 .test_support()
                 .role(Role::Dialog)

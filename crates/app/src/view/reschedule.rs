@@ -6,18 +6,20 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::base::Popup;
+use gpui_kit::base::{POPUP_PRIORITY, Popup};
 use gpui_kit::component::{IconName, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels, Role,
-    Subscription, TestSupportExt as _, Window, canvas, div, px,
+    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
+    Pixels, Role, Subscription, TestSupportExt as _, Window, anchored, canvas, deferred, div,
+    point, px,
 };
 use open_productivity_core::dates::Date;
 
 use super::controls::{Chip, MenuItem};
 use super::date_picker::{DateField, DateSettings};
 use super::scale::*;
+use super::transitions::{self, Transition};
 use crate::text;
 use crate::theme::{self, color};
 
@@ -34,6 +36,8 @@ pub struct Reschedule {
     items: [FocusHandle; 3],
     calendar: Entity<DateField>,
     on_pick: OnPick,
+    /// The menu coming in or going.
+    motion: Transition,
     _subscriptions: [Subscription; 2],
 }
 
@@ -76,8 +80,14 @@ impl Reschedule {
             items: std::array::from_fn(|_| cx.focus_handle()),
             calendar,
             on_pick,
+            motion: Transition::default(),
             _subscriptions: [left, changed],
         }
+    }
+
+    /// What was on its way is dropped: the list was left.
+    pub fn forget_motion(&mut self) {
+        self.motion = Transition::default();
     }
 
     /// The day changes at midnight, and the language and the week with the settings.
@@ -126,6 +136,8 @@ impl Reschedule {
 
     fn pick(&mut self, date: Date, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        // Choosing may take the button away: nothing is left to come back to.
+        self.forget_motion();
         self.button.focus(window, cx);
         let on_pick = self.on_pick.clone();
         window.defer(cx, move |window, cx| on_pick(date, window, cx));
@@ -133,6 +145,8 @@ impl Reschedule {
 
     fn choose_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        // The calendar comes in its place.
+        self.forget_motion();
         self.calendar
             .update(cx, |calendar, cx| calendar.open_calendar(window, cx));
     }
@@ -161,7 +175,8 @@ impl Reschedule {
         cx.notify();
     }
 
-    fn menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The menu, or without `open` the one that is leaving, only painted.
+    fn menu(&self, open: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
         let p = theme::palette(cx);
         let l = self.settings.language;
         let view = cx.entity();
@@ -171,6 +186,7 @@ impl Reschedule {
                 view.update(cx, |this, cx| this.pick(date, window, cx))
             })
             .hint(text::date_short(l, date))
+            .inert(open.is_none())
         };
         let today = self.settings.today;
         let other = {
@@ -183,35 +199,41 @@ impl Reschedule {
             )
             .icon(IconName::Calendar)
             .ruled()
+            .inert(open.is_none())
         };
-        div()
-            .id("reschedule-menu")
-            .test_support()
-            .role(Role::Menu)
-            .aria_label(text::reschedule(l))
-            .track_focus(&self.menu)
+        let menu = div()
             .w(px(MENU_WIDTH))
             .v_flex()
             .py(px(LABEL_GAP))
             .bg(color(p.sheet))
             .border_1()
             .border_color(color(p.ink))
+            .child(dated("reschedule-today", text::today_shortcut(l), today, 0))
+            .when_some(today.tomorrow().ok(), |this, tomorrow| {
+                this.child(dated("reschedule-tomorrow", text::tomorrow(l), tomorrow, 1))
+            })
+            .child(other);
+        let Some(open) = open else {
+            return menu.into_any_element();
+        };
+        transitions::arrive(menu, open, 0., -transitions::SHIFT)
+            .id("reschedule-menu")
+            .test_support()
+            .role(Role::Menu)
+            .aria_label(text::reschedule(l))
+            .track_focus(&self.menu)
             .on_key_down(cx.listener(Self::key_in_menu))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 if !this.button_bounds.get().contains(&event.position) {
                     this.close_menu(cx);
                 }
             }))
-            .child(dated("reschedule-today", text::today_shortcut(l), today, 0))
-            .when_some(today.tomorrow().ok(), |this, tomorrow| {
-                this.child(dated("reschedule-tomorrow", text::tomorrow(l), tomorrow, 1))
-            })
-            .child(other)
+            .into_any_element()
     }
 }
 
 impl Render for Reschedule {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = self.settings.language;
         let choosing = self.calendar.read(cx).is_open();
         let view = cx.entity();
@@ -234,7 +256,32 @@ impl Render for Reschedule {
                     .left_0()
                     .size_full(),
             );
-        let menu = self.open.then(|| self.menu(cx).into_any_element());
+        let open = self
+            .motion
+            .toward(self.open, transitions::CLOSE, window, cx);
+        let leaving = (!self.open && !choosing && open > 0.).then(|| {
+            let drawn = self.button_bounds.get();
+            let corner = point(drawn.right(), drawn.bottom() + px(HAIR_GAP));
+            let menu = self.menu(None, cx);
+            let leaving = div()
+                .debug_selector(|| "reschedule-menu-leaving".into())
+                .child(transitions::arrive(
+                    div().child(menu),
+                    open,
+                    0.,
+                    -transitions::SHIFT,
+                ));
+            deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .position(corner)
+                    .snap_to_window_with_margin(px(MENU_MARGIN))
+                    .child(leaving),
+            )
+            .with_priority(POPUP_PRIORITY)
+        });
+        let button = button.children(leaving);
+        let menu = self.open.then(|| self.menu(Some(open), cx));
         let content = menu.or_else(|| choosing.then(|| self.calendar.clone().into_any_element()));
         Popup::new("reschedule-popup", button)
             .anchor(Anchor::TopRight)

@@ -29,6 +29,7 @@ use super::layout;
 use super::move_picker;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use super::scale::*;
+use super::transitions::FoldKey;
 use crate::state::{Section, TaskList};
 use crate::text;
 use crate::theme::{self, Palette, color};
@@ -187,6 +188,8 @@ impl AppView {
         self.reschedule.update(cx, |menu, cx| menu.close(cx));
         self.panel.overlay = false;
         self.picker.open = None;
+        self.motions.reset();
+        self.reschedule.update(cx, |menu, _| menu.forget_motion());
         self.announcement = SharedString::default();
     }
 
@@ -468,7 +471,14 @@ impl AppView {
             self.reset_panel();
         }
         let beside = layout::detail_beside(w);
-        let detail = self.detail_panel(beside, window, cx);
+        let arrived = self
+            .motions
+            .detail
+            .appear(self.detail.is_some(), window, cx);
+        self.motions.panel.appear(self.panel.overlay, window, cx);
+        let shown = self.picker.open.is_some();
+        self.motions.picker.appear(shown, window, cx);
+        let detail = self.detail_panel(beside, arrived, window, cx);
         let shown_beside = beside && detail.is_some();
         let list_w = w - if fixed { PANEL_WIDTH } else { 0. };
         let lay = layout::tasks(if shown_beside {
@@ -743,11 +753,8 @@ impl AppView {
         let marks = self.marks.clone();
         let dragged = self.dragged();
         let mut place = 0;
-        let mut row = |part: Part, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
-            let id = task.id;
-            let (follows, drawn) = follow(("task-follow", place), &self.task_scroll, window, cx);
-            let app = cx.weak_entity();
-            let opener = app.clone();
+        // What a screen reader says of a row and what is drawn under its title.
+        let describe = |part: Part, task: &Task| {
             let completed = task.completed_at.is_some();
             let due = task.due.and_then(|due| {
                 // A completed task is not late.
@@ -792,10 +799,20 @@ impl AppView {
                 urgent: task.urgent.then(|| text::urgent(l).into()),
                 important: task.important.then(|| text::important(l).into()),
             };
+            (name, detail)
+        };
+        let task_scroll = self.task_scroll.clone();
+        let mut row = |part: Part, task: &Task, window: &mut Window, cx: &mut Context<Self>| {
+            let id = task.id;
+            let (follows, drawn) = follow(("task-follow", place), &task_scroll, window, cx);
+            let app = cx.weak_entity();
+            let opener = app.clone();
+            let completed = task.completed_at.is_some();
+            let (name, detail) = describe(part, task);
             let previous = place.checked_sub(1).map(|i| shown[i].clone());
             let next = shown.get(place + 1).cloned();
             let new = reveal == Some(place);
-            let scroll = self.task_scroll.clone();
+            let scroll = task_scroll.clone();
             let focus = shown[place].clone();
             place += 1;
             div()
@@ -880,6 +897,10 @@ impl AppView {
             let part = *part;
             let count = tasks.len();
             let open = self.part_open(part);
+            let turned = match FoldKey::of(part) {
+                Some(key) => self.motions.fold(key, open, window, cx).0,
+                None => 1.,
+            };
             // Apart from the part before it.
             let apart = index > 0;
             let label = match part {
@@ -897,6 +918,7 @@ impl AppView {
                                     count,
                                     open,
                                 )
+                                .turned(turned)
                                 // At the start of the list the edge of the field is just
                                 // over it.
                                 .ruled_above(apart)
@@ -930,6 +952,7 @@ impl AppView {
                                         count,
                                         open,
                                     )
+                                    .turned(turned)
                                     .unruled()
                                     .alarm()
                                     .on_press(move |_, cx| {
@@ -1012,19 +1035,19 @@ impl AppView {
                     Some(("tasks-day-list", text::tasks_of(l, &name)))
                 }
             };
-            let Some((id, said)) = label.filter(|_| open) else {
+            let Some((id, said)) = label.filter(|_| turned > 0.) else {
                 continue;
             };
-            let rows: Vec<_> = tasks
-                .iter()
-                .map(|task| row(part, task, window, cx))
-                .collect();
             let id: ElementId = if id == "tasks-day-list" {
                 (id, index).into()
             } else {
                 id.into()
             };
-            body = body.child(
+            let list = if open {
+                let rows: Vec<_> = tasks
+                    .iter()
+                    .map(|task| row(part, task, window, cx))
+                    .collect();
                 div()
                     .id(id)
                     .test_support()
@@ -1034,8 +1057,42 @@ impl AppView {
                     .v_flex()
                     .child(self.marks.measure(Mark::List(part)))
                     // No rule above the first row: what is over it has its own.
-                    .children(rows),
-            );
+                    .children(rows)
+                    .into_any_element()
+            } else {
+                // A part that is closing keeps no focus, names or presses.
+                let mut rows = Vec::new();
+                for task in tasks {
+                    let (name, detail) = describe(part, task);
+                    let row = TaskRow::new(
+                        row_id(task.id),
+                        box_id(task.id),
+                        name,
+                        SharedString::default(),
+                        breakable_name(&task.title),
+                        task.completed_at.is_some(),
+                        self.row_focus(task.id, cx),
+                    )
+                    .detail(detail)
+                    .inert();
+                    let item = div().flex_none().border_b_1().border_color(color(p.rule));
+                    rows.push(item.child(row));
+                }
+                div()
+                    .debug_selector(|| "part-leaving".into())
+                    .v_flex()
+                    .children(rows)
+                    .into_any_element()
+            };
+            body = body.child(match FoldKey::of(part) {
+                Some(key) => self
+                    .motions
+                    .fold(key, open, window, cx)
+                    .1
+                    .frame(turned, list)
+                    .into_any_element(),
+                None => list,
+            });
         }
         body
     }

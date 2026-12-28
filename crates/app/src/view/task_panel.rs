@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::component::{
     Icon, IconName, StyledExt as _,
     input::{Escape, Input, InputEvent, InputState},
@@ -17,7 +18,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
     FontWeight, KeyDownEvent, MouseDownEvent, Pixels, Role, ScrollHandle, SharedString,
-    Subscription, TestSupportExt as _, Window, canvas, div, px, relative,
+    Subscription, TestSupportExt as _, Window, anchored, canvas, deferred, div, point, px,
+    relative,
 };
 
 use open_productivity_core::{Group, GroupError, GroupId};
@@ -25,11 +27,13 @@ use open_productivity_core::{Group, GroupError, GroupId};
 use super::AppView;
 use super::controls::{
     Chip, ChipLook, GroupRow, IconButton, MenuItem, NavItem, OnKey, OnPress, framed_field_focus,
+    leaving_subgroup,
 };
 use super::drag::{DragSource, Dragged, Mark};
 use super::parts::{follow, label_text};
 use super::scale::*;
 use super::tasks::pending_in;
+use super::transitions::{self, FoldKey};
 use crate::state::{Section, TaskList};
 use crate::theme::{self, color};
 use crate::{fonts, text};
@@ -82,7 +86,7 @@ pub(super) struct PanelState {
     pub menu: Option<GroupId>,
     menu_focus: FocusHandle,
     /// New subgroup, rename, move into or out of a group, and delete.
-    menu_items: [FocusHandle; 4],
+    pub(super) menu_items: [FocusHandle; 4],
     /// Where the button of the open menu was drawn.
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Where the open menu was drawn: it may reach beyond the panel.
@@ -406,6 +410,7 @@ impl AppView {
         if self.session.move_group(id, parent, index) {
             if let Some(parent) = parent {
                 self.session.set_expanded(parent, true);
+                self.motions.unfold_at_once(FoldKey::Group(parent));
             }
             self.announce_move(&group.name, index, self.children(parent).len());
         }
@@ -514,6 +519,7 @@ impl AppView {
         // A new subgroup is written under its parent, which has to be open.
         if let Target::New(Some(parent)) = target {
             self.session.set_expanded(parent, true);
+            self.motions.unfold_at_once(FoldKey::Group(parent));
         }
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
         let subscription =
@@ -800,6 +806,11 @@ impl AppView {
         let question = self.delete_group_question(cx);
 
         let scroll = self.panel.scroll.clone();
+        let arrived = match over {
+            true => self.motions.panel.appear(true, window, cx),
+            false => 1.,
+        };
+        let leaving_menu = self.leaving_menu(cx);
         div()
             .id("task-panel")
             .test_support()
@@ -859,6 +870,8 @@ impl AppView {
                     ),
             )
             .children(question)
+            .children(leaving_menu)
+            .map(|this| transitions::arrive(this, arrived, -transitions::SHIFT_PANEL, 0.))
             .into_any_element()
     }
 
@@ -878,35 +891,86 @@ impl AppView {
         }
         let target = self.panel.edit.as_ref().map(|edit| edit.target);
         let mut rows = Vec::new();
+        // The rows drawn so far, those inside a frame too: each follows the focus by its
+        // number.
+        let mut at_row = 0;
+        let mut next = move || {
+            at_row += 1;
+            at_row - 1
+        };
         let tops = self.children(None);
         for (at, &top) in tops.iter().enumerate() {
             rows.push(if target == Some(Target::Rename(top)) {
-                self.edit_row(false, rows.len(), window, cx)
+                self.edit_row(false, next(), window, cx)
             } else {
-                self.group_row(top, (at + 1, tops.len()), rows.len(), window, cx)
+                self.group_row(top, (at + 1, tops.len()), next(), window, cx)
             });
-            if !self.session.is_expanded(top) {
+            let expanded = self.session.is_expanded(top);
+            let key = FoldKey::Group(top);
+            let turned = self.motions.fold(key, expanded, window, cx).0;
+            if turned <= 0. {
                 continue;
             }
             let children = self.children(Some(top));
+            let mut under = Vec::new();
             for (at, &child) in children.iter().enumerate() {
-                rows.push(if target == Some(Target::Rename(child)) {
-                    self.edit_row(true, rows.len(), window, cx)
+                under.push(if !expanded {
+                    self.leaving_row(child, cx)
+                } else if target == Some(Target::Rename(child)) {
+                    self.edit_row(true, next(), window, cx)
                 } else {
-                    self.group_row(child, (at + 1, children.len()), rows.len(), window, cx)
+                    self.group_row(child, (at + 1, children.len()), next(), window, cx)
                 });
             }
-            if target == Some(Target::New(Some(top))) {
-                rows.push(self.edit_row(true, rows.len(), window, cx));
+            if expanded && target == Some(Target::New(Some(top))) {
+                under.push(self.edit_row(true, next(), window, cx));
+            }
+            if !under.is_empty() {
+                let fold = self.motions.fold(key, expanded, window, cx).1;
+                let under = fold.frame(turned, div().v_flex().children(under));
+                rows.push(under.into_any_element());
             }
         }
         if target == Some(Target::New(None)) {
-            rows.push(self.edit_row(false, rows.len(), window, cx));
+            rows.push(self.edit_row(false, next(), window, cx));
         }
         rows
     }
 
     /// `at` is its place in the tree as drawn.
+    /// Before drawing: how far the menu of a group has come in, or gone.
+    pub(super) fn sync_menu_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = self.panel.menu;
+        // The menu of another group comes in as a new one.
+        if menu.is_some() && menu != self.motions.menu_of {
+            self.motions.menu = Default::default();
+            self.motions.menu.appear(false, window, cx);
+        }
+        self.motions.menu_of = menu.or(self.motions.menu_of);
+        self.motions
+            .menu
+            .toward(menu.is_some(), transitions::CLOSE, window, cx);
+    }
+
+    fn leaving_row(&mut self, id: GroupId, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme::palette(cx);
+        let Some(name) = self.session.group(id).map(|group| group.name.clone()) else {
+            return div().into_any_element();
+        };
+        let pending = (!self.session.tasks_unknown()).then(|| {
+            pending_in(
+                self.session.tasks(),
+                self.session.groups(),
+                TaskList::Group(id),
+                self.today(),
+            )
+        });
+        let icon = Icon::default().data(SUBGROUP_ICON);
+        leaving_subgroup(name.into(), pending, icon, p)
+            .debug_selector(|| "group-leaving".into())
+            .into_any_element()
+    }
+
     fn group_row(
         &mut self,
         id: GroupId,
@@ -963,8 +1027,16 @@ impl AppView {
                 .ok();
         });
         let menu_open = self.panel.menu == Some(id);
-        let menu = menu_open.then(|| self.group_menu(id, nested, cx));
+        let menu = menu_open.then(|| {
+            let open = self.motions.menu.value();
+            self.group_menu(id, nested, Some(open), cx)
+        });
+        let turned = self
+            .motions
+            .fold(FoldKey::Group(id), self.session.is_expanded(id), window, cx)
+            .0;
         let row = GroupRow {
+            turned,
             id: group_row_id(id),
             name: name.clone(),
             said: match pending {
@@ -1093,7 +1165,46 @@ impl AppView {
             .into_any_element()
     }
 
-    fn group_menu(&self, id: GroupId, nested: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The menu that was open, on its way out: painted where it was.
+    fn leaving_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.motions.menu.value();
+        if self.panel.menu.is_some() || open <= 0. {
+            return None;
+        }
+        let group = self.session.group(self.motions.menu_of?)?;
+        let menu = self.group_menu(group.id, group.parent.is_some(), None, cx);
+        let button = self.panel.more_bounds.get();
+        let corner = point(button.left(), button.bottom() + px(HAIR_GAP));
+        let leaving =
+            div()
+                .debug_selector(|| "group-menu-leaving".into())
+                .child(transitions::arrive(
+                    div().child(menu),
+                    open,
+                    0.,
+                    -transitions::SHIFT,
+                ));
+        Some(
+            deferred(
+                anchored()
+                    .position(corner)
+                    .snap_to_window_with_margin(px(MENU_MARGIN))
+                    .child(leaving),
+            )
+            .with_priority(POPUP_PRIORITY)
+            .into_any_element(),
+        )
+    }
+
+    /// `open` is how far the menu has come in; without it, the menu is leaving and only
+    /// painted: no names, focus or presses.
+    fn group_menu(
+        &self,
+        id: GroupId,
+        nested: bool,
+        open: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let l = self.session.language();
         let p = theme::palette(cx);
         let app = cx.weak_entity();
@@ -1113,6 +1224,7 @@ impl AppView {
                     },
                 )
                 .icon(Icon::default().data(icon))
+                .inert(open.is_none())
             };
         let bounds = self.panel.menu_bounds.clone();
         let nesting = self.nesting(id).map(|to| {
@@ -1136,12 +1248,7 @@ impl AppView {
             })
             .hint(hint)
         });
-        div()
-            .id("group-menu")
-            .test_support()
-            .role(Role::Menu)
-            .aria_label(self.view_name(TaskList::Group(id)))
-            .track_focus(&self.panel.menu_focus)
+        let menu = div()
             .w(px(GROUP_MENU_WIDTH))
             .v_flex()
             .py(px(LABEL_GAP))
@@ -1150,21 +1257,7 @@ impl AppView {
             .border_color(color(p.ink))
             .text_color(color(p.ink))
             .font_weight(FontWeight::NORMAL)
-            .occlude()
             .relative()
-            .child(
-                canvas(move |drawn, _, _| bounds.set(drawn), |_, (), _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-            )
-            .on_key_down(cx.listener(Self::key_in_group_menu))
-            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                if !this.panel.more_bounds.get().contains(&event.position) {
-                    this.close_menu(cx);
-                }
-            }))
             .children((!nested).then(|| {
                 item(
                     "group-menu-sub",
@@ -1194,7 +1287,30 @@ impl AppView {
                     |this, id, window, cx| this.ask_delete_group(id, window, cx),
                 )
                 .ruled(),
+            );
+        let Some(open) = open else {
+            return menu.into_any_element();
+        };
+        transitions::arrive(menu, open, 0., -transitions::SHIFT)
+            .id("group-menu")
+            .test_support()
+            .role(Role::Menu)
+            .aria_label(self.view_name(TaskList::Group(id)))
+            .track_focus(&self.panel.menu_focus)
+            .occlude()
+            .child(
+                canvas(move |drawn, _, _| bounds.set(drawn), |_, (), _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
             )
+            .on_key_down(cx.listener(Self::key_in_group_menu))
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if !this.panel.more_bounds.get().contains(&event.position) {
+                    this.close_menu(cx);
+                }
+            }))
             .into_any_element()
     }
 

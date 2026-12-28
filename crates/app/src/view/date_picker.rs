@@ -29,6 +29,7 @@ use open_productivity_core::{Language, Weekday};
 use super::controls::{Chip, DayCell, IconButton};
 use super::parts::title;
 use super::scale::*;
+use super::transitions::{self, Transition};
 use crate::text;
 use crate::theme::{self, Palette, color};
 
@@ -137,6 +138,8 @@ pub struct DateField {
     /// no "No date", and it keeps no value.
     bare: bool,
     calendar: FocusHandle,
+    /// The calendar coming in.
+    motion: Transition,
     _subscriptions: [Subscription; 2],
 }
 
@@ -182,6 +185,7 @@ impl DateField {
             day: cx.focus_handle(),
             bare: false,
             calendar,
+            motion: Transition::default(),
             _subscriptions: [typing, left],
         }
     }
@@ -296,6 +300,7 @@ impl DateField {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.cursor.take().is_some() {
+            self.motion = Transition::default();
             cx.notify();
         }
     }
@@ -360,6 +365,7 @@ impl DateField {
     }
 
     fn calendar(&self, cursor: Date, cx: &mut Context<Self>) -> impl IntoElement {
+        let arrived = self.motion.value();
         let p = theme::palette(cx);
         let l = self.settings.language;
         let month = text::month_title(l, cursor);
@@ -469,7 +475,7 @@ impl DateField {
                 this.child(shortcut("calendar-none", text::no_date(l), None))
             });
 
-        div()
+        transitions::arrive(div(), arrived, 0., -transitions::SHIFT)
             .id("calendar")
             .test_support()
             .role(Role::Dialog)
@@ -520,6 +526,8 @@ impl DateField {
 
 impl Render for DateField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.cursor.is_some();
+        self.motion.appear(shown, window, cx);
         if self.bare {
             return match self.cursor {
                 Some(cursor) => self.calendar(cursor, cx).into_any_element(),

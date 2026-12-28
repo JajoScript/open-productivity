@@ -17,7 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AccessibleAction, Anchor, AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle,
     FontWeight, Hsla, KeyDownEvent, KeyboardButton, MouseButton, PathBuilder, Pixels, Role,
-    SharedString, Stateful, TestSupportExt as _, Window, canvas, div, point, px, relative,
+    SharedString, Stateful, TestSupportExt as _, Window, canvas, div, point, px, radians, relative,
 };
 
 use super::drag::DragSource;
@@ -658,6 +658,7 @@ pub struct TaskRow {
     drag: Option<DragSource>,
     /// It is the one being dragged: it stays in its place, dimmed.
     dragged: bool,
+    inert: bool,
 }
 
 impl TaskRow {
@@ -686,7 +687,14 @@ impl TaskRow {
             open: false,
             drag: None,
             dragged: false,
+            inert: false,
         }
+    }
+
+    /// Only painted, in a part that is closing.
+    pub fn inert(mut self) -> Self {
+        self.inert = true;
+        self
     }
 
     pub fn detail(mut self, detail: RowDetail) -> Self {
@@ -726,12 +734,13 @@ impl TaskRow {
 impl RenderOnce for TaskRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme::palette(cx);
-        let on_box = focus_visible(&self.focus.check, window);
-        let focused = on_box || focus_visible(&self.focus.body, window);
+        let inert = self.inert;
+        let on_box = !inert && focus_visible(&self.focus.check, window);
+        let focused = !inert && (on_box || focus_visible(&self.focus.body, window));
         // Kept here and not left to a hover style: the box and the title change color too.
         let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
         let dragged = self.dragged;
-        let inverted = !dragged && (self.open || focused || *hovered.read(cx));
+        let inverted = !inert && !dragged && (self.open || focused || *hovered.read(cx));
         let paper = color(p.paper);
         let quiet = if theme::is_dark(cx) {
             p.rule
@@ -795,13 +804,14 @@ impl RenderOnce for TaskRow {
                 .line_height(relative(1.3))
                 .text_color(tint)
                 .when(past, |this| {
-                    this.child(
-                        div()
-                            .id("row-overdue")
-                            .test_support()
-                            .flex_none()
-                            .child(Icon::new(IconName::TriangleAlert).size(px(ICON_SMALL))),
-                    )
+                    let icon = div()
+                        .flex_none()
+                        .child(Icon::new(IconName::TriangleAlert).size(px(ICON_SMALL)));
+                    if inert {
+                        this.child(icon)
+                    } else {
+                        this.child(icon.id("row-overdue").test_support())
+                    }
                 })
                 .child(said)
         });
@@ -815,13 +825,16 @@ impl RenderOnce for TaskRow {
                 .line_height(relative(1.3))
                 .text_color(soft)
                 .when(after_due, |this| this.child("·"))
-                .child(
-                    div()
-                        .id("row-steps")
-                        .test_support()
+                .map(|this| {
+                    let icon = div()
                         .flex_none()
-                        .child(Glyph::Steps.draw_sized(soft, ICON_SMALL)),
-                )
+                        .child(Glyph::Steps.draw_sized(soft, ICON_SMALL));
+                    if inert {
+                        this.child(icon)
+                    } else {
+                        this.child(icon.id("row-steps").test_support())
+                    }
+                })
                 .child(said)
         });
         let marks = (detail.urgent.is_some() || detail.important.is_some()).then(|| {
@@ -831,12 +844,92 @@ impl RenderOnce for TaskRow {
                 .gap(px(INLINE_GAP))
                 .mt(px(HAIR_GAP))
                 .when_some(detail.urgent, |this, name| {
-                    this.child(mark_icon("row-urgent", name, Glyph::Bolt, ink))
+                    if inert {
+                        this.child(Glyph::Bolt.draw(ink))
+                    } else {
+                        this.child(mark_icon("row-urgent", name, Glyph::Bolt, ink))
+                    }
                 })
                 .when_some(detail.important, |this, name| {
-                    this.child(mark_icon("row-important", name, Glyph::Flag, ink))
+                    if inert {
+                        this.child(Glyph::Flag.draw(ink))
+                    } else {
+                        this.child(mark_icon("row-important", name, Glyph::Flag, ink))
+                    }
                 })
         });
+
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .v_flex()
+            .gap(px(HAIR_GAP))
+            .child(
+                div()
+                    .text_size(px(TEXT))
+                    .line_height(relative(1.4))
+                    .map(|this| {
+                        if completed {
+                            this.text_color(soft).line_through()
+                        } else {
+                            this.font_weight(FontWeight::SEMIBOLD)
+                        }
+                    })
+                    .child(self.shown),
+            )
+            .when(
+                place.is_some() || due.is_some() || steps.is_some(),
+                |this| {
+                    this.child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(INLINE_GAP))
+                            .children(place.map(|place| {
+                                let said = if due.is_some() || steps.is_some() {
+                                    format!("{place} ·")
+                                } else {
+                                    place.to_string()
+                                };
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(TEXT_SECONDARY))
+                                    .line_height(relative(1.3))
+                                    .text_color(soft)
+                                    .child(said)
+                            }))
+                            .children(due)
+                            .children(steps),
+                    )
+                },
+            );
+        // Around the box, at the padding of the row, on the first line.
+        let around_box = || {
+            div()
+                .flex_none()
+                .ml(px(ROW_PAD - (CHECK_TARGET - CHECK_ROW) / 2.))
+                .mt(px(ROW_PAD + (TEXT * 1.4 - CHECK_TARGET) / 2.))
+        };
+        if inert {
+            let check = div()
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .size(px(CHECK_TARGET))
+                .child(mark);
+            let body = row_body(div().h_flex(), ink).child(content).children(marks);
+            return div()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .h_flex()
+                .items_start()
+                .text_color(ink)
+                .child(around_box().child(check))
+                .child(body)
+                .into_any_element();
+        }
 
         // Larger than the box it draws, so it is not missed.
         let check = Pressable::new(self.box_id)
@@ -863,11 +956,7 @@ impl RenderOnce for TaskRow {
             .size(px(CHECK_TARGET))
             .child(mark);
         // The one place of the row that does not drag it.
-        let check = div()
-            .flex_none()
-            // The box it draws sits at the padding of the row, on the first line.
-            .ml(px(ROW_PAD - (CHECK_TARGET - CHECK_ROW) / 2.))
-            .mt(px(ROW_PAD + (TEXT * 1.4 - CHECK_TARGET) / 2.))
+        let check = around_box()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(check);
 
@@ -892,62 +981,8 @@ impl RenderOnce for TaskRow {
                 })
             })
             .on_key_down(walk(previous, next))
-            .flex_1()
-            .min_w_0()
-            .justify_start()
-            .items_start()
-            .gap(px(ITEM_GAP))
-            .pl(px(ITEM_GAP - (CHECK_TARGET - CHECK_ROW) / 2.))
-            .pr(px(ROW_PAD))
-            .py(px(ROW_PAD))
-            .text_color(ink)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .v_flex()
-                    .gap(px(HAIR_GAP))
-                    .child(
-                        div()
-                            .text_size(px(TEXT))
-                            .line_height(relative(1.4))
-                            .map(|this| {
-                                if completed {
-                                    this.text_color(soft).line_through()
-                                } else {
-                                    this.font_weight(FontWeight::SEMIBOLD)
-                                }
-                            })
-                            .child(self.shown),
-                    )
-                    .when(
-                        place.is_some() || due.is_some() || steps.is_some(),
-                        |this| {
-                            this.child(
-                                div()
-                                    .h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(px(INLINE_GAP))
-                                    .children(place.map(|place| {
-                                        let said = if due.is_some() || steps.is_some() {
-                                            format!("{place} ·")
-                                        } else {
-                                            place.to_string()
-                                        };
-                                        div()
-                                            .min_w_0()
-                                            .text_size(px(TEXT_SECONDARY))
-                                            .line_height(relative(1.3))
-                                            .text_color(soft)
-                                            .child(said)
-                                    }))
-                                    .children(due)
-                                    .children(steps),
-                            )
-                        },
-                    ),
-            )
+            .map(|this| row_body(this, ink))
+            .child(content)
             .children(marks);
 
         div()
@@ -979,7 +1014,33 @@ impl RenderOnce for TaskRow {
                 Some(source) => source.wire(this),
                 None => this,
             })
+            .into_any_element()
     }
+}
+
+/// Where the title of a row and what it says of the task go.
+fn row_body<E: Styled>(body: E, ink: Hsla) -> E {
+    body.flex_1()
+        .min_w_0()
+        .justify_start()
+        .items_start()
+        .gap(px(ITEM_GAP))
+        .pl(px(ITEM_GAP - (CHECK_TARGET - CHECK_ROW) / 2.))
+        .pr(px(ROW_PAD))
+        .py(px(ROW_PAD))
+        .text_color(ink)
+}
+
+/// The arrow of what opens and closes: to the right closed, down open, turning in between.
+fn chevron(open: f32) -> Icon {
+    let icon = if open >= 1. {
+        Icon::new(IconName::ChevronDown)
+    } else if open <= 0. {
+        Icon::new(IconName::ChevronRight)
+    } else {
+        Icon::new(IconName::ChevronRight).rotate(radians(open * std::f32::consts::FRAC_PI_2))
+    };
+    icon.size(px(ICON_SMALL)).flex_none()
 }
 
 /// The heading of a part of a list that can be opened and closed, with how much is in it.
@@ -993,6 +1054,8 @@ pub struct Disclosure {
     ruled_above: bool,
     ruled: bool,
     alarm: bool,
+    /// How far open the part is.
+    turned: f32,
     on_press: Option<OnPress>,
 }
 
@@ -1013,12 +1076,18 @@ impl Disclosure {
             ruled_above: true,
             ruled: true,
             alarm: false,
+            turned: if open { 1. } else { 0. },
             on_press: None,
         }
     }
 
     pub fn ruled_above(mut self, ruled_above: bool) -> Self {
         self.ruled_above = ruled_above;
+        self
+    }
+
+    pub fn turned(mut self, turned: f32) -> Self {
+        self.turned = turned;
         self
     }
 
@@ -1049,11 +1118,7 @@ impl RenderOnce for Disclosure {
         let ink = color(p.ink);
         let hover = color(p.rule_faint);
         let on_press = self.on_press;
-        let chevron = if self.open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
+        let chevron = chevron(self.turned);
 
         Pressable::new(self.id)
             .accessibility_label(self.name)
@@ -1073,7 +1138,7 @@ impl RenderOnce for Disclosure {
             .cursor_pointer()
             .text_color(if self.alarm { color(p.error) } else { ink })
             .hover(|style| style.bg(hover))
-            .child(Icon::new(chevron).size(px(ICON_SMALL)).flex_none())
+            .child(chevron)
             .child(title(TEXT).child(self.label))
             .child(label_text(p).child(self.count.to_string()))
             .when(focused, |this| this.child(focus_line(Line::Inside(ink))))
@@ -1376,6 +1441,7 @@ pub struct MenuItem {
     ruled: bool,
     focus: FocusHandle,
     on_press: OnPress,
+    inert: bool,
 }
 
 impl MenuItem {
@@ -1395,7 +1461,14 @@ impl MenuItem {
             ruled: false,
             focus,
             on_press: Rc::new(on_press),
+            inert: false,
         }
+    }
+
+    /// Only painted, in a menu that is leaving.
+    pub fn inert(mut self, inert: bool) -> Self {
+        self.inert = inert;
+        self
     }
 
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
@@ -1420,9 +1493,7 @@ impl MenuItem {
 impl RenderOnce for MenuItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme::palette(cx);
-        let focused = focus_visible(&self.focus, window);
-        let (ink, paper) = (color(p.ink), color(p.paper));
-        let hover = color(p.rule_faint);
+        let focused = !self.inert && focus_visible(&self.focus, window);
         let quiet = if !focused {
             p.ink_soft
         } else if theme::is_dark(cx) {
@@ -1430,54 +1501,65 @@ impl RenderOnce for MenuItem {
         } else {
             p.rule_faint
         };
+        let ruled = self.ruled;
+        let icon = self.icon.map(|icon| icon.size(px(ICON)).flex_none());
+        // A long one is cut; the screen reader has it whole.
+        let label = div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .line_height(relative(1.4))
+            .child(self.label);
+        let hint = self.hint.map(|hint| {
+            div()
+                .flex_1()
+                .h_flex()
+                .justify_end()
+                .text_size(px(TEXT_SECONDARY))
+                .text_color(color(quiet))
+                .child(hint)
+        });
+        if self.inert {
+            return menu_row(div().h_flex().items_center(), focused, ruled, p)
+                .children(icon)
+                .child(label)
+                .children(hint)
+                .into_any_element();
+        }
+        let hover = color(p.rule_faint);
         Pressable::new(self.id)
             .accessibility_label(self.said)
             .role(Role::MenuItem)
             .track_focus(&self.focus)
             .map(|this| wire_press(this, self.on_press))
-            .w_full()
-            .h(px(DAY_HEIGHT))
-            .flex_none()
-            .justify_start()
-            .gap(px(CONTROL_GAP))
-            .px(px(ITEM_GAP))
             .cursor_pointer()
-            .text_size(px(TEXT))
-            .when(self.ruled, |this| {
-                this.border_t_1().border_color(color(p.rule))
-            })
-            .map(|this| {
-                if focused {
-                    this.bg(ink).text_color(paper)
-                } else {
-                    this.text_color(ink).hover(|style| style.bg(hover))
-                }
-            })
-            .when_some(self.icon, |this, icon| {
-                this.child(icon.size(px(ICON)).flex_none())
-            })
-            // A long one is cut; the screen reader has it whole.
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .line_height(relative(1.4))
-                    .child(self.label),
-            )
-            .when_some(self.hint, |this, hint| {
-                this.child(
-                    div()
-                        .flex_1()
-                        .h_flex()
-                        .justify_end()
-                        .text_size(px(TEXT_SECONDARY))
-                        .text_color(color(quiet))
-                        .child(hint),
-                )
-            })
+            .map(|this| menu_row(this, focused, ruled, p))
+            .when(!focused, |this| this.hover(|style| style.bg(hover)))
+            .children(icon)
+            .child(label)
+            .children(hint)
+            .into_any_element()
     }
+}
+
+/// How an option of a menu is painted, also in a menu that is leaving.
+fn menu_row<E: Styled + FluentBuilder>(row: E, focused: bool, ruled: bool, p: Palette) -> E {
+    row.w_full()
+        .h(px(DAY_HEIGHT))
+        .flex_none()
+        .justify_start()
+        .gap(px(CONTROL_GAP))
+        .px(px(ITEM_GAP))
+        .text_size(px(TEXT))
+        .when(ruled, |this| this.border_t_1().border_color(color(p.rule)))
+        .map(|this| {
+            if focused {
+                this.bg(color(p.ink)).text_color(color(p.paper))
+            } else {
+                this.text_color(color(p.ink))
+            }
+        })
 }
 
 /// A square button with only an icon. Its name is for screen readers.
@@ -2014,6 +2096,8 @@ pub struct GroupRow {
     pub nested: bool,
     /// Whether its subgroups are shown; `None` without any.
     pub expanded: Option<bool>,
+    /// How far open its subgroups are.
+    pub turned: f32,
     /// Its place among its siblings, from one, and how many they are.
     pub place: (usize, usize),
     pub active: bool,
@@ -2071,11 +2155,7 @@ impl RenderOnce for GroupRow {
         let chevron = self.expanded.map(|expanded| {
             let (id, name) = self.chevron;
             let toggle = self.on_toggle;
-            let icon = if expanded {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            };
+            let turned = self.turned;
             Pressable::new(id)
                 .accessibility_label(name)
                 .aria_expanded(expanded)
@@ -2083,7 +2163,7 @@ impl RenderOnce for GroupRow {
                 .map(|this| wire_press(this, toggle))
                 .size_full()
                 .cursor_pointer()
-                .child(Icon::new(icon).size(px(ICON_SMALL)).flex_none())
+                .child(chevron(turned))
         });
 
         let count = self.count;
@@ -2216,6 +2296,45 @@ impl RenderOnce for GroupRow {
             })
             .map(|this| self.drag.wire(this))
     }
+}
+
+/// A subgroup only painted, under a group that is closing.
+pub fn leaving_subgroup(name: SharedString, count: Option<usize>, icon: Icon, p: Palette) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .h(px(NAV_ITEM_HEIGHT))
+        .h_flex()
+        .items_center()
+        .gap(px(ROW_PAD))
+        .pl(px(GROUP_INDENT
+            + SUBGROUP_INDENT
+            + CHEVRON_WIDTH
+            + INLINE_GAP))
+        .pr(px(ITEM_GAP))
+        .text_size(px(TEXT))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color(p.ink))
+        .child(icon.size(px(ICON)).flex_none())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .line_height(relative(1.4))
+                .child(name),
+        )
+        .when_some(count, |this, count| {
+            this.child(
+                div()
+                    .flex_none()
+                    .text_size(px(TEXT_SECONDARY))
+                    .text_color(color(p.ink_soft))
+                    .child(count.to_string()),
+            )
+        })
 }
 
 /// The field of the detail that says where a task is and opens the list to move it.

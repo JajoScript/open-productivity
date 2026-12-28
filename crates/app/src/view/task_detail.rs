@@ -32,6 +32,7 @@ use super::parts::label_text;
 use super::scale::*;
 use super::subtasks::Steps;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
+use super::transitions;
 use crate::state::{Section, TaskList};
 use crate::text;
 use crate::theme::{self, Palette, color};
@@ -386,6 +387,7 @@ impl AppView {
     pub(super) fn detail_panel(
         &mut self,
         beside: bool,
+        arrived: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -573,7 +575,7 @@ impl AppView {
 
         let scroll = detail.scroll.clone();
         Some(
-            div()
+            transitions::arrive(div(), arrived, transitions::SHIFT_PANEL, 0.)
                 .id("detail")
                 .test_support()
                 .role(Role::Group)

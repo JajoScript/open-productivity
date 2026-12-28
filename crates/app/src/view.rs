@@ -20,6 +20,7 @@ mod subtasks;
 mod task_detail;
 mod task_panel;
 mod tasks;
+mod transitions;
 mod welcome;
 
 use std::cell::Cell;
@@ -48,7 +49,7 @@ use self::cell_field::{CellField, DEFAULT_FPS, Tones};
 use self::panel::{Panel, show};
 use crate::cells::Field;
 use crate::clock::Moment;
-use crate::state::{Screen, Section, Session, Started, TaskList, parse_typed_path};
+use crate::state::{Notice, Screen, Section, Session, Started, TaskList, parse_typed_path};
 use crate::theme::{self, color};
 use crate::work::{Opened, PublishQueue, Resolved};
 use crate::{motion, text};
@@ -134,6 +135,10 @@ pub struct AppView {
     marks: drag::Marks,
     /// What a screen reader is told of the last thing that was moved.
     announcement: SharedString,
+    /// What is arriving, leaving or unfolding on the screens of the tasks.
+    motions: transitions::Motions,
+    /// The notices last drawn, to show them leaving.
+    said: Vec<Notice>,
     /// The task whose detail is shown.
     detail: Option<task_detail::TaskDetail>,
     work: Work,
@@ -358,6 +363,8 @@ impl AppView {
             drag: None,
             marks: drag::Marks::default(),
             announcement: SharedString::default(),
+            motions: transitions::Motions::default(),
+            said: Vec::new(),
             detail: None,
             work,
             versions_scroll: ScrollHandle::default(),
@@ -925,12 +932,19 @@ impl Render for AppView {
         if !matches!(self.session.section, Section::Tasks(_)) {
             self.reset_panel();
         }
+        // What the workspace had on the way does not wait for another one.
+        if !matches!(self.session.screen, Screen::Workspace(_)) || self.session.opening().is_some()
+        {
+            self.motions.reset();
+            self.said.clear();
+        }
         // A drag that ended without a drop, as one let go outside the window.
         if !cx.has_active_drag() {
             self.drag = None;
         }
         self.marks.clear();
         self.sync_detail(window, cx);
+        self.sync_menu_motion(window, cx);
         self.follow_rows(window, cx);
         let l = self.session.language();
         let p = theme::palette(cx);
@@ -1015,7 +1029,24 @@ impl Render for AppView {
                             settings::build(&props, &cx.weak_entity(), window, cx)
                         }
                     };
-                    let notice = parts::notices(self.session.notices(), l, p).map(|list| {
+                    let shown = !self.session.notices().is_empty();
+                    let t = self
+                        .motions
+                        .notices
+                        .toward(shown, transitions::CLOSE, window, cx);
+                    if shown {
+                        self.said = self.session.notices().to_vec();
+                    }
+                    // The ones that are leaving are only painted.
+                    let said = if shown {
+                        self.session.notices()
+                    } else if t > 0. {
+                        self.said.as_slice()
+                    } else {
+                        &[]
+                    };
+                    let notice = parts::notices(said, l, p, shown).map(|list| {
+                        let list = transitions::arrive(list, t, 0., transitions::SHIFT_PANEL);
                         div()
                             .flex_none()
                             .px(px(scale::MARGIN))

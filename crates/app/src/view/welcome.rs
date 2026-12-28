@@ -232,7 +232,7 @@ impl AppView {
 
         // The notice and the typed path go in the empty cell next to the actions: nothing
         // above moves when they appear.
-        let notices = notices(self.session.notices(), l, p);
+        let notices = notices(self.session.notices(), l, p, true);
         let field = self
             .manual
             .map(|create| self.path_entry(create, window, cx));
@@ -392,7 +392,7 @@ impl AppView {
                     .child(open),
             );
 
-        let notices = notices(self.session.notices(), l, p);
+        let notices = notices(self.session.notices(), l, p, true);
         let field = self
             .manual
             .map(|create| self.path_entry(create, window, cx));
