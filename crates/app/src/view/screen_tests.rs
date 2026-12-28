@@ -1291,6 +1291,7 @@ mod focus;
 mod groups;
 mod lists;
 mod motion;
+mod motion_rows;
 #[cfg(test)]
 mod recent;
 #[cfg(test)]

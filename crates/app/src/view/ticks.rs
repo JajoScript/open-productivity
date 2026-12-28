@@ -180,6 +180,10 @@ impl RenderOnce for Ticker {
             (open, counted.up)
         });
         let from = if up { 1. } else { -1. } * transitions::SHIFT_NUMBER;
-        transitions::arrive(div(), open, 0., from).child(self.text)
+        transitions::arrive(div(), open, 0., from)
+            .when(open < 1., |this| {
+                this.debug_selector(|| "number-coming".into())
+            })
+            .child(self.text)
     }
 }
