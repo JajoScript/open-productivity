@@ -242,7 +242,10 @@ impl AppView {
         let field = detail.title.clone();
         let typed = one_line(&field.read(cx).value());
         self.save(id, TaskChange::Title(typed), cx);
-        if let Some(stored) = self.task(id).map(|task| task.title.clone()) {
+        // With the window left the field is still being written in, and stays as it is.
+        if window.is_window_active()
+            && let Some(stored) = self.task(id).map(|task| task.title.clone())
+        {
             show(&field, stored, window, cx);
         }
     }
@@ -254,7 +257,9 @@ impl AppView {
         let field = detail.note.clone();
         let typed = field.read(cx).value().to_string();
         self.save(id, TaskChange::Note(typed), cx);
-        if let Some(stored) = self.task(id).map(|task| task.note.clone()) {
+        if window.is_window_active()
+            && let Some(stored) = self.task(id).map(|task| task.note.clone())
+        {
             show(&field, stored, window, cx);
         }
     }

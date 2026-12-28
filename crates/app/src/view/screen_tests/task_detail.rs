@@ -8,7 +8,9 @@ use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Due, Language, Task, TaskChange};
 
 use super::sync::{SECOND, Spy, launch};
-use super::tasks::{add_all, click, has_focus, key, mark, on_tasks, row, titles, typing};
+use super::tasks::{
+    add_all, click, has_focus, key, mark, on_tasks, row, switch_windows, titles, typing,
+};
 use super::*;
 use crate::state::{Section, TaskList};
 use crate::testing::{machine, open_on};
@@ -615,4 +617,74 @@ fn the_title_shows_all_its_lines_whatever_changes_its_width(cx: &mut TestAppCont
     app.cx.simulate_resize(window_size(WIDE.0, WIDE.1));
     settle(&mut app);
     assert_eq!(title_height(&mut app), two_lines, "narrower");
+}
+
+/// Types at the cursor of the field that has the focus.
+fn type_on(app: &mut Started, text: &str) {
+    app.cx.update(|window, cx| window.input(text, cx));
+    app.frame();
+}
+
+fn open_one<'a>(cx: &'a mut TestAppContext, tmp: &tempfile::TempDir) -> Started<'a> {
+    let mut app = on_tasks(cx, tmp, "es", WIDE);
+    add_all(&mut app, &["Uno"]);
+    open(&mut app, "Uno");
+    app
+}
+
+#[gpui_kit::test]
+fn switching_windows_leaves_the_title_as_it_is_being_written(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = open_one(cx, &tmp);
+    write(&mut app, "detail-title", "Comprar ");
+    switch_windows(&mut app);
+    type_on(&mut app, "tierra");
+    key(&mut app, "enter");
+    assert_eq!(titles(&mut app, false), ["Comprar tierra"]);
+    // Emptied to be written again, the one before does not come back under the cursor.
+    write(&mut app, "detail-title", "");
+    switch_windows(&mut app);
+    type_on(&mut app, "Abono");
+    key(&mut app, "enter");
+    assert_eq!(titles(&mut app, false), ["Abono"]);
+}
+
+#[gpui_kit::test]
+fn switching_windows_leaves_the_note_as_it_is_being_written(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = open_one(cx, &tmp);
+    write(&mut app, "detail-note", "una ");
+    switch_windows(&mut app);
+    type_on(&mut app, "bolsa");
+    leave(&mut app);
+    assert_eq!(task(&mut app, "Uno").note, "una bolsa");
+}
+
+#[gpui_kit::test]
+fn switching_windows_does_not_confirm_a_date_half_written(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = open_one(cx, &tmp);
+    write(&mut app, "date-input", "vie");
+    switch_windows(&mut app);
+    assert_eq!(task(&mut app, "Uno").due, None);
+    type_on(&mut app, "rnes");
+    key(&mut app, "enter");
+    assert_eq!(
+        task(&mut app, "Uno").due.expect("a date").date,
+        date(12, 18)
+    );
+}
+
+#[gpui_kit::test]
+fn switching_windows_does_not_confirm_a_time_half_written(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = open_one(cx, &tmp);
+    write(&mut app, "date-input", "vie");
+    key(&mut app, "enter");
+    write(&mut app, "time-input", "2");
+    switch_windows(&mut app);
+    type_on(&mut app, "1");
+    key(&mut app, "enter");
+    let time = task(&mut app, "Uno").due.expect("a date").time;
+    assert_eq!(time, Some(Time::constant(21, 0, 0, 0)));
 }

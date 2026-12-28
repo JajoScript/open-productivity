@@ -155,7 +155,10 @@ impl DateField {
             cx,
         );
         let typing = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit(window, cx),
+            InputEvent::PressEnter { .. } => this.commit(window, cx),
+            // Leaving the window is not leaving the field: what is half written stays.
+            InputEvent::Blur if window.is_window_active() => this.commit(window, cx),
+            InputEvent::Blur => {}
             InputEvent::Change | InputEvent::Focus => cx.notify(),
         });
         let calendar = cx.focus_handle();
@@ -666,7 +669,9 @@ impl TimeField {
         );
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit(window, cx),
+                InputEvent::PressEnter { .. } => this.commit(window, cx),
+                InputEvent::Blur if window.is_window_active() => this.commit(window, cx),
+                InputEvent::Blur => {}
                 InputEvent::Change | InputEvent::Focus => cx.notify(),
             });
         stop_at(&input, enabled, cx);

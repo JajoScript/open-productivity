@@ -127,8 +127,9 @@ impl PanelState {
     pub fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
         let focus = cx.focus_handle();
         // Tab or a click took the focus somewhere else: nothing is left covering it.
-        let left = cx.on_focus_out(&focus, window, |this, _, _, cx| {
-            if this.panel.overlay {
+        let left = cx.on_focus_out(&focus, window, |this, _, window, cx| {
+            // Leaving the window is not leaving the panel, where a name may be half written.
+            if this.panel.overlay && window.is_window_active() {
                 this.close_panel(cx);
             }
         });

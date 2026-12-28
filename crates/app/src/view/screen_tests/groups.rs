@@ -1045,3 +1045,22 @@ fn a_panel_that_the_width_hides_drops_what_it_had_open(cx: &mut TestAppContext) 
         assert!(tab_reaches(&mut app), "{opened}");
     }
 }
+
+#[gpui_kit::test]
+fn switching_windows_keeps_the_name_of_a_group_being_written(cx: &mut TestAppContext) {
+    for window in [BIG, SMALL] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, "es", window);
+        if !app.present("task-panel") {
+            click(&mut app, "lists");
+        }
+        click(&mut app, "group-new");
+        write(&mut app, "Via");
+        super::tasks::switch_windows(&mut app);
+        assert!(app.present("group-field"), "{window:?}");
+        write(&mut app, "jes");
+        key(&mut app, "enter");
+        group(&mut app, "Viajes");
+    }
+}

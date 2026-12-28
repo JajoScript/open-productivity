@@ -551,11 +551,8 @@ fn a_failed_read_keeps_what_was_read_before(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn a_task_that_cannot_be_saved_is_told_and_the_text_stays(cx: &mut TestAppContext) {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut app = on_tasks(cx, &tmp, "es", BIG);
-    // A folder where the lock of the database goes: no change can be made.
+/// A folder where the lock of the database goes: no change can be made until it is removed.
+pub(super) fn block_saving(tmp: &tempfile::TempDir) -> std::path::PathBuf {
     let workspaces = tmp.path().join("data").join("workspaces");
     let own = std::fs::read_dir(workspaces)
         .unwrap()
@@ -566,6 +563,23 @@ fn a_task_that_cannot_be_saved_is_told_and_the_text_stays(cx: &mut TestAppContex
     let lock = own.join("apply.lock");
     let _ = std::fs::remove_file(&lock);
     std::fs::create_dir(&lock).unwrap();
+    lock
+}
+
+/// The window loses the focus of the system, as with Alt+Tab, and gets it back.
+pub(super) fn switch_windows(app: &mut Started) {
+    app.cx.deactivate_window();
+    app.frame();
+    app.cx.update(|window, _| window.activate_window());
+    app.cx.run_until_parked();
+    app.frame();
+}
+
+#[gpui_kit::test]
+fn a_task_that_cannot_be_saved_is_told_and_the_text_stays(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", BIG);
+    let lock = block_saving(&tmp);
     add(&mut app, "Uno");
     assert_eq!(value(&mut app), "Uno");
     assert!(titles(&mut app, false).is_empty());
