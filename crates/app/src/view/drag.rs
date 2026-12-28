@@ -21,13 +21,13 @@ use gpui_kit::{
 
 use open_productivity_core::{GroupId, TaskId};
 
-use super::AppView;
 use super::drop_target::{
     GroupMark, GroupPlace, Moving, Section, TaskPlace, TreeRow, autoscroll_velocity, group_place,
     task_place,
 };
 use super::scale::*;
 use super::tasks::Part;
+use super::{AppView, inner_bounds};
 use crate::fonts;
 use crate::state::TaskList;
 use crate::theme::{self, color};
@@ -137,39 +137,49 @@ struct Copy {
 }
 
 impl Render for Copy {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette(cx);
-        // The library draws it where the row was from the pointer. This puts it under and
-        // right of the pointer instead, where it does not cover the destination.
-        div()
-            .pl(self.offset.x + px(ITEM_GAP))
-            .pt(self.offset.y + px(CONTROL_GAP))
-            .child(
-                div()
-                    .id("drag-copy")
-                    .test_support()
-                    .w(px(DRAG_COPY_WIDTH))
-                    .h(px(FIELD_HEIGHT))
-                    .h_flex()
-                    .items_center()
-                    .px(px(ROW_PAD))
-                    .bg(color(p.sheet))
-                    .border_1()
-                    .border_color(color(p.ink))
-                    .text_color(color(p.ink))
-                    .font_family(fonts::BODY)
-                    .text_size(px(TEXT))
-                    .line_height(relative(1.4))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(self.title.clone()),
-                    ),
-            )
+        let pointer = window.mouse_position();
+        let area = inner_bounds(window);
+        // Under and right of the pointer, where it does not cover the destination. Near the
+        // right edge it goes no further, and near the bottom it goes over the pointer.
+        let x = (pointer.x + px(ITEM_GAP))
+            .min(area.right() - px(DRAG_COPY_WIDTH))
+            .max(area.left());
+        let under = pointer.y + px(CONTROL_GAP);
+        let y = if under + px(FIELD_HEIGHT) <= area.bottom() {
+            under
+        } else {
+            pointer.y - px(CONTROL_GAP + FIELD_HEIGHT)
+        };
+        // The library draws it where the row was from the pointer.
+        let drawn = pointer - self.offset;
+        div().ml(x - drawn.x).mt(y - drawn.y).child(
+            div()
+                .id("drag-copy")
+                .test_support()
+                .w(px(DRAG_COPY_WIDTH))
+                .h(px(FIELD_HEIGHT))
+                .h_flex()
+                .items_center()
+                .px(px(ROW_PAD))
+                .bg(color(p.sheet))
+                .border_1()
+                .border_color(color(p.ink))
+                .text_color(color(p.ink))
+                .font_family(fonts::BODY)
+                .text_size(px(TEXT))
+                .line_height(relative(1.4))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(self.title.clone()),
+                ),
+        )
     }
 }
 

@@ -36,9 +36,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, App, Context, ElementId, Entity, FocusHandle, KeyBinding, KeyDownEvent,
+    Action, App, Bounds, Context, ElementId, Entity, FocusHandle, KeyBinding, KeyDownEvent,
     PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, StyleRefinement, Subscription,
-    Task, Window, WindowAppearance, actions, div, px,
+    Task, Window, WindowAppearance, actions, div, point, px, size,
 };
 
 use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
@@ -884,15 +884,24 @@ impl AppView {
 /// The size the screens get. Where the application draws its own frame (Linux), the window
 /// also holds the shadow and a line around it.
 fn inner_size(window: &Window) -> (f32, f32) {
+    let size = inner_bounds(window).size;
+    (f32::from(size.width), f32::from(size.height))
+}
+
+/// Where the screens are in the window.
+fn inner_bounds(window: &Window) -> Bounds<Pixels> {
     let viewport = window.viewport_size();
     let frame = window_paddings(window);
     let side = |padding: Pixels| {
         let padding = f32::from(padding);
         if padding > 0. { padding + 1. } else { 0. }
     };
-    (
-        f32::from(viewport.width) - side(frame.left) - side(frame.right),
-        f32::from(viewport.height) - side(frame.top) - side(frame.bottom),
+    Bounds::new(
+        point(px(side(frame.left)), px(side(frame.top))),
+        size(
+            viewport.width - px(side(frame.left) + side(frame.right)),
+            viewport.height - px(side(frame.top) + side(frame.bottom)),
+        ),
     )
 }
 

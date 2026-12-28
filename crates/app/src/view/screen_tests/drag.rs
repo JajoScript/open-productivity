@@ -11,7 +11,7 @@ use super::groups::{group, open, seed, shown};
 use super::tasks::{add, click, has_focus, key, row};
 use super::*;
 use crate::state::{Section, TaskList};
-use crate::view::scale::{GROUP_INDENT, SUBGROUP_INDENT};
+use crate::view::scale::{CONTROL_GAP, GROUP_INDENT, ITEM_GAP, SUBGROUP_INDENT};
 use crate::view::task_panel::{group_chevron_id, group_row_id};
 
 const FRAME: Duration = Duration::from_millis(16);
@@ -696,4 +696,57 @@ fn the_list_and_the_panel_scroll_by_themselves_near_their_edges(cx: &mut TestApp
     assert!(offsets(&mut app).1 < px(-50.), "{:?}", offsets(&mut app));
     assert_eq!(offsets(&mut app).0, list_offset);
     release(&mut app, near);
+}
+
+/// Holds what is at `from` against the far corner and each far edge: the copy stays whole
+/// inside the window.
+fn copy_stays_inside(app: &mut Started, from: Point<Pixels>, window: (f32, f32), what: &str) {
+    let (w, h) = window;
+    for to in [
+        point(px(w - 4.), from.y),
+        point(from.x, px(h - 4.)),
+        point(px(w - 4.), px(h - 4.)),
+    ] {
+        hold(app, from, to);
+        let copy = app.cx.update(|window, _| window.find("drag-copy").bounds());
+        assert!(
+            copy.left() >= px(0.)
+                && copy.top() >= px(0.)
+                && copy.right() <= px(w)
+                && copy.bottom() <= px(h),
+            "{what} at {to:?}: {copy:?}"
+        );
+        // Under the pointer there is the destination.
+        assert!(!copy.contains(&to), "{what} covers the pointer at {to:?}");
+        key(app, "escape");
+        release(app, to);
+    }
+}
+
+#[gpui_kit::test]
+fn the_copy_of_a_task_or_a_group_stays_inside_the_window(cx: &mut TestAppContext) {
+    for window in [BIG, SMALL] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = open(cx, &tmp, "es", window);
+        let from = task_at(&mut app, "Dentista", 0.5);
+        copy_stays_inside(&mut app, from, window, "a task");
+        // Away from the edges it goes right under the pointer, as before.
+        let to = point(from.x - px(80.), from.y + px(40.));
+        hold(&mut app, from, to);
+        let copy = app.cx.update(|window, _| window.find("drag-copy").bounds());
+        let under = point(to.x + px(ITEM_GAP), to.y + px(CONTROL_GAP));
+        // To the pixel: the layout rounds.
+        assert!(
+            (copy.left() - under.x).abs() < px(1.) && (copy.top() - under.y).abs() < px(1.),
+            "{copy:?} and not at {under:?}"
+        );
+        key(&mut app, "escape");
+        release(&mut app, to);
+        if !app.present("task-panel") {
+            click(&mut app, "lists");
+        }
+        let from = group_at(&mut app, "Hogar", 0.5);
+        copy_stays_inside(&mut app, from, window, "a group");
+    }
 }
