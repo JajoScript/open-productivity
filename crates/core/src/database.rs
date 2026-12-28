@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use jiff::ZonedDateTime as Zoned;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
@@ -15,8 +16,10 @@ use uuid::Uuid;
 use crate::dates::Date;
 use crate::device::Device;
 use crate::group::{self, Group, GroupError, GroupId};
+use crate::recurrence::Recurrence;
 use crate::subtask::{self, Subtask};
 use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
+use crate::task_lists::day_of;
 use crate::workspace::Workspace;
 
 mod arrival;
@@ -38,13 +41,14 @@ pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version}
 pub use publish::publish;
 
 /// Migration N is at index N-1 and sets `user_version` to N.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     include_str!("../migrations/0001_setting.sql"),
     include_str!("../migrations/0002_sync.sql"),
     include_str!("../migrations/0003_task.sql"),
     include_str!("../migrations/0004_task_detail.sql"),
     include_str!("../migrations/0005_task_group.sql"),
     include_str!("../migrations/0006_subtask.sql"),
+    include_str!("../migrations/0007_recurrence.sql"),
 ];
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
@@ -395,23 +399,67 @@ impl Database {
         task::list(&self.conn)
     }
 
-    /// Completing a completed task (or the reverse) is not a change.
-    pub fn set_task_completed(&mut self, id: &TaskId, completed: bool) -> Result<(), TaskError> {
-        let mut found = false;
-        self.apply(|tx| {
-            let current = task::is_completed(tx, id)?;
-            found = current.is_some();
-            if current.is_none_or(|current| current == completed) {
-                return Ok(false);
+    /// Completes or reopens a task. Doing what is already done is not a change and gives
+    /// `None`.
+    ///
+    /// Completing one that repeats also creates the next one, in the same change and in the
+    /// place the completed one had in the manual order; that is what is returned. Reopening
+    /// it removes the next one if nobody has touched it, and otherwise leaves both and
+    /// the reopened one stops repeating. `now` gives the moment of completion and the day
+    /// the series counts from.
+    pub fn set_task_completed(
+        &mut self,
+        id: &TaskId,
+        completed: bool,
+        now: &Zoned,
+    ) -> Result<Option<Task>, TaskError> {
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            if current.completed_at.is_some() == completed {
+                return Ok((None, false));
             }
-            task::write_completed(tx, id, completed)?;
-            Ok(true)
-        })?;
-        if found {
-            Ok(())
-        } else {
-            Err(TaskError::NotFound)
+            let next = if completed {
+                complete(tx, &current, now)?
+            } else {
+                reopen(tx, &current, now)?;
+                None
+            };
+            Ok((next, true))
+        })
+    }
+
+    /// Makes the task repeat, or stop with `None`. A task without a date gets the first one
+    /// of the series from `today` in the same change; one with a date keeps it. Saving the
+    /// rule it already has is not a change. A rule that cannot be saved and read back is
+    /// `InvalidRecurrence`.
+    pub fn set_task_recurrence(
+        &mut self,
+        id: &TaskId,
+        recurrence: Option<Recurrence>,
+        today: Date,
+    ) -> Result<Task, TaskError> {
+        if recurrence.as_ref().is_some_and(|r| !r.is_valid()) {
+            return Err(TaskError::InvalidRecurrence);
         }
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            if current.recurrence == recurrence {
+                return Ok((current, false));
+            }
+            let mut new = current.clone();
+            if let Some(rule) = &recurrence
+                && new.due.is_none()
+            {
+                new.due = Some(Due {
+                    date: rule.first(today),
+                    time: None,
+                });
+                task::write_detail(tx, &new)?;
+            }
+            task::write_recurrence(tx, id, recurrence.as_ref())?;
+            new.recurrence = recurrence;
+            Ok((new, true))
+        })
     }
 
     /// One change; saving what is already there is not a change. Empty title: `EmptyTitle`.
@@ -428,10 +476,13 @@ impl Database {
             let Some(current) = task::find(tx, id)? else {
                 return Ok(false);
             };
-            let new = task::changed(&current, change);
+            let new = task::changed(&current, change.clone());
             let differs = new != current;
             if differs {
                 task::write_detail(tx, &new)?;
+                if matches!(change, TaskChange::Due(None)) {
+                    task::write_recurrence(tx, id, None)?;
+                }
             }
             saved = Some(new);
             Ok(differs)
@@ -612,6 +663,103 @@ impl Database {
     pub(crate) fn state(&self) -> rusqlite::Result<State> {
         read_state(&self.conn)
     }
+}
+
+/// Marks `current` completed and, if it repeats, creates the next one.
+fn complete(
+    tx: &rusqlite::Transaction,
+    current: &Task,
+    now: &Zoned,
+) -> rusqlite::Result<Option<Task>> {
+    task::write_completed(tx, &current.id, Some(now.timestamp().as_millisecond()))?;
+    let Some(rule) = &current.recurrence else {
+        return Ok(None);
+    };
+    let done = now.date();
+    let due = current.due.map_or(done, |due| due.date);
+    let date = rule.next(due, done);
+    if date <= due || date <= done {
+        // The end of the calendar: there is no later date to repeat on.
+        return Ok(None);
+    }
+    let mut next = task::insert(tx, &current.title, current.group)?;
+    next.note = current.note.clone();
+    next.urgent = current.urgent;
+    next.important = current.important;
+    next.due = Some(Due {
+        date,
+        time: current.due.and_then(|due| due.time),
+    });
+    next.recurrence = current.recurrence.clone();
+    task::write_detail(tx, &next)?;
+    task::write_recurrence(tx, &next.id, next.recurrence.as_ref())?;
+    for step in &current.subtasks {
+        next.subtasks
+            .push(subtask::insert(tx, &next.id, &step.title)?);
+    }
+    // Where the completed one is, so that the pending ones keep their order.
+    let mut order = task::in_group(tx, current.group)?;
+    order.retain(|placed| placed.id != next.id);
+    let at = order.iter().position(|placed| placed.id == current.id);
+    order.insert(
+        at.unwrap_or(order.len()),
+        task::Placed {
+            id: next.id,
+            pending: true,
+        },
+    );
+    task::place(tx, &order, current.group)?;
+    task::write_next(tx, &current.id, Some(&next.id))?;
+    Ok(Some(task::find(tx, &next.id)?.unwrap_or(next)))
+}
+
+/// Reopens `current`: its next task is removed if it is as it was created, and otherwise
+/// both stay and `current` stops repeating.
+fn reopen(tx: &rusqlite::Transaction, current: &Task, now: &Zoned) -> rusqlite::Result<()> {
+    task::write_completed(tx, &current.id, None)?;
+    let Some(next_id) = task::next_of(tx, &current.id)? else {
+        return Ok(());
+    };
+    let intact = match task::find(tx, &next_id)? {
+        Some(next) => is_untouched(&next, current, now),
+        None => false,
+    };
+    if intact {
+        task::mark_deleted(tx, &next_id)?;
+    } else {
+        task::write_recurrence(tx, &current.id, None)?;
+    }
+    task::write_next(tx, &current.id, None)
+}
+
+/// Whether `next` is what completing `done` would have created: the same data, all steps
+/// pending, and nothing done to it. Its place in the order does not count.
+fn is_untouched(next: &Task, done: &Task, now: &Zoned) -> bool {
+    let Some(rule) = &done.recurrence else {
+        return false;
+    };
+    let Some(completed_day) = done.completed_at.and_then(|at| day_of(at, now.time_zone())) else {
+        return false;
+    };
+    let due = done.due.map_or(completed_day, |due| due.date);
+    let expected = Due {
+        date: rule.next(due, completed_day),
+        time: done.due.and_then(|due| due.time),
+    };
+    next.completed_at.is_none()
+        && next.title == done.title
+        && next.note == done.note
+        && next.group == done.group
+        && next.urgent == done.urgent
+        && next.important == done.important
+        && next.due == Some(expected)
+        && next.recurrence == done.recurrence
+        && next.subtasks.len() == done.subtasks.len()
+        && next
+            .subtasks
+            .iter()
+            .zip(&done.subtasks)
+            .all(|(a, b)| a.completed_at.is_none() && a.title == b.title)
 }
 
 /// The name trimmed; an empty one is refused.
@@ -901,6 +1049,15 @@ mod tests {
         Workspace::create(root).unwrap()
     }
 
+    /// A moment in UTC, as `YYYY-MM-DDTHH:MM`.
+    pub(super) fn at(text: &str) -> Zoned {
+        format!("{text}:00[UTC]").parse().unwrap()
+    }
+
+    pub(super) fn now() -> Zoned {
+        at("2027-03-10T12:00")
+    }
+
     pub(super) fn device(name: &str) -> Device {
         Device {
             id: Uuid::now_v7(),
@@ -925,7 +1082,7 @@ mod tests {
         assert!(!root.join("data/open-productivity.db").exists());
 
         let conn = &db.conn;
-        assert_eq!(user_version(conn).unwrap(), 6);
+        assert_eq!(user_version(conn).unwrap(), 7);
         let fk: bool = conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
@@ -983,7 +1140,7 @@ mod tests {
 
         match Database::open(&data, &ws, &device("A")) {
             Err(DatabaseError::NewerSchema { found, supported }) => {
-                assert_eq!((found, supported), (99, 6));
+                assert_eq!((found, supported), (99, 7));
             }
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }

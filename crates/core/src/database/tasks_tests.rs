@@ -5,7 +5,7 @@
 use std::fs;
 
 use super::scenarios::{Pc, synced_pair, versions};
-use super::tests::device;
+use super::tests::{device, now};
 use super::*;
 use crate::dates::{Date, Time};
 use crate::task::{Due, Task, TaskChange};
@@ -36,8 +36,8 @@ fn tasks_are_listed_pending_first_and_a_reopened_one_goes_back_to_its_place() {
     assert_eq!(a.db.tasks().unwrap()[0], one);
     assert_eq!(changes(&a), 3);
 
-    a.db.set_task_completed(&two.id, true).unwrap();
-    a.db.set_task_completed(&one.id, true).unwrap();
+    a.db.set_task_completed(&two.id, true, &now()).unwrap();
+    a.db.set_task_completed(&one.id, true, &now()).unwrap();
     let tasks = a.db.tasks().unwrap();
     // Each group by creation, not by completion.
     assert_eq!(titles(&tasks), ["three", "one", "two"]);
@@ -45,7 +45,7 @@ fn tasks_are_listed_pending_first_and_a_reopened_one_goes_back_to_its_place() {
     assert!(tasks[1].completed_at.is_some() && tasks[2].completed_at.is_some());
     assert_eq!(changes(&a), 5);
 
-    a.db.set_task_completed(&one.id, false).unwrap();
+    a.db.set_task_completed(&one.id, false, &now()).unwrap();
     assert_eq!(titles(&a.db.tasks().unwrap()), ["one", "three", "two"]);
     assert_eq!(changes(&a), 6);
 }
@@ -55,13 +55,13 @@ fn setting_the_state_a_task_already_has_is_not_a_change() {
     let tmp = tempfile::tempdir().unwrap();
     let mut a = pc(tmp.path());
     let task = a.db.add_task("one").unwrap();
-    a.db.set_task_completed(&task.id, false).unwrap();
+    a.db.set_task_completed(&task.id, false, &now()).unwrap();
     assert_eq!(changes(&a), 1);
 
-    a.db.set_task_completed(&task.id, true).unwrap();
+    a.db.set_task_completed(&task.id, true, &now()).unwrap();
     let done = a.db.tasks().unwrap();
     let state = a.db.state().unwrap();
-    a.db.set_task_completed(&task.id, true).unwrap();
+    a.db.set_task_completed(&task.id, true, &now()).unwrap();
     assert_eq!(a.db.tasks().unwrap(), done);
     assert_eq!(a.db.state().unwrap(), state);
 }
@@ -104,7 +104,7 @@ fn a_task_that_does_not_exist_or_was_deleted_cannot_be_completed() {
     let mut b = Pc::new(tmp.path(), "B", &tmp.path().join("other"));
     let unknown = b.db.add_task("elsewhere").unwrap().id;
     assert!(matches!(
-        a.db.set_task_completed(&unknown, true),
+        a.db.set_task_completed(&unknown, true, &now()),
         Err(TaskError::NotFound)
     ));
 
@@ -114,7 +114,7 @@ fn a_task_that_does_not_exist_or_was_deleted_cannot_be_completed() {
     assert!(a.db.tasks().unwrap().is_empty());
     for completed in [true, false] {
         assert!(matches!(
-            a.db.set_task_completed(&task.id, completed),
+            a.db.set_task_completed(&task.id, completed, &now()),
             Err(TaskError::NotFound)
         ));
     }
@@ -127,7 +127,7 @@ fn tasks_and_their_state_survive_reopening() {
     let mut a = pc(tmp.path());
     let one = a.db.add_task("one").unwrap();
     a.db.add_task("two").unwrap();
-    a.db.set_task_completed(&one.id, true).unwrap();
+    a.db.set_task_completed(&one.id, true, &now()).unwrap();
     let tasks = a.db.tasks().unwrap();
     drop(a.db);
     let db = Database::open(&a.data, &a.ws, &a.device).unwrap();
@@ -160,7 +160,7 @@ fn a_database_from_0_1_is_migrated_and_keeps_its_settings() {
     write_0_1(&dir.join(DB_FILE), &ws, &author);
 
     let db = Database::open(&data, &ws, &author).unwrap();
-    assert_eq!(user_version(&db.conn).unwrap(), 6);
+    assert_eq!(user_version(&db.conn).unwrap(), 7);
     assert_eq!(db.get_setting("k").unwrap().as_deref(), Some("from 0.1"));
     assert!(db.tasks().unwrap().is_empty());
     // Migrating is not a change of the user's.
@@ -173,13 +173,13 @@ fn tasks_travel_to_another_computer_with_their_state() {
     let (mut a, mut b) = synced_pair(tmp.path());
     let one = a.db.add_task("one").unwrap();
     a.db.add_task("two").unwrap();
-    a.db.set_task_completed(&one.id, true).unwrap();
+    a.db.set_task_completed(&one.id, true, &now()).unwrap();
     a.publish();
 
     b.sync_from();
     assert_eq!(b.db.tasks().unwrap(), a.db.tasks().unwrap());
 
-    b.db.set_task_completed(&one.id, false).unwrap();
+    b.db.set_task_completed(&one.id, false, &now()).unwrap();
     b.publish();
     a.sync_from();
     assert_eq!(a.db.tasks().unwrap(), b.db.tasks().unwrap());
@@ -198,7 +198,7 @@ fn loading_a_copy_from_0_1_leaves_the_new_schema() {
     let before = fs::read(&copy).unwrap();
 
     b.sync_from();
-    assert_eq!(user_version(&b.db.conn).unwrap(), 6);
+    assert_eq!(user_version(&b.db.conn).unwrap(), 7);
     assert_eq!(b.get().as_deref(), Some("from 0.1"));
     assert!(b.db.tasks().unwrap().is_empty());
     b.db.add_task("new").unwrap();
@@ -342,7 +342,7 @@ fn a_deleted_task_is_gone_and_cannot_be_changed() {
         Err(TaskError::NotFound)
     ));
     assert!(matches!(
-        a.db.set_task_completed(&one.id, true),
+        a.db.set_task_completed(&one.id, true, &now()),
         Err(TaskError::NotFound)
     ));
     for change in [
@@ -413,7 +413,7 @@ fn a_database_from_schema_3_keeps_its_tasks() {
     write_schema_3(&dir.join(DB_FILE), &ws, &author);
 
     let db = Database::open(&data, &ws, &author).unwrap();
-    assert_eq!(user_version(&db.conn).unwrap(), 6);
+    assert_eq!(user_version(&db.conn).unwrap(), 7);
     assert_migrated_tasks(&db.tasks().unwrap());
     assert_eq!(db.state().unwrap().counters[&author.id], 1);
 }
@@ -429,7 +429,7 @@ fn loading_a_copy_from_schema_3_migrates_it() {
     write_schema_3(&copy, &b.ws, &old);
 
     b.sync_from();
-    assert_eq!(user_version(&b.db.conn).unwrap(), 6);
+    assert_eq!(user_version(&b.db.conn).unwrap(), 7);
     assert_migrated_tasks(&b.db.tasks().unwrap());
 }
 

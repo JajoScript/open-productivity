@@ -8,7 +8,7 @@ use std::fs;
 use rusqlite::types::Value;
 
 use super::scenarios::{Pc, synced_pair, versions};
-use super::tests::device;
+use super::tests::{device, now};
 use super::*;
 use crate::dates::Date;
 use crate::subtask::Subtask;
@@ -180,7 +180,7 @@ fn the_steps_of_a_completed_task_can_change_and_neither_completes_the_other() {
     a.db.set_subtask_completed(&one, false).unwrap();
 
     let kept = step_rows(&a);
-    a.db.set_task_completed(&parent, true).unwrap();
+    a.db.set_task_completed(&parent, true, &now()).unwrap();
     assert_eq!(step_rows(&a), kept);
     let two = step(&mut a, parent, "two");
     a.db.rename_subtask(&two, "second").unwrap();
@@ -244,8 +244,14 @@ fn the_functions_of_tasks_refuse_a_step() {
         db.move_task(&one, Some(home), None),
         Err(NotFound)
     ));
-    assert!(matches!(db.set_task_completed(&one, true), Err(NotFound)));
-    assert!(matches!(db.set_task_completed(&one, false), Err(NotFound)));
+    assert!(matches!(
+        db.set_task_completed(&one, true, &now()),
+        Err(NotFound)
+    ));
+    assert!(matches!(
+        db.set_task_completed(&one, false, &now()),
+        Err(NotFound)
+    ));
     for change in [
         TaskChange::Title("x".into()),
         TaskChange::Note("x".into()),
@@ -318,7 +324,7 @@ fn steps_take_no_position_among_tasks_and_task_changes_leave_them_alone() {
     let second = a.db.add_task("second").unwrap();
     assert_eq!(second.position, 1);
     a.db.move_task(&second.id, None, Some(0)).unwrap();
-    a.db.set_task_completed(&second.id, true).unwrap();
+    a.db.set_task_completed(&second.id, true, &now()).unwrap();
     let state = a.db.state().unwrap();
     a.db.move_task(&inbox.id, None, Some(99)).unwrap();
     assert_eq!(a.db.state().unwrap(), state);
@@ -443,7 +449,7 @@ fn write_schema_5(file: &Path, ws: &Workspace, author: &Device) -> Vec<Vec<Value
 }
 
 fn assert_migrated(db: &Database, before: &[Vec<Value>]) {
-    assert_eq!(user_version(&db.conn).unwrap(), 6);
+    assert_eq!(user_version(&db.conn).unwrap(), 7);
     assert_eq!(rows(&db.conn, SCHEMA_5_COLUMNS, "1"), before);
     assert_eq!(
         rows(&db.conn, "id", "parent_id IS NULL").len(),

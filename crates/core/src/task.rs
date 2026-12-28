@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::database::{now_millis, uuid_column};
 use crate::dates::{Date, Time};
 use crate::group::GroupId;
+use crate::recurrence::Recurrence;
 use crate::subtask::{self, Subtask};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,6 +40,8 @@ pub struct Task {
     pub position: i64,
     /// Its steps, in order.
     pub subtasks: Vec<Subtask>,
+    /// `None` also when the rule that is saved cannot be read: it stays saved, untouched.
+    pub recurrence: Option<Recurrence>,
 }
 
 /// Local, without a time zone. Times are kept to the minute.
@@ -64,6 +67,8 @@ pub enum TaskError {
     EmptyTitle,
     /// There is no such task or group, or it was deleted.
     NotFound,
+    /// A rule that could not be saved and read back (see `Recurrence::is_valid`).
+    InvalidRecurrence,
     Sqlite(rusqlite::Error),
 }
 
@@ -72,6 +77,7 @@ impl fmt::Display for TaskError {
         match self {
             Self::EmptyTitle => write!(f, "the task has no title"),
             Self::NotFound => write!(f, "the task or the group does not exist"),
+            Self::InvalidRecurrence => write!(f, "the repetition is not valid"),
             Self::Sqlite(e) => write!(f, "database error: {e}"),
         }
     }
@@ -117,6 +123,7 @@ pub(crate) fn insert(
         group,
         position,
         subtasks: Vec::new(),
+        recurrence: None,
     };
     tx.execute(
         "INSERT INTO task (id, title, created_at, updated_at, group_id, position)
@@ -133,7 +140,7 @@ pub(crate) fn insert(
 }
 
 const COLUMNS: &str = "id, title, created_at, completed_at, note, due_date, due_time, urgent, \
-     important, group_id, position";
+     important, group_id, position, repeat_rule, repeat_from";
 
 pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     let mut stmt = conn.prepare(&format!(
@@ -185,6 +192,13 @@ fn from_row(r: &Row) -> rusqlite::Result<Task> {
         group: group.map(|id| uuid_column(&id)).transpose()?.map(GroupId),
         position: r.get(10)?,
         subtasks: Vec::new(),
+        recurrence: match (
+            r.get::<_, Option<String>>(11)?,
+            r.get::<_, Option<String>>(12)?,
+        ) {
+            (Some(rule), Some(from)) => Recurrence::from_text(&rule, &from),
+            _ => None,
+        },
     })
 }
 
@@ -202,6 +216,9 @@ pub(crate) fn changed(task: &Task, change: TaskChange) -> Task {
         TaskChange::Title(title) => task.title = title,
         TaskChange::Note(note) => task.note = note,
         TaskChange::Due(due) => {
+            if due.is_none() {
+                task.recurrence = None;
+            }
             task.due = due.map(|due| Due {
                 time: due.time.map(|t| Time::constant(t.hour(), t.minute(), 0, 0)),
                 ..due
@@ -268,15 +285,56 @@ pub(crate) fn is_completed(conn: &Connection, id: &TaskId) -> rusqlite::Result<O
     .optional()
 }
 
+/// `at`: when it was completed, in milliseconds; `None` reopens it.
 pub(crate) fn write_completed(
     tx: &Transaction,
     id: &TaskId,
-    completed: bool,
+    at: Option<i64>,
 ) -> rusqlite::Result<()> {
-    let now = now_millis();
     tx.execute(
         "UPDATE task SET completed_at = ?2, updated_at = ?3 WHERE id = ?1 AND parent_id IS NULL",
-        params![id.to_string(), completed.then_some(now), now],
+        params![id.to_string(), at, now_millis()],
+    )?;
+    Ok(())
+}
+
+/// Saves the rule, or removes it (and where it counts from) with `None`.
+pub(crate) fn write_recurrence(
+    tx: &Transaction,
+    id: &TaskId,
+    recurrence: Option<&Recurrence>,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET repeat_rule = ?2, repeat_from = ?3, updated_at = ?4
+         WHERE id = ?1 AND parent_id IS NULL",
+        params![
+            id.to_string(),
+            recurrence.map(Recurrence::rule_text),
+            recurrence.map(|r| r.from.as_str()),
+            now_millis()
+        ],
+    )?;
+    Ok(())
+}
+
+/// The task that was created when this one was completed, if any.
+pub(crate) fn next_of(conn: &Connection, id: &TaskId) -> rusqlite::Result<Option<TaskId>> {
+    let next: Option<String> = conn.query_row(
+        "SELECT next_id FROM task WHERE id = ?1 AND parent_id IS NULL",
+        [id.to_string()],
+        |r| r.get(0),
+    )?;
+    next.map(|next| Ok(TaskId(uuid_column(&next)?))).transpose()
+}
+
+pub(crate) fn write_next(
+    tx: &Transaction,
+    id: &TaskId,
+    next: Option<&TaskId>,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET next_id = ?2, updated_at = ?3 WHERE id = ?1 AND parent_id IS NULL",
+        params![id.to_string(), next.map(TaskId::to_string), now_millis()],
     )?;
     Ok(())
 }

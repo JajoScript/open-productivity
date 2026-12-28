@@ -51,7 +51,7 @@ fn today_list_in<'a>(tasks: &'a [Task], today: Date, zone: &TimeZone) -> TodayLi
 }
 
 /// `None` for a moment out of range, as only an altered copy would have.
-fn day_of(millis: i64, zone: &TimeZone) -> Option<Date> {
+pub(crate) fn day_of(millis: i64, zone: &TimeZone) -> Option<Date> {
     let moment = Timestamp::from_millisecond(millis).ok()?;
     Some(zone.to_datetime(moment).date())
 }
@@ -160,6 +160,7 @@ mod tests {
             group: None,
             position: created_at,
             subtasks: Vec::new(),
+            recurrence: None,
         }
     }
 

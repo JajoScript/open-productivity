@@ -6,7 +6,7 @@
 use std::fs;
 
 use super::scenarios::{Pc, synced_pair, versions};
-use super::tests::device;
+use super::tests::{device, now};
 use super::*;
 use crate::dates::Date;
 
@@ -213,7 +213,7 @@ fn moving_tasks_places_them_among_the_pending_ones_and_renumbers() {
     let two = add(&mut a, "two", None);
     let three = add(&mut a, "three", None);
     add(&mut a, "there", Some(home));
-    a.db.set_task_completed(&done, true).unwrap();
+    a.db.set_task_completed(&done, true, &now()).unwrap();
     let before = changes(&a);
 
     // Index 1 among the pending ones is before "two".
@@ -255,7 +255,7 @@ fn moving_a_task_where_it_is_or_nowhere_is_not_a_change() {
     let two = add(&mut a, "two", None);
     let done = add(&mut a, "done", None);
     let deleted = add(&mut a, "deleted", None);
-    a.db.set_task_completed(&done, true).unwrap();
+    a.db.set_task_completed(&done, true, &now()).unwrap();
     a.db.delete_task(&deleted).unwrap();
     let tasks = a.db.tasks().unwrap();
     let state = a.db.state().unwrap();
@@ -295,7 +295,7 @@ fn deleting_a_group_sends_its_tasks_to_the_inbox_in_order() {
     let second = add(&mut a, "home 2", Some(home));
     add(&mut a, "elsewhere", Some(last));
     a.db.move_task(&second, Some(home), Some(0)).unwrap();
-    a.db.set_task_completed(&done, true).unwrap();
+    a.db.set_task_completed(&done, true, &now()).unwrap();
     let before = changes(&a);
 
     a.db.delete_group(home).unwrap();
@@ -422,7 +422,7 @@ fn write_schema_4(file: &Path, ws: &Workspace, author: &Device) {
 }
 
 fn assert_migrated(db: &Database) {
-    assert_eq!(user_version(&db.conn).unwrap(), 6);
+    assert_eq!(user_version(&db.conn).unwrap(), 7);
     assert!(db.groups().unwrap().is_empty());
     let mut tasks = db.tasks().unwrap();
     assert!(tasks.iter().all(|t| t.group.is_none()));

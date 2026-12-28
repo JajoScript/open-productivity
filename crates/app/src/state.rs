@@ -620,10 +620,12 @@ impl Session {
         }
     }
 
+    /// Completing one that repeats adds the next one to the list; reopening it takes that one
+    /// out if nobody touched it.
     pub fn set_task_completed(&mut self, id: &TaskId, completed: bool) {
         let Some(db) = &mut self.database else { return };
-        match db.set_task_completed(id, completed) {
-            Ok(()) => self.task_saved(),
+        match db.set_task_completed(id, completed, &jiff::ZonedDateTime::now()) {
+            Ok(_) => self.task_saved(),
             Err(e) => self.task_failed(&e),
         }
     }
