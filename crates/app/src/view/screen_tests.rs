@@ -1290,6 +1290,7 @@ mod drag;
 mod focus;
 mod groups;
 mod lists;
+mod motion;
 #[cfg(test)]
 mod recent;
 #[cfg(test)]
