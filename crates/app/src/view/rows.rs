@@ -257,6 +257,12 @@ impl<P: Copy + Eq + Hash, K: Copy + Eq + Hash, F> Rows<P, K, F> {
         &mut self.items
     }
 
+    /// Forgets the rows leaving that would not be seen to: with nothing painted of them,
+    /// nobody asks for the frame that would take them away.
+    pub(super) fn forget_leaving(&mut self, unseen: impl Fn(&Item<P, K, F>) -> bool) {
+        self.items.retain(|item| !item.leaving() || !unseen(item));
+    }
+
     /// Takes what is in the list now. `still` settles everything, and `held` says for how long
     /// a row that leaves stays before it fades.
     pub(super) fn update(

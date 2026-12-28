@@ -267,8 +267,12 @@ impl AppView {
         (cx.global::<Epoch>().0, task.id).hash(&mut what);
         let now = cx.background_executor().now();
         let still = transitions::still(cx) || self.drag.is_some();
+        let Some(scroll) = self.detail.as_ref().map(|detail| detail.scroll.clone()) else {
+            return;
+        };
         let rows = &mut self.motions.steps;
         rows.update(what.finish(), &live, now, still, |_, _| Duration::ZERO);
+        rows.forget_leaving(|item| item.face.is_none() || item.out_of_view(&scroll));
         let mut faces = faces.into_iter();
         for item in rows.items_mut().iter_mut().filter(|item| !item.leaving()) {
             item.face = faces.next();

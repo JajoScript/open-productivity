@@ -765,11 +765,11 @@ impl AppView {
                 Duration::ZERO
             }
         });
-        let seen = |part: Part| part != Part::Completed || self.completed_open;
-        let going = rows
-            .items()
-            .iter()
-            .any(|item| item.leaving() && seen(item.part));
+        // Those of a closed part, never painted or out of view are not waited for.
+        rows.forget_leaving(|item| {
+            !self.part_open(item.part) || item.face.is_none() || item.out_of_view(&self.task_scroll)
+        });
+        let going = rows.items().iter().any(|item| item.leaving());
         if parts.is_empty()
             && !going
             && let Some((said, body)) = empty
@@ -1124,8 +1124,16 @@ impl AppView {
                     } else {
                         aside.into_any_element()
                     };
-                    body = body.child(if gone {
-                        heading.into_any_element()
+                    // A group that was deleted has no name left to head its rows with.
+                    let nameless = matches!(
+                        part,
+                        Part::Subgroup(id) | Part::Section(Some(id))
+                            if !all_groups.iter().any(|group| group.id == id)
+                    );
+                    let heading = if gone {
+                        heading
+                            .debug_selector(|| "heading-leaving".into())
+                            .into_any_element()
                     } else {
                         heading
                             .child(label_text(p).flex_none().child(aside))
@@ -1135,7 +1143,10 @@ impl AppView {
                             .aria_label(name.clone())
                             .child(self.marks.measure(Mark::Heading(part)))
                             .into_any_element()
-                    });
+                    };
+                    if !nameless {
+                        body = body.child(heading);
+                    }
                     Some(("tasks-day-list", text::tasks_of(l, &name)))
                 }
             };
