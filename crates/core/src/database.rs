@@ -31,6 +31,8 @@ mod groups_tests;
 mod lock;
 mod publish;
 #[cfg(test)]
+mod quick_add_tests;
+#[cfg(test)]
 mod recurrence_tests;
 #[cfg(test)]
 mod scenarios;
@@ -238,6 +240,41 @@ impl Database {
         group: Option<GroupId>,
         due: Option<Due>,
     ) -> Result<Task, TaskError> {
+        self.create(title, group, due, None)
+    }
+
+    /// Like `add_task_in`, and repeating. A repetition without a date gets the first one of
+    /// the series from `today`, as `set_task_recurrence` does. A rule that cannot be saved
+    /// and read back is `InvalidRecurrence`. All in the same change; if anything fails,
+    /// nothing is saved.
+    pub fn create_task(
+        &mut self,
+        title: &str,
+        group: Option<GroupId>,
+        due: Option<Due>,
+        recurrence: Option<Recurrence>,
+        today: Date,
+    ) -> Result<Task, TaskError> {
+        if recurrence.as_ref().is_some_and(|r| !r.is_valid()) {
+            return Err(TaskError::InvalidRecurrence);
+        }
+        let due = due.or_else(|| {
+            recurrence.as_ref().map(|r| Due {
+                date: r.first(today),
+                time: None,
+            })
+        });
+        self.create(title, group, due, recurrence)
+    }
+
+    /// `recurrence` has already been checked, and `due` is set if it repeats.
+    fn create(
+        &mut self,
+        title: &str,
+        group: Option<GroupId>,
+        due: Option<Due>,
+        recurrence: Option<Recurrence>,
+    ) -> Result<Task, TaskError> {
         let title = title.trim();
         if title.is_empty() {
             return Err(TaskError::EmptyTitle);
@@ -252,6 +289,10 @@ impl Database {
             if due.is_some() {
                 new = task::changed(&new, TaskChange::Due(due));
                 task::write_detail(tx, &new)?;
+            }
+            if let Some(rule) = recurrence {
+                task::write_recurrence(tx, &new.id, Some(&rule))?;
+                new.recurrence = Some(rule);
             }
             Ok((new, true))
         })

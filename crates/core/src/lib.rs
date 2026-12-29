@@ -8,6 +8,7 @@ mod device;
 mod fsutil;
 mod group;
 mod preferences;
+pub mod quick_add;
 pub mod recurrence;
 mod subtask;
 mod task;
