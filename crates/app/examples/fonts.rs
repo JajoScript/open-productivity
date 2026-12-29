@@ -5,7 +5,7 @@
 //! text system, and it has no test harness because the platform loop never returns. It runs with `cargo test`, which treats a normal exit as a pass.
 
 // The crate root is the example file itself, so the module paths are explicit.
-#[path = "../src/fonts.rs"]
+#[path = "../src/design/fonts.rs"]
 #[allow(dead_code)]
 mod fonts;
 mod text {
