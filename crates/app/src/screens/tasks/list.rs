@@ -4,6 +4,9 @@
 //! there is one, the field to write a new task stay; the list scrolls under them.
 
 mod draw;
+mod empty;
+
+pub(crate) use empty::EmptyState;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{

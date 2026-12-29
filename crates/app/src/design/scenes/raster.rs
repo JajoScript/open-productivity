@@ -18,10 +18,6 @@ pub enum Kind {
     Soft = 2,
 }
 
-impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Ink, Kind::Signal, Kind::Soft];
-}
-
 /// A color as the canvas sees it before it becomes a square: the grid reads it back by its
 /// hue, so these three families are the only ones in use.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -17,11 +17,6 @@ pub use raster::{Grid, Kind, Rgb};
 /// The most fireworks of a celebration: one for each task completed, up to this many.
 pub const MAX_FIREWORKS: usize = 6;
 
-/// Seconds a celebration takes before the scene is calm.
-pub fn celebration_seconds(fireworks: usize) -> f64 {
-    END_BASE + fireworks as f64 * 0.5 + 2.2 + 0.6
-}
-
 /// A time well after any celebration, for the scene in calm.
 pub const CALM: f64 = 60.;
 
@@ -37,27 +32,6 @@ pub enum Scene {
     Summit,
     /// Nothing for today: Python asleep.
     Nap,
-}
-
-impl Scene {
-    /// What the picture says to a screen reader.
-    pub const fn describes(self) -> (&'static str, &'static str) {
-        match self {
-            Self::How => (
-                "Una tarea se anota, encuentra su día y se completa",
-                "A task is written down, finds its day and is completed",
-            ),
-            Self::Sunset => (
-                "Python mira la puesta de sol desde un muelle",
-                "Python watches the sunset from a pier",
-            ),
-            Self::Summit => (
-                "Python en la cumbre, junto a una bandera",
-                "Python on the summit, next to a flag",
-            ),
-            Self::Nap => ("Python duerme", "Python sleeps"),
-        }
-    }
 }
 
 /// Draws `scene` on `g` at second `t`. `still` is the last picture, for "Motion: Stopped".
@@ -466,13 +440,16 @@ fn nap(g: &mut Grid, t: f64, still: bool) {
     });
 }
 
-/// "How it works": the same orange piece is the task in the three steps. `Grid::step` says
-/// which one is going on, for the labels under the picture.
-fn how(g: &mut Grid, t: f64, still: bool) {
-    let (w, h) = (g.w as f64, g.h as f64);
-    let third = w / 3.;
-    let time = if still { 99. } else { t % 11. };
-    let step = if still {
+/// Seconds into the loop of "how it works", which lasts eleven.
+fn how_time(t: f64, still: bool) -> f64 {
+    if still { 99. } else { t % 11. }
+}
+
+/// The step of "how it works" going on at second `t`: 0 to 2, 3 while it fades out, -1 in the
+/// still picture, where none is.
+pub fn how_step(t: f64, still: bool) -> i32 {
+    let time = how_time(t, still);
+    if still {
         -1
     } else if time < 3. {
         0
@@ -482,7 +459,16 @@ fn how(g: &mut Grid, t: f64, still: bool) {
         2
     } else {
         3
-    };
+    }
+}
+
+/// "How it works": the same orange piece is the task in the three steps. `Grid::step` says
+/// which one is going on, for the labels under the picture.
+fn how(g: &mut Grid, t: f64, still: bool) {
+    let (w, h) = (g.w as f64, g.h as f64);
+    let third = w / 3.;
+    let time = how_time(t, still);
+    let step = how_step(t, still);
     g.step = step;
     let q = (third / 68.).min(h / 68.);
     let my = h / 2.;

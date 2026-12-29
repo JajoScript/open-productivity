@@ -126,6 +126,8 @@ pub struct AppView {
     pub(crate) view_menu: view_switch::ViewMenu,
     /// What a screen reader is told of the last thing that was moved.
     pub(crate) announcement: SharedString,
+    /// The illustration of a list with nothing pending, and what it keeps between frames.
+    pub(crate) empty: list::EmptyState,
     /// What is arriving, leaving or unfolding on the screens of the tasks.
     pub(crate) motions: motions::Motions,
     /// The notices last drawn, to show them leaving.
@@ -486,6 +488,7 @@ impl AppView {
             week_days: 1,
             view_menu,
             announcement: SharedString::default(),
+            empty: list::EmptyState::default(),
             motions: motions::Motions::default(),
             said: Vec::new(),
             toasts: toast::ToastState::new(cx),

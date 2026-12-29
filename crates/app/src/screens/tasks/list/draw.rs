@@ -349,26 +349,12 @@ impl AppView {
         let all_groups = self.session.groups().to_vec();
         self.task_focus
             .retain(|id, _| tasks.iter().any(|task| task.id == *id));
-        let parts = parts(&tasks, &all_groups, list, today);
+        let mut parts = parts(&tasks, &all_groups, list, today);
         // The group each row is in, where no title or heading says it.
         let paths: HashMap<GroupId, String> = all_groups
             .iter()
             .map(|group| (group.id, self.group_path(group.id)))
             .collect();
-        // Inbox and All with no task at all, and Today and Scheduled with none of theirs.
-        let empty = match list {
-            TaskList::Today => Some((text::nothing_today_title(l), text::nothing_today_body(l))),
-            TaskList::Scheduled => Some((
-                text::nothing_scheduled_title(l),
-                text::nothing_scheduled_body(l),
-            )),
-            TaskList::Inbox | TaskList::All => {
-                Some((text::no_tasks_title(l), text::no_tasks_body(l)))
-            }
-            TaskList::Group(_) => {
-                Some((text::no_group_tasks_title(l), text::no_group_tasks_body(l)))
-            }
-        };
         // What was drawn before, to see what arrives, leaves or changes place.
         let mut rows = std::mem::take(&mut self.motions.tasks);
         let now = cx.background_executor().now();
@@ -395,11 +381,27 @@ impl AppView {
             !self.part_open(item.part) || item.face.is_none() || item.out_of_view(&self.task_scroll)
         });
         let going = rows.items().iter().any(|item| item.leaving());
-        if parts.is_empty()
-            && !going
-            && let Some((said, body)) = empty
-        {
+        // With nothing pending the list shows an illustration over what was completed.
+        let pending: usize = parts
+            .iter()
+            .filter(|(part, _)| *part != Part::Completed)
+            .map(|(_, tasks)| tasks.len())
+            .sum();
+        let celebrate = self.track_pending(list, pending, hidden, going);
+        let found = if pending == 0 && !going {
+            self.empty_kind(&tasks, &all_groups, list, today)
+        } else {
+            None
+        };
+        let lead = found
+            .as_ref()
+            .map(|found| self.empty_block(list, found, celebrate, hidden, lay, window, cx));
+        if lead.is_some() {
+            // Only the completed ones stay under it; a subgroup with nothing has no heading.
+            parts.retain(|(part, _)| *part == Part::Completed);
+        } else if parts.is_empty() && !going {
             self.motions.tasks = rows;
+            let (said, body) = self.sleeping_message(list);
             return no_tasks(said, body, p, lay);
         }
 
@@ -624,7 +626,7 @@ impl AppView {
                 None => 1.,
             };
             // Apart from the part before it.
-            let apart = position > 0;
+            let apart = position > 0 || lead.is_some();
             let label = match part {
                 Part::Completed if gone => Some(("tasks-completed", String::new())),
                 Part::Overdue if gone && list == TaskList::Today => {
@@ -881,7 +883,10 @@ impl AppView {
             });
         }
         self.motions.tasks = rows;
-        body
+        match lead {
+            Some(lead) => div().v_flex().child(lead).child(body),
+            None => body,
+        }
     }
 }
 

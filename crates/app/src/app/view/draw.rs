@@ -340,6 +340,9 @@ impl Render for AppView {
             }
         };
 
+        // What was not drawn this frame leaves nothing moving behind.
+        self.end_of_frame_empty();
+
         let quick = self.quick_box((window_w, window_h), window, cx);
         let palette = self.palette_box((window_w, window_h), window, cx);
         let search = self.search_box((window_w, window_h), window, cx);

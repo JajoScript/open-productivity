@@ -226,3 +226,46 @@ fn preview_pictures() {
         }
     }
 }
+
+/// What a frame costs: computing the scene and filling the image, at 100 % and at 150 %.
+/// `cargo test --release -p open-productivity-app cost_of_a_frame -- --ignored --nocapture`
+#[test]
+#[ignore = "measures time; only meaningful optimized"]
+fn cost_of_a_frame() {
+    use std::time::Instant;
+    for (name, scale, w, h, unit, gap) in [
+        ("wide 100%", 1., 814, 368, 4, 1),
+        ("wide 125%", 1.25, 1018, 460, 5, 1),
+        ("wide 150%", 1.5, 1221, 552, 6, 2),
+        ("narrow 100%", 1., 534, 210, 3, 1),
+    ] {
+        for scene in SCENES {
+            let mut g = grid(w / unit + 1, h / unit, false);
+            let frames = 120;
+            let (mut compute, mut fill) = (0., 0.);
+            let mut squares = 0;
+            for i in 0..frames {
+                let t = i as f64 / 12.;
+                let start = Instant::now();
+                draw(&mut g, scene, t, false, 4);
+                compute += start.elapsed().as_secs_f64();
+                let start = Instant::now();
+                let mut rgba = vec![0u8; w * h * 4];
+                paint_squares(&g, unit, gap, [[1; 4], [2; 4], [3; 4]], &mut rgba, w, h);
+                fill += start.elapsed().as_secs_f64();
+                squares =
+                    g.v.iter()
+                        .enumerate()
+                        .filter(|(i, v)| square_size(**v, i % g.w, i / g.w, unit - gap) > 0)
+                        .count();
+            }
+            println!(
+                "{name:12} {scene:?}: {:>6.2} ms compute + {:>5.2} ms fill = {:>6.2} ms per frame; {squares} squares of {} points (scale {scale})",
+                compute / frames as f64 * 1e3,
+                fill / frames as f64 * 1e3,
+                (compute + fill) / frames as f64 * 1e3,
+                g.w * g.h,
+            );
+        }
+    }
+}
