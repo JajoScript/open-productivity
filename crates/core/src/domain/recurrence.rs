@@ -10,8 +10,8 @@ use std::convert::From as _;
 
 use jiff::Unit;
 
-use crate::dates::Date;
-use crate::week::Weekday;
+use crate::domain::dates::Date;
+use crate::domain::week::Weekday;
 
 /// The largest `interval`.
 pub const MAX_INTERVAL: u16 = 999;

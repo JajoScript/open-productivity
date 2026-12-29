@@ -4,10 +4,10 @@
 
 use super::scenarios::Pc;
 use super::*;
-use crate::dates::Time;
-use crate::quick_add::parse;
-use crate::recurrence::{self, Every, Recurrence};
-use crate::week::Weekday;
+use crate::domain::dates::Time;
+use crate::domain::quick_add::parse;
+use crate::domain::recurrence::{self, Every, Recurrence};
+use crate::domain::week::Weekday;
 use crate::{Language, TaskChange};
 
 /// A Wednesday.

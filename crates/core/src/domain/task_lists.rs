@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::dates::Date;
+use crate::domain::dates::Date;
 use crate::group::{Group, GroupId};
 use crate::task::{Task, TaskId};
 

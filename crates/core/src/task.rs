@@ -10,9 +10,9 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
 use crate::database::{now_millis, uuid_column};
-use crate::dates::{Date, Time};
+use crate::domain::dates::{Date, Time};
+use crate::domain::recurrence::Recurrence;
 use crate::group::GroupId;
-use crate::recurrence::Recurrence;
 use crate::subtask::{self, Subtask};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

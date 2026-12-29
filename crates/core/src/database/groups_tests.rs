@@ -8,7 +8,7 @@ use std::fs;
 use super::scenarios::{Pc, synced_pair, versions};
 use super::tests::{device, now};
 use super::*;
-use crate::dates::Date;
+use crate::domain::dates::Date;
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))

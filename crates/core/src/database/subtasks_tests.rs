@@ -10,9 +10,9 @@ use rusqlite::types::Value;
 use super::scenarios::{Pc, synced_pair, versions};
 use super::tests::{device, now};
 use super::*;
-use crate::dates::Date;
+use crate::domain::dates::Date;
+use crate::domain::task_lists;
 use crate::subtask::Subtask;
-use crate::task_lists;
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))

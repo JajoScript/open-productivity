@@ -13,14 +13,14 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
-use crate::dates::Date;
 use crate::device::Device;
+use crate::domain::dates::Date;
+use crate::domain::recurrence::{self, Recurrence};
+use crate::domain::task_lists::day_of;
 use crate::export::TasksExport;
 use crate::group::{self, Group, GroupError, GroupId};
-use crate::recurrence::{self, Recurrence};
 use crate::subtask::{self, Subtask};
 use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
-use crate::task_lists::day_of;
 use crate::undo::{self, Undo, Undone};
 use crate::workspace::Workspace;
 

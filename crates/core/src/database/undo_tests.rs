@@ -7,7 +7,7 @@
 use super::scenarios::{Pc, synced_pair};
 use super::tests::{at, now};
 use super::*;
-use crate::recurrence::{self, Every, Recurrence};
+use crate::domain::recurrence::{self, Every, Recurrence};
 use crate::task::{Due, TaskChange};
 use crate::undo::{Undo, Undone};
 
@@ -416,7 +416,7 @@ fn rescheduling_gives_every_task_its_date_back_and_counts_only_what_moved() {
             None,
             Some(Due {
                 date: day(2),
-                time: Some(crate::dates::Time::constant(9, 30, 0, 0)),
+                time: Some(crate::domain::dates::Time::constant(9, 30, 0, 0)),
             }),
         )
         .unwrap()

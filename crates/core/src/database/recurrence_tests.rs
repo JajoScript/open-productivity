@@ -11,10 +11,10 @@ use rusqlite::types::Value;
 use super::scenarios::{Pc, synced_pair, versions};
 use super::tests::{at, device, now};
 use super::*;
-use crate::dates::Time;
-use crate::recurrence::{self, Every, Recurrence};
+use crate::domain::dates::Time;
+use crate::domain::recurrence::{self, Every, Recurrence};
+use crate::domain::week::Weekday;
 use crate::task::{Due, TaskChange};
-use crate::week::Weekday;
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))
