@@ -18,9 +18,9 @@ use gpui_kit::{
 
 use super::controls::{Glyph, Line, OnPress, chevron, focus_line, focus_visible, wire_press};
 use super::drag::DragSource;
-use super::scale::*;
-use super::ticks::{Ticker, check_square};
-use crate::theme::{self, Palette, color};
+use crate::design::scale::*;
+use crate::design::theme::{self, Palette, color};
+use crate::design::ticks::{Ticker, check_square};
 
 /// A mark of a task, as an icon with its name.
 fn mark_icon(id: &'static str, name: SharedString, glyph: Glyph, ink: Hsla) -> impl IntoElement {

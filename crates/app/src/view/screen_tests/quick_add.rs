@@ -12,9 +12,9 @@ use super::groups::{group, open, seed};
 use super::task_detail::{open as open_detail, task, write};
 use super::tasks::{block_saving, click, has_focus, key, row, switch_windows, titles};
 use super::*;
+use crate::design::transitions::MovingInTests;
 use crate::state::{Section, TaskList};
 use crate::text::Datum;
-use crate::view::transitions::MovingInTests;
 
 fn line(app: &mut Started) -> String {
     let input = app.view.read_with(app.cx, |v, _| v.quick.input_for_tests());

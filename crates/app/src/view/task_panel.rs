@@ -30,14 +30,15 @@ use super::controls::{Chip, ChipLook, IconButton, MenuItem, NavItem, OnPress, fr
 use super::drag::{DragSource, Dragged, Mark};
 use super::motions::FoldKey;
 use super::parts::{follow, label_text};
-use super::scale::*;
 use super::task_controls::{GroupRow, OnKey, leaving_subgroup};
 use super::tasks::pending_in;
-use super::ticks::Epoch;
-use super::transitions;
+use crate::design::fonts;
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
+use crate::design::ticks::Epoch;
+use crate::design::transitions;
 use crate::state::{Section, TaskList};
-use crate::theme::{self, color};
-use crate::{fonts, text};
+use crate::text;
 
 /// The icons of the lists, written here: the ones the application carries do not have them.
 macro_rules! icon {

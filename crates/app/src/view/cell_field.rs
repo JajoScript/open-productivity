@@ -13,7 +13,7 @@ use gpui_kit::{
     Subscription, Task, Window, canvas, point, px, quad, size,
 };
 
-use crate::cells::{Cell, Field, Tone, cells, snap};
+use crate::design::cells::{Cell, Field, Tone, cells, snap};
 
 /// Frames per second unless asked otherwise.
 pub const DEFAULT_FPS: f32 = 12.;

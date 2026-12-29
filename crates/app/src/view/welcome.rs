@@ -20,10 +20,10 @@ use super::layout;
 use super::notices::notices;
 use super::panel::show;
 use super::parts::{breakable_name, follow, grid_cell, label_text, split_path, title};
-use super::scale::*;
-use crate::lettering::{self, Lettering};
+use crate::design::lettering::{self, Lettering};
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
 use crate::text;
-use crate::theme::{self, color};
 
 /// The cell with the logotype and the sentence under it.
 #[derive(Clone, PartialEq)]

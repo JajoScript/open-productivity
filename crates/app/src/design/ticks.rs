@@ -11,13 +11,13 @@ use gpui_kit::{
     App, Div, ElementId, Global, Hsla, PathBuilder, SharedString, Window, canvas, div, point, px,
 };
 
-use super::scale::*;
-use super::transitions::{self, FILL, STAGGER, TICK, Transition};
+use crate::design::scale::*;
+use crate::design::transitions::{self, FILL, STAGGER, TICK, Transition};
 
 /// What the numbers and the boxes on screen are of. With another one, they are simply drawn:
 /// another list, workspace, language or day is not a change of what was there.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Epoch(pub u64);
+pub(crate) struct Epoch(pub u64);
 impl Global for Epoch {}
 
 fn epoch(cx: &App) -> u64 {
@@ -25,7 +25,7 @@ fn epoch(cx: &App) -> u64 {
 }
 
 /// How much of the box is filled, and of its mark drawn, `since` it was completed.
-pub(super) fn tick_at(since: Instant, now: Instant) -> (f32, f32) {
+pub(crate) fn tick_at(since: Instant, now: Instant) -> (f32, f32) {
     let gone = now.saturating_duration_since(since).as_secs_f32();
     let fill = gone / FILL.as_secs_f32();
     let mark = (gone - STAGGER.as_secs_f32()) / TICK.as_secs_f32();
@@ -40,7 +40,7 @@ struct Tick {
 
 /// How far the box known by `key` is on the way of being completed, if it is. It is when it
 /// was drawn empty and now is not.
-pub(super) fn ticking(
+pub(crate) fn ticking(
     key: SharedString,
     checked: bool,
     window: &mut Window,
@@ -69,7 +69,7 @@ pub(super) fn ticking(
 }
 
 /// The square of a box. `ticking` is how far it is on the way of being completed.
-pub(super) fn check_square(
+pub(crate) fn check_square(
     side: f32,
     checked: bool,
     ticking: Option<(f32, f32)>,
@@ -143,7 +143,7 @@ struct Counted {
 
 /// A number that comes in from below when it goes up, and from above when it goes down.
 #[derive(IntoElement)]
-pub(super) struct Ticker {
+pub(crate) struct Ticker {
     key: SharedString,
     value: usize,
     text: SharedString,
@@ -151,7 +151,7 @@ pub(super) struct Ticker {
 
 impl Ticker {
     /// `key` tells it apart from its siblings; `value` says which way `text` changed.
-    pub(super) fn new(
+    pub(crate) fn new(
         key: impl Into<SharedString>,
         value: usize,
         text: impl Into<SharedString>,

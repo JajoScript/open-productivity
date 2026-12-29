@@ -18,7 +18,6 @@ mod quick_add;
 mod repeat;
 mod reschedule;
 mod rows;
-pub(crate) mod scale;
 mod settings;
 mod sidebar;
 mod subtasks;
@@ -26,9 +25,7 @@ mod task_controls;
 mod task_detail;
 mod task_panel;
 mod tasks;
-mod ticks;
 mod title_bar;
-mod transitions;
 mod welcome;
 
 use std::cell::Cell;
@@ -56,12 +53,14 @@ use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference
 use self::background::Work;
 use self::cell_field::{CellField, DEFAULT_FPS, Tones};
 use self::panel::{Panel, show};
-use crate::cells::Field;
 use crate::clock::Moment;
+use crate::design::cells::Field;
+use crate::design::motion;
+use crate::design::theme::{self, color};
+use crate::design::{scale, ticks, transitions};
 use crate::state::{Notice, Screen, Section, Session, Started, TaskList, parse_typed_path};
-use crate::theme::{self, color};
+use crate::text;
 use crate::work::{Opened, PublishQueue, Resolved};
-use crate::{motion, text};
 
 /// How long an opening takes before the window says what it is waiting for.
 const OPENING_WAIT: Duration = Duration::from_millis(400);

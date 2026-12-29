@@ -20,10 +20,10 @@ use gpui_kit::{
 };
 
 use super::parts::{label_text, title};
-use super::scale::*;
-use super::ticks::{Ticker, check_square, ticking};
-use crate::fonts;
-use crate::theme::{self, Palette, color};
+use crate::design::fonts;
+use crate::design::scale::*;
+use crate::design::theme::{self, Palette, color};
+use crate::design::ticks::{Ticker, check_square, ticking};
 
 /// What a control does when it is pressed, by pointer, by Enter or Space, or by a screen reader.
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;

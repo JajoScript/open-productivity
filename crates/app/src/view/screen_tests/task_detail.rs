@@ -12,9 +12,9 @@ use super::tasks::{
     add_all, click, has_focus, key, mark, on_tasks, row, switch_windows, titles, typing,
 };
 use super::*;
+use crate::design::scale::TEXT_DETAIL_TITLE;
 use crate::state::{Section, TaskList};
 use crate::testing::{machine, open_on};
-use crate::view::scale::TEXT_DETAIL_TITLE;
 
 /// Past the width where the detail sits beside the list.
 pub(super) const WIDE: (f32, f32) = (1200., 900.);

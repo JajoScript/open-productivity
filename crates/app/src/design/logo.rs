@@ -19,8 +19,8 @@ pub fn bar_path(dark: bool) -> &'static str {
 /// The bytes of the SVG served at `path`, if it is one of the logos.
 pub fn load(path: &str) -> Option<Cow<'static, [u8]>> {
     let bytes: &'static [u8] = match path {
-        "logos/logo-filled.svg" => include_bytes!("../assets/logos/logo-filled.svg"),
-        "logos/logo-outlined.svg" => include_bytes!("../assets/logos/logo-outlined.svg"),
+        "logos/logo-filled.svg" => include_bytes!("../../assets/logos/logo-filled.svg"),
+        "logos/logo-outlined.svg" => include_bytes!("../../assets/logos/logo-outlined.svg"),
         _ => return None,
     };
     Some(Cow::Borrowed(bytes))
@@ -29,7 +29,7 @@ pub fn load(path: &str) -> Option<Cow<'static, [u8]>> {
 /// The icon of the X11 window.
 #[cfg(target_os = "linux")]
 pub fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
-    let png = include_bytes!("../assets/logos/icon-dark_128x128.png");
+    let png = include_bytes!("../../assets/logos/icon-dark_128x128.png");
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
     Some(std::sync::Arc::new(image.into_rgba8()))
 }
@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn the_ico_holds_every_size_as_the_png_of_the_user() {
-        let ico = include_bytes!("../assets/logos/open-productivity.ico");
+        let ico = include_bytes!("../../assets/logos/open-productivity.ico");
         let word = |at: usize| u16::from_le_bytes([ico[at], ico[at + 1]]) as usize;
         let dword = |at: usize| u32::from_le_bytes(ico[at..at + 4].try_into().unwrap()) as usize;
         assert_eq!((word(0), word(2)), (0, 1));

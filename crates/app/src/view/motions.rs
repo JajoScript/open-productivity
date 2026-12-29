@@ -10,7 +10,7 @@ use open_productivity_core::{GroupId, TaskId};
 
 use super::rows::Rows;
 use super::tasks::{Face, Part};
-use super::transitions::{Fold, OPEN, Transition};
+use crate::design::transitions::{Fold, OPEN, Transition};
 
 /// What a step that leaves is painted with.
 pub(super) struct StepFace {

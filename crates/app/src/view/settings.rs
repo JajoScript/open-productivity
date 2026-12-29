@@ -15,10 +15,11 @@ use super::AppView;
 use super::controls::{OnPress, Segment, segmented};
 use super::layout;
 use super::parts::{display_title, grid_cell, scrolling, title};
-use super::scale::*;
 use crate::clock::WeekDay;
-use crate::theme::{self, Palette, color};
-use crate::{fonts, text};
+use crate::design::fonts;
+use crate::design::scale::*;
+use crate::design::theme::{self, Palette, color};
+use crate::text;
 
 #[derive(Clone, PartialEq)]
 pub struct SettingsProps {

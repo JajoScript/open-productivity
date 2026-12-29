@@ -30,13 +30,13 @@ use super::controls::{CheckBox, Glyph, IconButton, Line, focus_line, focus_visib
 use super::drag::{DragSource, Dragged, Mark};
 use super::motions::StepFace;
 use super::parts::{breakable_name, label_text};
-use super::scale::*;
 use super::task_detail::{TaskDetail, one_line, redraw_on_new_width};
 use super::tasks::paste_in_one_line;
-use super::ticks::{Epoch, Ticker, check_square};
-use super::transitions;
+use crate::design::scale::*;
+use crate::design::theme::{self, Palette, color};
+use crate::design::ticks::{Epoch, Ticker, check_square};
+use crate::design::transitions;
 use crate::text;
-use crate::theme::{self, Palette, color};
 
 /// What of the section has to be brought into view on the next frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

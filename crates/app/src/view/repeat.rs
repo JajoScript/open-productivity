@@ -27,11 +27,11 @@ use open_productivity_core::{Every, Recurrence, Weekday};
 use super::controls::{Glyph, MenuItem, Segment, segmented};
 use super::date_picker::{DateSettings, field_box};
 use super::parts::label_text;
-use super::scale::*;
 use super::task_controls::PlaceField;
-use super::transitions::{self, Transition};
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
+use crate::design::transitions::{self, Transition};
 use crate::text::{self, Unit};
-use crate::theme::{self, color};
 
 type OnChange = Rc<dyn Fn(Option<Recurrence>, &mut Window, &mut App)>;
 

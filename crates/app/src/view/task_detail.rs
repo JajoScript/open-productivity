@@ -30,14 +30,14 @@ use super::drag::Mark;
 use super::move_picker;
 use super::parts::label_text;
 use super::repeat::{Props as RepeatProps, RepeatField};
-use super::scale::*;
 use super::subtasks::Steps;
 use super::task_controls::PlaceField;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
-use super::transitions;
+use crate::design::scale::*;
+use crate::design::theme::{self, Palette, color};
+use crate::design::transitions;
 use crate::state::{Section, TaskList};
 use crate::text;
-use crate::theme::{self, Palette, color};
 
 /// The fields of the task that is open. A new one for each task, so nothing typed for one
 /// reaches another.

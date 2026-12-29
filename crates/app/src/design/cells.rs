@@ -259,9 +259,9 @@ fn normal(x: f32, y: f32) -> (f32, f32, f32) {
 }
 
 static DARK_DRAWING: LazyLock<Vec<Spot>> =
-    LazyLock::new(|| read_drawing(include_str!("../assets/logos/python-dark.txt")));
+    LazyLock::new(|| read_drawing(include_str!("../../assets/logos/python-dark.txt")));
 static LIGHT_DRAWING: LazyLock<Vec<Spot>> =
-    LazyLock::new(|| read_drawing(include_str!("../assets/logos/python-light.txt")));
+    LazyLock::new(|| read_drawing(include_str!("../../assets/logos/python-light.txt")));
 
 fn python(dark: bool, width: f32, height: f32, t: f32) -> Vec<Cell> {
     // `!(x >= ..)` also rejects NaN; the area must be finite for `min` to be right.
@@ -442,11 +442,11 @@ mod tests {
     fn both_drawings_are_read_whole_and_fit_the_columns() {
         for (art, spots) in [
             (
-                include_str!("../assets/logos/python-dark.txt"),
+                include_str!("../../assets/logos/python-dark.txt"),
                 &DARK_DRAWING,
             ),
             (
-                include_str!("../assets/logos/python-light.txt"),
+                include_str!("../../assets/logos/python-light.txt"),
                 &LIGHT_DRAWING,
             ),
         ] {

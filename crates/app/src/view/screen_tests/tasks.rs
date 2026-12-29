@@ -8,8 +8,8 @@ use open_productivity_core::TaskId;
 
 use super::sync::{SECOND, Spy, launch};
 use super::*;
+use crate::design::scale::CHECK_ROW;
 use crate::state::{Section, TaskList};
-use crate::view::scale::CHECK_ROW;
 use crate::view::tasks::{box_id, row_id};
 
 /// A workspace open on its tasks.

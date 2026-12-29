@@ -20,11 +20,11 @@ use super::controls::{Action, Kind};
 use super::layout;
 use super::notices::notices;
 use super::parts::{breakable_name, display, follow, grid_cell};
-use super::scale::*;
 use crate::clock::Stamp;
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
 use crate::state::Screen;
 use crate::text;
-use crate::theme::{self, color};
 
 impl AppView {
     /// The empty grid, and when the wait has gone on, what it is waiting for and a way out.

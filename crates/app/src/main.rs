@@ -6,18 +6,12 @@
     windows_subsystem = "windows"
 )]
 
-mod assets;
-mod cells;
 mod clock;
-mod fonts;
-mod lettering;
-mod logo;
-mod motion;
+mod design;
 mod state;
 #[cfg(test)]
 mod testing;
 mod text;
-mod theme;
 mod view;
 mod work;
 
@@ -37,11 +31,11 @@ fn main() {
     };
 
     gpui_kit::application()
-        .with_assets(assets::AppAssets)
+        .with_assets(design::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             view::bind_keys(cx);
-            fonts::load(cx);
+            design::fonts::load(cx);
 
             // Closing the window ends the application.
             cx.on_window_closed(|cx, _| {
@@ -58,7 +52,7 @@ fn main() {
             options.app_id = Some("open-productivity".into());
             #[cfg(target_os = "linux")]
             {
-                options.icon = logo::window_icon();
+                options.icon = design::logo::window_icon();
             }
             // On Linux the window also holds its shadow and frame: 21 px on each side.
             let frame = if cfg!(target_os = "linux") { 42. } else { 0. };

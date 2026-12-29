@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
-use crate::logo;
+use crate::design::logo;
 
 icon_assets!(Extra, [House]);
 

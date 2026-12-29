@@ -7,9 +7,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, WeakEntity, div, px, svg};
 
 use super::AppView;
-use super::scale::*;
-use crate::theme::{self, color};
-use crate::{logo, text};
+use crate::design::logo;
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
+use crate::text;
 
 /// The logo the title bar shows with the theme that is on.
 pub fn bar_logo(cx: &App) -> &'static str {

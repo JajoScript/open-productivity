@@ -27,13 +27,13 @@ use super::controls::framed_field_focus;
 use super::controls::{Action, IconButton, Kind, Line, focus_line, focus_visible, wire_press};
 use super::notices::notice_box;
 use super::parts::{breakable_name, label_text};
-use super::scale::*;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use super::tasks::paste_in_one_line;
-use super::transitions;
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
+use crate::design::transitions;
 use crate::state::{Cause, Section, TaskList};
 use crate::text::{self, Datum};
-use crate::theme::{self, color};
 
 /// The parts of a line that can be taken off, in the order they are shown.
 const ORDER: [Datum; 4] = [Datum::Repeat, Datum::Date, Datum::Time, Datum::Group];

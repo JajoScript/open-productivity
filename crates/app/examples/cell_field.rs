@@ -13,9 +13,13 @@
 #[path = "../src/view/cell_field.rs"]
 #[allow(dead_code)]
 mod cell_field;
-#[path = "../src/cells.rs"]
+#[path = "../src/design/cells.rs"]
 #[allow(dead_code)]
 mod cells;
+// Where `cell_field.rs` looks for `cells`, as it does in the application.
+mod design {
+    pub(crate) use crate::cells;
+}
 
 use std::cell::Cell as Counter;
 use std::rc::Rc;
@@ -29,7 +33,7 @@ use gpui_kit::{
 };
 
 use crate::cell_field::{CellField, DEFAULT_FPS, Tones};
-use crate::cells::Field;
+use crate::design::cells::Field;
 
 const TITLE: &str = "cell field";
 /// Rows of static text around the field, so that redrawing the window costs something real.

@@ -17,7 +17,7 @@ use gpui_kit::{
 use open_productivity_core::{Language, MotionPreference, ThemePreference};
 
 use super::*;
-use crate::cells::{Field, day_axis_x};
+use crate::design::cells::{Field, day_axis_x};
 use crate::state::Dirs;
 
 fn at(hour: i8, minute: i8, second: i8) -> Moment {

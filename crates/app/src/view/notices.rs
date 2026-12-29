@@ -7,9 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Div, ElementId, Role, SharedString, TestSupportExt as _, div, px};
 use open_productivity_core::Language;
 
-use super::scale::*;
+use crate::design::scale::*;
+use crate::design::theme::{Palette, color};
 use crate::state::{Notice, NoticeKind};
-use crate::theme::{Palette, color};
 
 /// What the application says about something that went wrong, that it could not save or
 /// that happened: always an icon and text, never only a color. `index` is its place among

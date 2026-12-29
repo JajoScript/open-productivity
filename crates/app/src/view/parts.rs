@@ -13,9 +13,9 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, fill, point, px, relative, size,
 };
 
-use super::scale::*;
-use crate::fonts;
-use crate::theme::{Palette, color};
+use crate::design::fonts;
+use crate::design::scale::*;
+use crate::design::theme::{Palette, color};
 
 /// Where a thin line of the grid goes, one every this many pixels.
 const GRID: f32 = 24.;

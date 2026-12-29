@@ -15,11 +15,12 @@ use super::controls::{Action, Kind};
 use super::layout::{self, AXIS_HEIGHT};
 use super::panel::show;
 use super::parts::{breakable, grid_cell, headline, label_text, scrolling};
-use super::scale::*;
-use crate::cells::day_axis_x;
-use crate::lettering::{self, Lettering};
-use crate::theme::{self, color};
-use crate::{fonts, text};
+use crate::design::cells::day_axis_x;
+use crate::design::fonts;
+use crate::design::lettering::{self, Lettering};
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
+use crate::text;
 
 /// The hours written under the day field.
 pub const AXIS_HOURS: [u8; 6] = [6, 9, 12, 15, 18, 21];

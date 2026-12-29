@@ -11,11 +11,11 @@ use super::drag::{hold, release};
 use super::groups::{group, open as open_groups, seed};
 use super::tasks::{add, add_all, block_saving, click, key, mark, on_tasks, row, titles};
 use super::*;
+use crate::design::transitions::MovingInTests;
 use crate::state::{Section, TaskList};
 use crate::view::rows::Look;
 use crate::view::task_panel::group_row_id;
 use crate::view::tasks::{box_id, row_id};
-use crate::view::transitions::MovingInTests;
 
 const MS: Duration = Duration::from_millis(1);
 const DONE: Duration = Duration::from_millis(700);

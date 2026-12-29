@@ -6,9 +6,9 @@
 //! The rule is the same everywhere: the lettering, the clock and the fields shrink first,
 //! then cells stack, and what still does not fit scrolls. The screens never clip.
 
-use super::scale::*;
-use crate::cells::{PYTHON_COLUMNS, PYTHON_ROWS};
-use crate::lettering::{self, CLOCK, LOGO, WORDMARK};
+use crate::design::cells::{PYTHON_COLUMNS, PYTHON_ROWS};
+use crate::design::lettering::{self, CLOCK, LOGO, WORDMARK};
+use crate::design::scale::*;
 
 /// The title bar of the window.
 pub const TITLE_BAR: f32 = 34.;

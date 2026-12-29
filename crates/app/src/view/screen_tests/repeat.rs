@@ -794,7 +794,7 @@ fn with_motion_still_the_next_arrives_and_the_notice_shows_at_once(cx: &mut Test
     choose(&mut app, "repeat-day");
     click(&mut app, "detail-close");
     app.cx
-        .update(|_, cx| cx.set_global(crate::view::transitions::MovingInTests));
+        .update(|_, cx| cx.set_global(crate::design::transitions::MovingInTests));
     app.cx.update(|_, cx| cx.set_reduce_motion(true));
     let uno = mark(&mut app, "Uno");
     click(&mut app, uno);
@@ -1052,7 +1052,7 @@ fn the_menu_comes_in_with_the_pieces_of_motion_and_with_motion_still_it_is_there
         open(&mut app, "Uno");
         app.pass(Duration::from_millis(400));
         app.cx
-            .update(|_, cx| cx.set_global(crate::view::transitions::MovingInTests));
+            .update(|_, cx| cx.set_global(crate::design::transitions::MovingInTests));
         app.cx.update(|_, cx| cx.set_reduce_motion(still));
         click(&mut app, "repeat-field");
         let start = menu_top(&mut app);

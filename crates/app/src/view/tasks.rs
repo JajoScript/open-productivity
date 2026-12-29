@@ -31,13 +31,13 @@ use super::motions::FoldKey;
 use super::move_picker;
 use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use super::rows::merge;
-use super::scale::*;
 use super::task_controls::{RowDetail, RowFocus, TaskRow};
-use super::ticks::{self, Ticker};
-use super::transitions;
+use crate::design::scale::*;
+use crate::design::theme::{self, Palette, color};
+use crate::design::ticks::{self, Ticker};
+use crate::design::transitions;
 use crate::state::{Section, TaskList};
 use crate::text;
-use crate::theme::{self, Palette, color};
 
 pub(super) fn row_id(id: TaskId) -> ElementId {
     ElementId::Name(format!("task-{id}").into())

@@ -28,10 +28,10 @@ use open_productivity_core::{Language, Weekday};
 
 use super::controls::{Chip, DayCell, IconButton};
 use super::parts::title;
-use super::scale::*;
-use super::transitions::{self, Transition};
+use crate::design::scale::*;
+use crate::design::theme::{self, Palette, color};
+use crate::design::transitions::{self, Transition};
 use crate::text;
-use crate::theme::{self, Palette, color};
 
 type OnChange<T> = Rc<dyn Fn(Option<T>, &mut Window, &mut App)>;
 

@@ -14,10 +14,10 @@ pub const BODY: &str = "Archivo";
 pub const DISPLAY: &str = "Open Productivity Display";
 
 const FILES: [&[u8]; 4] = [
-    include_bytes!("../assets/fonts/Archivo-Regular.ttf"),
-    include_bytes!("../assets/fonts/Archivo-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Archivo-Bold.ttf"),
-    include_bytes!("../assets/fonts/OpenProductivityDisplay-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Archivo-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Archivo-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/Archivo-Bold.ttf"),
+    include_bytes!("../../assets/fonts/OpenProductivityDisplay-Regular.ttf"),
 ];
 
 /// Set once `load` has installed the fonts; the theme only names them when it is present.

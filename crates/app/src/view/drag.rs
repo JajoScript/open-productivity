@@ -25,12 +25,12 @@ use super::drop_target::{
     GroupMark, GroupPlace, Moving, Section, TaskPlace, TreeRow, autoscroll_velocity, group_place,
     task_place,
 };
-use super::scale::*;
 use super::tasks::Part;
 use super::{AppView, inner_bounds};
-use crate::fonts;
+use crate::design::fonts;
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
 use crate::state::TaskList;
-use crate::theme::{self, color};
 
 /// Longest time one scroll step accounts for, so a stalled frame does not cause a jump.
 const MAX_STEP: Duration = Duration::from_millis(50);

@@ -9,8 +9,8 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeConfigColors, ThemeMode};
 use gpui_kit::{App, Hsla, WindowAppearance, rgb};
 use open_productivity_core::ThemePreference;
 
-use crate::fonts;
-use crate::view::scale;
+use crate::design::fonts;
+use crate::design::scale;
 
 const THEME_NAME_LIGHT: &str = "Open Productivity Light";
 const THEME_NAME_DARK: &str = "Open Productivity Dark";

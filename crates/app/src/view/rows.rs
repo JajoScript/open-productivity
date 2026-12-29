@@ -17,7 +17,7 @@ use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Bounds, Div, Pixels, ScrollHandle, canvas, div, px};
 
-use super::transitions::{CLOSE, FILL, OPEN, STAGGER, TICK, smooth_out};
+use crate::design::transitions::{CLOSE, FILL, OPEN, STAGGER, TICK, smooth_out};
 
 /// With more rows than this changing at once, they are simply drawn anew.
 const AT_ONCE: usize = 20;

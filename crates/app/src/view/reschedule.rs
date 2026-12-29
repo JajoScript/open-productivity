@@ -18,10 +18,10 @@ use open_productivity_core::dates::Date;
 
 use super::controls::{Chip, MenuItem};
 use super::date_picker::{DateField, DateSettings};
-use super::scale::*;
-use super::transitions::{self, Transition};
+use crate::design::scale::*;
+use crate::design::theme::{self, color};
+use crate::design::transitions::{self, Transition};
 use crate::text;
-use crate::theme::{self, color};
 
 type OnPick = Rc<dyn Fn(Date, &mut Window, &mut App)>;
 
