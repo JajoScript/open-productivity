@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::dates::Date;
 use crate::device::Device;
+use crate::export::TasksExport;
 use crate::group::{self, Group, GroupError, GroupId};
 use crate::recurrence::{self, Recurrence};
 use crate::subtask::{self, Subtask};
@@ -735,6 +736,16 @@ impl Database {
 
     pub(crate) fn state(&self) -> rusqlite::Result<State> {
         read_state(&self.conn)
+    }
+
+    /// Every task and group that is not deleted, read at once, for a file. It is not a
+    /// change: nothing is written or counted. Moments are given in the zone of `now`.
+    pub fn export_tasks(
+        &self,
+        workspace: &Workspace,
+        now: &Zoned,
+    ) -> Result<TasksExport, DatabaseError> {
+        Ok(crate::export::read(&self.conn, workspace, now)?)
     }
 }
 

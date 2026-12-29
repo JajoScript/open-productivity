@@ -5,6 +5,7 @@
 mod database;
 pub mod dates;
 mod device;
+mod export;
 mod fsutil;
 mod group;
 mod preferences;
@@ -21,6 +22,7 @@ pub use database::{
     Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Version, publish,
 };
 pub use device::{Device, this_device};
+pub use export::TasksExport;
 pub use group::{Group, GroupError, GroupId};
 pub use preferences::{Language, MotionPreference, Preferences, RecentWorkspace, ThemePreference};
 pub use recurrence::{Every, Recurrence};
