@@ -339,6 +339,58 @@ pub(crate) fn write_next(
     Ok(())
 }
 
+/// The date and the time of a task as they are saved, readable or not.
+pub(crate) type RawDue = (Option<String>, Option<String>);
+/// The rule and where it counts from as they are saved, readable or not.
+pub(crate) type RawRule = (Option<String>, Option<String>);
+
+/// What an undo compares and puts back of a task, as saved.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Raw {
+    pub completed_at: Option<i64>,
+    pub due: RawDue,
+    pub rule: RawRule,
+}
+
+/// `None` if the task does not exist or was deleted.
+pub(crate) fn raw(conn: &Connection, id: &TaskId) -> rusqlite::Result<Option<Raw>> {
+    conn.query_row(
+        "SELECT completed_at, due_date, due_time, repeat_rule, repeat_from FROM task
+         WHERE id = ?1 AND parent_id IS NULL AND deleted_at IS NULL",
+        [id.to_string()],
+        |r| {
+            Ok(Raw {
+                completed_at: r.get(0)?,
+                due: (r.get(1)?, r.get(2)?),
+                rule: (r.get(3)?, r.get(4)?),
+            })
+        },
+    )
+    .optional()
+}
+
+pub(crate) fn write_raw_due(tx: &Transaction, id: &TaskId, due: &RawDue) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET due_date = ?2, due_time = ?3, updated_at = ?4
+         WHERE id = ?1 AND parent_id IS NULL",
+        params![id.to_string(), due.0, due.1, now_millis()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_raw_rule(
+    tx: &Transaction,
+    id: &TaskId,
+    rule: &RawRule,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET repeat_rule = ?2, repeat_from = ?3, updated_at = ?4
+         WHERE id = ?1 AND parent_id IS NULL",
+        params![id.to_string(), rule.0, rule.1, now_millis()],
+    )?;
+    Ok(())
+}
+
 /// A task as far as the manual order is concerned.
 pub(crate) struct Placed {
     pub id: TaskId,

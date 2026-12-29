@@ -539,7 +539,7 @@ fn rescheduling_keeps_each_time_and_counts_one_change() {
     let date = due(12, None).date;
     let before = changes(&a);
 
-    let saved = a.db.reschedule(&ids, date).unwrap();
+    let (saved, _) = a.db.reschedule(&ids, date).unwrap();
     assert_eq!(a.db.tasks().unwrap(), saved);
     let dues: Vec<_> = saved.iter().map(|t| t.due).collect();
     assert_eq!(
@@ -554,8 +554,8 @@ fn rescheduling_keeps_each_time_and_counts_one_change() {
     assert_eq!(changes(&a), before + 1);
 
     let state = a.db.state().unwrap();
-    assert_eq!(a.db.reschedule(&ids, date).unwrap(), saved);
-    assert!(a.db.reschedule(&[], date).unwrap().is_empty());
+    assert_eq!(a.db.reschedule(&ids, date).unwrap().0, saved);
+    assert!(a.db.reschedule(&[], date).unwrap().0.is_empty());
     assert_eq!(a.db.state().unwrap(), state);
 }
 

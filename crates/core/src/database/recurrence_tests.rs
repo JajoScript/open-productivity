@@ -120,7 +120,7 @@ fn repeating(pc: &mut Pc, title: &str, date: Date, rule: &Recurrence) -> TaskId 
 }
 
 fn complete(pc: &mut Pc, id: TaskId) -> Option<Task> {
-    pc.db.set_task_completed(&id, true, &now()).unwrap()
+    pc.db.set_task_completed(&id, true, &now()).unwrap().0
 }
 
 fn reopen(pc: &mut Pc, id: TaskId) {
@@ -128,6 +128,7 @@ fn reopen(pc: &mut Pc, id: TaskId) {
         pc.db
             .set_task_completed(&id, false, &now())
             .unwrap()
+            .0
             .is_none()
     );
 }
@@ -291,7 +292,7 @@ fn another_date_and_rescheduling_keep_the_rule_and_removing_the_date_removes_it(
     assert_eq!(moved.recurrence, Some(rule.clone()));
     assert_eq!(get(&a, task).recurrence, Some(rule.clone()));
 
-    let rescheduled = a.db.reschedule(&[task], TODAY).unwrap();
+    let (rescheduled, _) = a.db.reschedule(&[task], TODAY).unwrap();
     assert_eq!(rescheduled[0].due.unwrap().date, TODAY);
     assert_eq!(get(&a, task).recurrence, Some(rule));
 
@@ -382,11 +383,13 @@ fn completing_twice_never_creates_two_nexts() {
     assert!(
         a.db.set_task_completed(&task, true, &now())
             .unwrap()
+            .0
             .is_none()
     );
     assert!(
         a.db.set_task_completed(&task, true, &at("2027-03-15T08:00"))
             .unwrap()
+            .0
             .is_none()
     );
     assert_eq!(a.db.tasks().unwrap(), tasks);
@@ -397,6 +400,7 @@ fn completing_twice_never_creates_two_nexts() {
     assert!(
         a.db.set_task_completed(&next.id, false, &now())
             .unwrap()
+            .0
             .is_none()
     );
     assert_eq!(a.db.state().unwrap(), state);
@@ -744,6 +748,7 @@ fn the_day_is_the_local_one_when_completing_and_when_checking_the_next_one() {
     let next =
         a.db.set_task_completed(&task, true, &late)
             .unwrap()
+            .0
             .unwrap();
     assert_eq!(next.due, due(day(2027, 3, 11)));
 
@@ -757,6 +762,7 @@ fn the_day_is_the_local_one_when_completing_and_when_checking_the_next_one() {
     let next =
         a.db.set_task_completed(&other, true, &late)
             .unwrap()
+            .0
             .unwrap();
     a.db.set_task_completed(&other, false, &late).unwrap();
     assert!(deleted(&a, next.id));
@@ -1001,6 +1007,7 @@ fn a_database_from_schema_6_keeps_its_tasks_and_can_repeat_them() {
     let next = db
         .set_task_completed(&inbox.id, true, &now())
         .unwrap()
+        .0
         .unwrap();
     assert_eq!(next.due.unwrap().date, day(2027, 3, 11));
     assert_eq!(next.subtasks.len(), 1);

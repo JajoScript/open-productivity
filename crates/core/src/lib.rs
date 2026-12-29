@@ -13,6 +13,7 @@ pub mod recurrence;
 mod subtask;
 mod task;
 pub mod task_lists;
+mod undo;
 mod week;
 mod workspace;
 
@@ -26,5 +27,6 @@ pub use recurrence::{Every, Recurrence};
 pub use rusqlite::Connection;
 pub use subtask::Subtask;
 pub use task::{Due, Task, TaskChange, TaskError, TaskId};
+pub use undo::{Undo, Undone};
 pub use week::{Weekday, first_weekday, set_first_weekday};
 pub use workspace::{Workspace, WorkspaceError};

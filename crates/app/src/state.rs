@@ -686,7 +686,7 @@ impl Session {
         let before = self.tasks.clone();
         let Some(db) = &mut self.database else { return };
         match db.reschedule(ids, date) {
-            Ok(after) if after.iter().all(|task| before.contains(task)) => {}
+            Ok((after, _)) if after.iter().all(|task| before.contains(task)) => {}
             Ok(_) => self.task_saved(),
             Err(e) => self.task_failed(&e),
         }
@@ -708,7 +708,7 @@ impl Session {
             .map(|task| task.title.clone());
         let db = self.database.as_mut()?;
         match db.set_task_completed(id, completed, now) {
-            Ok(next) => {
+            Ok((next, _)) => {
                 self.task_saved();
                 let next = next.filter(|_| completed)?;
                 let date = next.due?.date;
@@ -803,7 +803,7 @@ impl Session {
             return false;
         };
         match db.delete_task(id) {
-            Ok(()) => {
+            Ok(_) => {
                 self.task_saved();
                 true
             }
@@ -887,7 +887,7 @@ impl Session {
             return false;
         };
         match db.delete_subtask(id) {
-            Ok(()) => {
+            Ok(_) => {
                 self.task_saved();
                 true
             }

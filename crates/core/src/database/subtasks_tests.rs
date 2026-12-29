@@ -336,7 +336,7 @@ fn steps_take_no_position_among_tasks_and_task_changes_leave_them_alone() {
     let saved = a.db.update_task(&parent, TaskChange::Urgent(true)).unwrap();
     assert_eq!(saved.subtasks.len(), 3);
     let date = Date::constant(2027, 1, 9);
-    let saved = a.db.reschedule(&[parent], date).unwrap();
+    let (saved, _) = a.db.reschedule(&[parent], date).unwrap();
     assert_eq!(saved[0].subtasks, steps(&a, parent));
 
     a.db.delete_group(home).unwrap();

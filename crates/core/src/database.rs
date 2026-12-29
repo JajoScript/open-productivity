@@ -20,6 +20,7 @@ use crate::recurrence::{self, Recurrence};
 use crate::subtask::{self, Subtask};
 use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
 use crate::task_lists::day_of;
+use crate::undo::{self, Undo, Undone};
 use crate::workspace::Workspace;
 
 mod arrival;
@@ -450,24 +451,30 @@ impl Database {
     /// it removes the next one if nobody has touched it, and otherwise leaves both and
     /// the reopened one stops repeating. `now` gives the moment of completion and the day
     /// the series counts from.
+    ///
+    /// Also how to take it back, if anything changed.
     pub fn set_task_completed(
         &mut self,
         id: &TaskId,
         completed: bool,
         now: &Zoned,
-    ) -> Result<Option<Task>, TaskError> {
+    ) -> Result<(Option<Task>, Option<Undo>), TaskError> {
         self.try_apply(|tx| {
             let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
             if current.completed_at.is_some() == completed {
-                return Ok((None, false));
+                return Ok(((None, None), false));
             }
-            let next = if completed {
-                complete(tx, &current, now)?
-            } else {
-                reopen(tx, &current, now)?;
-                None
-            };
-            Ok((next, true))
+            if completed {
+                let next = complete(tx, &current, now)?;
+                let at = now.timestamp().as_millisecond();
+                return Ok(((next, Some(Undo::completed(*id, at))), true));
+            }
+            let before = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            let next_id = task::next_of(tx, id)?;
+            let removed = reopen(tx, &current, now)?;
+            let after = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            let undo = Undo::reopened(*id, &before, &after, next_id, removed);
+            Ok(((None, undo), true))
         })
     }
 
@@ -535,9 +542,15 @@ impl Database {
     }
 
     /// Moves the due date of these tasks to `date`, keeping each one's time, and returns them
-    /// as they are now. One change for all; the same date is not a change.
-    pub fn reschedule(&mut self, ids: &[TaskId], date: Date) -> Result<Vec<Task>, TaskError> {
+    /// as they are now. One change for all; the same date is not a change. Also how to take
+    /// it back, if any task moved.
+    pub fn reschedule(
+        &mut self,
+        ids: &[TaskId],
+        date: Date,
+    ) -> Result<(Vec<Task>, Option<Undo>), TaskError> {
         let mut saved = None;
+        let mut moved = Vec::new();
         self.apply(|tx| {
             let all = task::list(tx)?;
             let mut tasks = Vec::with_capacity(ids.len());
@@ -552,7 +565,12 @@ impl Database {
                 let time = current.due.and_then(|due| due.time);
                 let new = task::changed(current, TaskChange::Due(Some(Due { date, time })));
                 if new != *current {
+                    let before = task::raw(tx, &new.id)?.map(|raw| raw.due);
                     task::write_detail(tx, &new)?;
+                    let after = task::raw(tx, &new.id)?.map(|raw| raw.due);
+                    if let (Some(before), Some(after)) = (before, after) {
+                        moved.push((new.id, before, after));
+                    }
                     *current = new;
                     differs = true;
                 }
@@ -560,21 +578,17 @@ impl Database {
             saved = Some(tasks);
             Ok(differs)
         })?;
-        saved.ok_or(TaskError::NotFound)
+        let tasks = saved.ok_or(TaskError::NotFound)?;
+        Ok((tasks, Undo::rescheduled(moved)))
     }
 
     /// Sets `deleted_at` on the task and its steps; none of them appears in `tasks` again.
-    pub fn delete_task(&mut self, id: &TaskId) -> Result<(), TaskError> {
-        let mut deleted = false;
-        self.apply(|tx| {
-            deleted = task::mark_deleted(tx, id)?;
-            Ok(deleted)
-        })?;
-        if deleted {
-            Ok(())
-        } else {
-            Err(TaskError::NotFound)
-        }
+    /// Gives how to take it back.
+    pub fn delete_task(&mut self, id: &TaskId) -> Result<Undo, TaskError> {
+        self.try_apply(|tx| {
+            let gone = undo::delete_recorded(tx, id)?.ok_or(TaskError::NotFound)?;
+            Ok((Undo::deleted(gone), true))
+        })
     }
 
     /// Adds a step at the end of those of `parent`, which has to be a task and not a step.
@@ -637,12 +651,24 @@ impl Database {
         })
     }
 
-    /// Sets `deleted_at`; the step keeps pointing at its task.
-    pub fn delete_subtask(&mut self, id: &TaskId) -> Result<(), TaskError> {
+    /// Sets `deleted_at`; the step keeps pointing at its task. Gives how to take it back.
+    pub fn delete_subtask(&mut self, id: &TaskId) -> Result<Undo, TaskError> {
         self.try_apply(|tx| {
-            subtask::find(tx, id)?.ok_or(TaskError::NotFound)?;
-            subtask::mark_deleted(tx, id)?;
-            Ok(((), true))
+            let gone = undo::delete_step_recorded(tx, id)?.ok_or(TaskError::NotFound)?;
+            Ok((Undo::step_deleted(gone), true))
+        })
+    }
+
+    /// Takes an action back, in one change. It only puts back what the action changed and is
+    /// still as the action left it: what was changed again since stays, and if nothing can
+    /// be put back it is `TooLate` and nothing changes or counts. `now` is the day and the
+    /// time zone the series count from, as in `set_task_completed`.
+    pub fn undo(&mut self, undo: Undo, now: &Zoned) -> Result<Undone, TaskError> {
+        self.try_apply(|tx| {
+            Ok(match undo::run(tx, &undo, now)? {
+                Some(tasks) => (Undone::Done(tasks), true),
+                None => (Undone::TooLate, false),
+            })
         })
     }
 
@@ -759,22 +785,28 @@ fn complete(
 }
 
 /// Reopens `current`: its next task is removed if it is as it was created, and otherwise
-/// both stay and `current` stops repeating.
-fn reopen(tx: &rusqlite::Transaction, current: &Task, now: &Zoned) -> rusqlite::Result<()> {
+/// both stay and `current` stops repeating. Gives the next task that was removed.
+pub(crate) fn reopen(
+    tx: &rusqlite::Transaction,
+    current: &Task,
+    now: &Zoned,
+) -> rusqlite::Result<Option<undo::Gone>> {
     task::write_completed(tx, &current.id, None)?;
     let Some(next_id) = task::next_of(tx, &current.id)? else {
-        return Ok(());
+        return Ok(None);
     };
     let intact = match task::find(tx, &next_id)? {
         Some(next) => is_untouched(&next, current, now),
         None => false,
     };
+    let mut removed = None;
     if intact {
-        task::mark_deleted(tx, &next_id)?;
+        removed = undo::delete_recorded(tx, &next_id)?;
     } else {
         task::write_recurrence(tx, &current.id, None)?;
     }
-    task::write_next(tx, &current.id, None)
+    task::write_next(tx, &current.id, None)?;
+    Ok(removed)
 }
 
 /// Whether `next` is what completing `done` would have created: the same data, all steps
