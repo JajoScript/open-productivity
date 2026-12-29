@@ -1,2 +1,4 @@
 # Las migraciones se comparan byte a byte entre equipos: siempre con fin de línea LF.
 *.sql text eol=lf
+# Bash no lee un script con fin de línea de Windows.
+*.sh text eol=lf

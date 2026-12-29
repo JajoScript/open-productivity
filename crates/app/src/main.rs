@@ -6,26 +6,22 @@
     windows_subsystem = "windows"
 )]
 
-mod assets;
-mod cells;
-mod clock;
-mod fonts;
-mod lettering;
-mod logo;
-mod motion;
+mod app;
+mod components;
+mod design;
+mod screens;
 mod state;
+#[cfg(test)]
+mod structure;
 #[cfg(test)]
 mod testing;
 mod text;
-mod theme;
-mod view;
-mod work;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, Bounds, TaskExt as _, WindowBounds, px, size};
 
+use crate::app::view::AppView;
 use crate::state::{Dirs, Session};
-use crate::view::AppView;
 
 fn main() {
     let dirs = match Dirs::from_env() {
@@ -37,11 +33,11 @@ fn main() {
     };
 
     gpui_kit::application()
-        .with_assets(assets::AppAssets)
+        .with_assets(design::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            view::bind_keys(cx);
-            fonts::load(cx);
+            app::view::actions::bind_keys(cx);
+            design::fonts::load(cx);
 
             // Closing the window ends the application.
             cx.on_window_closed(|cx, _| {
@@ -58,7 +54,7 @@ fn main() {
             options.app_id = Some("open-productivity".into());
             #[cfg(target_os = "linux")]
             {
-                options.icon = logo::window_icon();
+                options.icon = design::logo::window_icon();
             }
             // On Linux the window also holds its shadow and frame: 21 px on each side.
             let frame = if cfg!(target_os = "linux") { 42. } else { 0. };
