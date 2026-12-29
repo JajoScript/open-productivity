@@ -11,8 +11,8 @@ use super::scenarios::{Pc, synced_pair, versions};
 use super::tests::{device, now};
 use super::*;
 use crate::domain::dates::Date;
+use crate::domain::subtask::Subtask;
 use crate::domain::task_lists;
-use crate::storage::subtask::Subtask;
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))

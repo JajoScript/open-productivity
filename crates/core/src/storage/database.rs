@@ -15,11 +15,12 @@ use uuid::Uuid;
 
 use crate::domain::dates::Date;
 use crate::domain::recurrence::{self, Recurrence};
+use crate::domain::subtask::Subtask;
 use crate::domain::task::{Due, Task, TaskChange, TaskError, TaskId, changed};
 use crate::domain::task_lists::day_of;
 use crate::storage::export::TasksExport;
 use crate::storage::group::{self, Group, GroupError, GroupId};
-use crate::storage::subtask::{self, Subtask};
+use crate::storage::subtask;
 use crate::storage::task;
 use crate::storage::undo::{self, Undo, Undone};
 use crate::workspace::Device;

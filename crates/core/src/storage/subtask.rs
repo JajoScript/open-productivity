@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The steps of a task and the queries behind them. A step is a row of `task` with a
-//! `parent_id`: it has no group, and its position is among the steps of the same task. The
-//! methods that run these are on `Database`, the only one that can reach the connection.
+//! The queries behind the steps of a task. A step is a row of `task` with a `parent_id`: it has
+//! no group, and its position is among the steps of the same task. The methods that run these
+//! are on `Database`, the only one that can reach the connection.
 
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
+use crate::domain::subtask::Subtask;
 use crate::domain::task::TaskId;
 use crate::storage::database::{now_millis, uuid_column};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Subtask {
-    pub id: TaskId,
-    pub title: String,
-    pub completed_at: Option<i64>,
-}
 
 /// The steps that are not deleted of every task that has any, each in order.
 pub(crate) fn all(conn: &Connection) -> rusqlite::Result<HashMap<TaskId, Vec<Subtask>>> {
