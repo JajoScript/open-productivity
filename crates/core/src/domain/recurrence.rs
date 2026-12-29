@@ -270,6 +270,21 @@ impl Recurrence {
     }
 }
 
+impl Recurrence {
+    /// The day of the month the rule wanted for `date`, when that month is too short for it
+    /// and `date` fell on its last day instead: 29 for the 28th of February. `from` is the
+    /// day the series was counted from: for a series counted from the completion, the day it
+    /// was completed; otherwise the rule's own day decides and `from` is not read.
+    pub fn adjusted_day(&self, date: Date, from: Date) -> Option<u8> {
+        let wanted = match (&self.every, self.from) {
+            (Every::Days | Every::Weeks(_), _) => return None,
+            (Every::Months { .. } | Every::Years { .. }, From::Done) => from.day() as u8,
+            (Every::Months { day } | Every::Years { day, .. }, From::Due) => *day,
+        };
+        (date.day() as u8 != wanted).then_some(wanted)
+    }
+}
+
 /// ASCII digits only: `str::parse` would also take a sign.
 fn number(text: &str) -> Option<u16> {
     if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
@@ -962,5 +977,55 @@ mod tests {
             let day = date(2028, 2, 29);
             assert!(rule.next(day, day) > day);
         }
+    }
+
+    #[test]
+    fn a_date_moved_by_a_short_month_says_the_day_it_wanted() {
+        let monthly = monthly(1, 29);
+        assert_eq!(
+            monthly.adjusted_day(date(2027, 2, 28), date(2027, 1, 29)),
+            Some(29)
+        );
+        assert_eq!(
+            monthly.adjusted_day(date(2027, 3, 29), date(2027, 2, 28)),
+            None
+        );
+        // A leap year keeps the 29th of February.
+        assert_eq!(
+            monthly.adjusted_day(date(2028, 2, 29), date(2028, 1, 29)),
+            None
+        );
+        let leap = yearly(1, 2, 29);
+        assert_eq!(
+            leap.adjusted_day(date(2027, 2, 28), date(2026, 2, 28)),
+            Some(29)
+        );
+        assert_eq!(
+            leap.adjusted_day(date(2028, 2, 29), date(2027, 2, 28)),
+            None
+        );
+        // Counting from the completion, the day it was completed is the one that counts.
+        let after = done(1, Every::Months { day: 31 });
+        assert_eq!(
+            after.adjusted_day(date(2027, 2, 28), date(2027, 1, 31)),
+            Some(31)
+        );
+        assert_eq!(
+            after.adjusted_day(date(2027, 3, 15), date(2027, 2, 15)),
+            None
+        );
+        // Days and weeks never move.
+        assert_eq!(
+            rule(1, Every::Days).adjusted_day(date(2027, 2, 28), date(2027, 2, 27)),
+            None
+        );
+        assert_eq!(
+            weekly(1, &[Monday]).adjusted_day(date(2027, 3, 1), date(2027, 2, 22)),
+            None
+        );
+        // What `next` gives is what is asked: the chain from the 29th passes through the 28th.
+        let first = monthly.next(date(2027, 1, 29), date(2027, 1, 29));
+        assert_eq!(first, date(2027, 2, 28));
+        assert_eq!(monthly.next(first, first), date(2027, 3, 29));
     }
 }
