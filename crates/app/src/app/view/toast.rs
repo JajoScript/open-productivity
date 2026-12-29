@@ -371,6 +371,9 @@ impl AppView {
         if !allowed {
             return;
         }
+        // What is being written in the detail is kept first: the task it is written in may
+        // be the one that came from completing, which goes unless it was touched.
+        self.flush_detail(window, cx);
         let now = (self.time)();
         let back = self.session.undo_last(&now);
         self.changed(cx);

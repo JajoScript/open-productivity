@@ -8,7 +8,7 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::{Due, TaskChange, TaskId};
 
 use super::sync::SECOND;
-use super::task_detail::{WIDE, open};
+use super::task_detail::{WIDE, open, write};
 use super::tasks::{add_all, click, has_focus, key, mark, on_tasks, row, titles, typing};
 use super::*;
 use crate::design::scale::*;
@@ -879,4 +879,60 @@ fn the_rows_do_not_move_when_the_notice_comes_or_goes(cx: &mut TestAppContext) {
     let without = rows(&mut app);
     assert_eq!(with, without, "the notice going moves no row");
     let _ = before;
+}
+
+#[gpui_kit::test]
+fn undoing_keeps_what_was_being_written_in_the_task_that_came_from_completing(
+    cx: &mut TestAppContext,
+) {
+    use open_productivity_core::recurrence::{Every, From, Recurrence};
+    for clicked in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = on_tasks(cx, &tmp, "es", WIDE);
+        key(&mut app, "ctrl-1");
+        add_all(&mut app, &["Uno"]);
+        let first = id_of(&mut app, "Uno");
+        call(&mut app, |v, _, _| {
+            let today = v.moment.date();
+            v.session.update_task(
+                &first,
+                TaskChange::Due(Some(Due {
+                    date: today,
+                    time: None,
+                })),
+            );
+            let rule = Recurrence {
+                interval: 1,
+                every: Every::Days,
+                from: From::Due,
+            };
+            v.session.set_task_recurrence(&first, Some(rule), today);
+        });
+        key(&mut app, "ctrl-4");
+        done(&mut app, "Uno");
+        let next = app.view.read_with(app.cx, |v, _| {
+            let mut pending = v
+                .session
+                .tasks()
+                .iter()
+                .filter(|t| t.completed_at.is_none());
+            pending.next().expect("the next one").id
+        });
+        assert_ne!(first, next);
+        call(&mut app, |v, window, cx| v.open_detail(next, window, cx));
+        write(&mut app, "detail-note", "no perder esto");
+        if clicked {
+            click(&mut app, "toast-undo");
+        } else {
+            // As the button does when pressed without the field having let the focus go.
+            call(&mut app, |v, window, cx| v.undo_last(true, window, cx));
+        }
+        app.view.read_with(app.cx, |v, _| {
+            let tasks = v.session.tasks();
+            let note = |id| tasks.iter().find(|t| t.id == id).map(|t| t.note.clone());
+            assert_eq!(note(next).as_deref(), Some("no perder esto"), "{clicked}");
+            let back = tasks.iter().find(|t| t.id == first).unwrap();
+            assert!(back.completed_at.is_none(), "{clicked}");
+        });
+    }
 }
