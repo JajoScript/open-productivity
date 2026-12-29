@@ -4,7 +4,41 @@ Aplicación de escritorio de productividad. Es local: funciona sin cuenta ni nub
 
 ## Estado
 
-En desarrollo. La versión 0.1 permite crear un workspace (una carpeta elegida por ti), abrirlo, recordarlo para la siguiente vez, llevarlo a otro equipo, y elegir idioma, tema y primer día de la semana. Todavía no tiene módulos de productividad.
+Versión 0.2, en desarrollo. Tiene workspaces (una carpeta elegida por ti, que puedes llevar a otro equipo), tareas con grupos, fechas, repetición y pasos, listas (Hoy, Programadas, Entrada y Todas), creación rápida, y ajustes de idioma, tema y primer día de la semana. Los módulos de productividad restantes se van sumando.
+
+## Descargar y usar
+
+Los ejecutables salen de la página de [publicaciones](https://github.com/JajoScript/open-productivity/releases) del repositorio. No necesitan instalación ni compilar. Cada publicación trae `SHA256SUMS.txt` para comprobar la descarga (`sha256sum --check SHA256SUMS.txt` en Linux, `Get-FileHash` en PowerShell).
+
+**Windows (64 bits)**
+
+1. Descarga `open-productivity-<versión>-windows-x64.zip` y descomprímelo donde quieras.
+2. Abre `open-productivity.exe`.
+
+El ejecutable no está firmado, así que Windows SmartScreen puede mostrar "Windows protegió su PC". Pulsa "Más información" y luego "Ejecutar de todas formas". Si el aviso aparece al descomprimir, en las propiedades del `.zip` marca "Desbloquear" antes de extraerlo.
+
+**Linux (x86-64)**
+
+```sh
+tar -xzf open-productivity-<versión>-linux-x64.tar.gz
+cd open-productivity-<versión>-linux-x64
+./open-productivity
+```
+
+Está compilado en Ubuntu 22.04 y pide glibc 2.35 o más nueva (Ubuntu 22.04, Debian 12, Fedora 36 o posteriores). Al arrancar necesita libxcb, libxkbcommon y libxkbcommon-x11; después, según tu escritorio, carga libwayland-client y libwayland-egl (Wayland), libvulkan y libEGL (gráficos, con el controlador de tu tarjeta). Casi todo escritorio ya las trae. Si falta alguna de las tres primeras, el sistema avisa al ejecutarlo; las demás pueden fallar al abrir la ventana. En Ubuntu y Debian:
+
+```sh
+sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-egl1 libvulkan1 libegl1
+```
+
+**Dónde quedan los datos**
+
+| | Datos (bases de datos, copias) | Preferencias |
+| --- | --- | --- |
+| Linux | `~/.local/share/open-productivity` | `~/.config/open-productivity` |
+| Windows | `%LOCALAPPDATA%\open-productivity` | `%LOCALAPPDATA%\open-productivity` |
+
+Tu workspace es la carpeta que elegiste al crearlo; ahí no se guarda la base de datos activa de este equipo. Para borrar la aplicación basta con borrar la carpeta descomprimida; para borrar sus datos, las carpetas de la tabla.
 
 ## Requisitos
 
@@ -52,6 +86,13 @@ cargo test --locked
 ```
 
 El repositorio tiene un flujo de CI en GitHub Actions (`.github/workflows/ci.yml`) que ejecuta estas comprobaciones en Ubuntu y en Windows.
+
+Los ejecutables los arma `.github/workflows/release.yml` al crear una etiqueta `v*` (debe coincidir con la versión de `Cargo.toml`) o a mano desde la pestaña Actions, y dejan un borrador de publicación para revisar. `scripts/package.sh` arma un paquete a partir de un ejecutable ya compilado:
+
+```sh
+cargo build --locked --release -p open-productivity-app
+scripts/package.sh linux target/release/open-productivity dist
+```
 
 ## Workspace
 
