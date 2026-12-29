@@ -40,8 +40,8 @@ pub(crate) enum FieldText {
 pub(crate) struct ToastState {
     /// Around the notice, to know whether the focus is in it.
     pub(crate) group: FocusHandle,
-    undo: FocusHandle,
-    close: FocusHandle,
+    pub(crate) undo: FocusHandle,
+    pub(crate) close: FocusHandle,
     /// The buttons that close the notices of the top, one for each place.
     notice_close: [FocusHandle; NOTICE_PLACES],
     hover: bool,
@@ -68,12 +68,6 @@ impl ToastState {
             timer: None,
             said: None,
         }
-    }
-
-    /// Time left, for tests.
-    #[cfg(test)]
-    pub(crate) fn left(&self) -> Duration {
-        self.left
     }
 }
 
@@ -300,10 +294,12 @@ impl AppView {
     /// What a field of the window with the focus holds. Only those that are told apart:
     /// another field is taken to have text, which is the safe side.
     pub(crate) fn focused_field(&self, window: &Window, cx: &gpui_kit::App) -> FieldText {
-        let in_field = window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("Input"));
+        // The first frame has no tree of the one before to ask.
+        let in_field = self.drawn
+            && window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("Input"));
         if !in_field {
             return FieldText::None;
         }
@@ -328,30 +324,29 @@ impl AppView {
             || self.detail_calendar_open(cx)
     }
 
-    /// Ctrl+Z where no field has the focus.
+    /// Looks at the field with the focus, and does Ctrl+Z if it was asked for.
     pub(super) fn take_undo_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.want_undo) {
+        self.field_text = self.focused_field(window, cx);
+        if std::mem::take(&mut self.want_undo) && self.field_text != FieldText::Text {
             self.undo_last(false, window, cx);
         }
     }
 
-    /// Ctrl+Z asked of a field that has no history of its own (the library lets it go).
+    /// Ctrl+Z on its way to a field, before it gets there. With text, it goes on and is the
+    /// field's; in one with nothing, it is the window's and the field does not go back over
+    /// what it had written.
     pub(crate) fn undo_from_field(
         &mut self,
         _: &Undo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.focused_field(window, cx) {
-            FieldText::Text => {}
-            FieldText::Empty | FieldText::None => {
-                // It is ours: the field does not go back over what it had.
-                if self.can_undo_here(cx) {
-                    cx.stop_propagation();
-                    self.undo_last(false, window, cx);
-                }
-            }
+        if self.focused_field(window, cx) == FieldText::Text || !self.can_undo_here(cx) {
+            // An action that is handled stops where it is, unless it is let go.
+            cx.propagate();
+            return;
         }
+        self.undo_last(false, window, cx);
     }
 
     fn can_undo_here(&self, cx: &gpui_kit::App) -> bool {

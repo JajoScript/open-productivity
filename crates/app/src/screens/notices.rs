@@ -62,13 +62,48 @@ fn mark(notice: &Notice) -> Mark {
     }
 }
 
+/// The names of the parts of a notice: the first one of its place has the plain names and
+/// those after it are numbered.
+struct Ids {
+    undo: ElementId,
+    close: ElementId,
+    close_cell: ElementId,
+    text: ElementId,
+    icon: ElementId,
+    actions: ElementId,
+}
+
+impl Ids {
+    fn of(prefix: &'static str, index: usize) -> Self {
+        let name = |part: &'static str| -> ElementId {
+            let part: SharedString = format!("{prefix}-{part}").into();
+            if index == 0 {
+                part.into()
+            } else {
+                (part, index).into()
+            }
+        };
+        Self {
+            undo: name("undo"),
+            close: name("close"),
+            close_cell: name("close-cell"),
+            text: name("text"),
+            icon: name("icon"),
+            actions: name("actions"),
+        }
+    }
+}
+
 /// The height of the first line, with its content centered in it.
-fn first_line() -> Div {
+fn first_line(id: ElementId, content: impl IntoElement) -> impl IntoElement {
     div()
         .flex_none()
         .h(px(NOTICE_FIRST))
         .h_flex()
         .items_center()
+        .child(content)
+        .id(id)
+        .test_support()
 }
 
 /// The notice as it is painted. `buttons` is `None` for one that is leaving, which is only
@@ -78,7 +113,7 @@ fn notice_box(
     language: Language,
     p: Palette,
     buttons: Option<Buttons>,
-    ids: (&'static str, &'static str, &'static str),
+    ids: Ids,
 ) -> Div {
     let message: SharedString = notice.text(language).into();
     let tone = match notice.kind {
@@ -89,7 +124,14 @@ fn notice_box(
         Mark::Icon(name) => Icon::new(name).size(px(ICON)).into_any_element(),
         Mark::Glyph(glyph) => glyph.draw(tone).into_any_element(),
     };
-    let (undo_id, close_id, text_id) = ids;
+    let Ids {
+        undo: undo_id,
+        close: close_id,
+        close_cell,
+        text: text_id,
+        icon: icon_id,
+        actions: actions_id,
+    } = ids;
     let (undo, close) = match buttons {
         Some(Buttons {
             close,
@@ -129,7 +171,7 @@ fn notice_box(
         .border_color(tone)
         .text_color(tone)
         .text_size(px(TEXT))
-        .child(first_line().child(icon))
+        .child(first_line(icon_id, icon))
         .child(
             div()
                 .id(text_id)
@@ -141,19 +183,13 @@ fn notice_box(
                 .line_height(px(NOTICE_LINE))
                 .child(message),
         )
-        .children(undo.map(|undo| first_line().child(undo)))
-        .child(first_line().child(close))
+        .children(undo.map(|undo| first_line(actions_id, undo)))
+        .child(first_line(close_cell, close))
 }
 
 /// A notice that only says, with no buttons: where it is part of another box.
 pub fn painted(notice: &Notice, language: Language, p: Palette) -> Div {
-    notice_box(
-        notice,
-        language,
-        p,
-        None,
-        ("notice-undo", "notice-close", "notice-text"),
-    )
+    notice_box(notice, language, p, None, Ids::of("notice", 0))
 }
 
 /// A notice of the top. `index` is its place among those on screen; the first keeps the
@@ -170,17 +206,11 @@ pub fn notice(
     } else {
         ("notice", index).into()
     };
-    notice_box(
-        notice,
-        language,
-        p,
-        Some(buttons),
-        ("notice-undo", "notice-close", "notice-text"),
-    )
-    .id(id)
-    .test_support()
-    .role(Role::Alert)
-    .aria_label(SharedString::from(notice.text(language)))
+    notice_box(notice, language, p, Some(buttons), Ids::of("notice", index))
+        .id(id)
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(SharedString::from(notice.text(language)))
 }
 
 /// The notices of the top, one over the other: with their buttons when `buttons` gives them,
@@ -203,15 +233,9 @@ pub fn notices(
                     Some(buttons) => {
                         notice(n, language, p, index, buttons(index)).into_any_element()
                     }
-                    None => notice_box(
-                        n,
-                        language,
-                        p,
-                        None,
-                        ("notice-undo", "notice-close", "notice-text"),
-                    )
-                    .debug_selector(|| "notice-leaving".into())
-                    .into_any_element(),
+                    None => notice_box(n, language, p, None, Ids::of("notice", index))
+                        .debug_selector(|| "notice-leaving".into())
+                        .into_any_element(),
                 }
             })),
     )
@@ -228,16 +252,10 @@ pub fn toast(
 ) -> AnyElement {
     let live = buttons.is_some();
     let message = toast.notice.text(language);
-    let boxed = notice_box(
-        &toast.notice,
-        language,
-        p,
-        buttons,
-        ("toast-undo", "toast-close", "toast-text"),
-    )
-    .w_full()
-    .max_w(px(NOTICE_MAX_WIDTH));
-    let boxed = if live {
+    let boxed = notice_box(&toast.notice, language, p, buttons, Ids::of("toast", 0))
+        .w_full()
+        .max_w(px(NOTICE_MAX_WIDTH));
+    if live {
         boxed
             .id("toast")
             .test_support()
@@ -248,6 +266,5 @@ pub fn toast(
         boxed
             .debug_selector(|| "toast-leaving".into())
             .into_any_element()
-    };
-    boxed
+    }
 }

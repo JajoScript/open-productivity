@@ -44,6 +44,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-n", NewTask, None),
+        // Wherever the focus is, even nowhere. In a field with text the action goes on to the
+        // field's own Ctrl+Z.
         KeyBinding::new("ctrl-z", UndoLast, None),
     ]);
     cx.bind_keys(

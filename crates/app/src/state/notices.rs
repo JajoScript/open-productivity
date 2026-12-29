@@ -82,6 +82,12 @@ impl Session {
         self.notices.push(notice);
     }
 
+    /// A notice of the top with the cause given, for tests that need several.
+    #[cfg(test)]
+    pub fn show_for_test(&mut self, kind: NoticeKind, cause: Cause) {
+        self.show(Notice { kind, cause });
+    }
+
     /// Closes one notice of the top, and no other.
     pub fn dismiss_notice(&mut self, index: usize) {
         if index < self.notices.len() {

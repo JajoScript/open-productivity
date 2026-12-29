@@ -425,6 +425,7 @@ impl AppView {
             .into_iter()
             .find(|field| field.focus_handle(cx).is_focused(window))
             .map(|field| field.read(cx).value().is_empty())
+            .or_else(|| detail.steps.add_field_empty(window, cx))
     }
 
     /// The calendar of the date of the open task is showing.

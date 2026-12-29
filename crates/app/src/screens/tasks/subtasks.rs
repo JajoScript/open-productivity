@@ -187,6 +187,17 @@ fn step_id(part: &str, id: TaskId) -> gpui_kit::ElementId {
     gpui_kit::ElementId::Name(format!("step-{part}-{id}").into())
 }
 
+impl Steps {
+    /// Whether the field for a new step has the focus and, if so, nothing is written in it.
+    pub(crate) fn add_field_empty(&self, window: &Window, cx: &App) -> Option<bool> {
+        use gpui_kit::Focusable as _;
+        self.add
+            .focus_handle(cx)
+            .is_focused(window)
+            .then(|| self.add.read(cx).value().is_empty())
+    }
+}
+
 impl AppView {
     pub(crate) fn new_steps(
         &self,
@@ -417,7 +428,7 @@ impl AppView {
     }
 
     /// Deletes the step. The focus goes to the next one, or the one before, or the field.
-    fn delete_step(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn delete_step(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(steps) = self.open_task_of_detail().map(|task| &task.subtasks) else {
             return;
         };

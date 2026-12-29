@@ -13,7 +13,6 @@ use super::task_detail::{NARROW, WIDE, date, open, stored, task, write};
 use super::tasks::{add_all, click, has_focus, key, mark, on_tasks, row, switch_windows, titles};
 use super::*;
 use crate::screens::tasks::list::{box_id, row_id};
-use crate::state::Section;
 
 /// The window of the smallest size the application is made for.
 const SMALL: (f32, f32) = (720., 480.);

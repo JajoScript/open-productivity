@@ -14,8 +14,6 @@ mod screen_tests;
 #[cfg(test)]
 mod tests;
 pub(crate) mod toast;
-#[cfg(test)]
-mod toast_tests;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -111,8 +109,12 @@ pub struct AppView {
     said: Vec<Notice>,
     /// The notice at the bottom: its time, its buttons and what it was.
     pub(crate) toasts: toast::ToastState,
-    /// Ctrl+Z was pressed where no field has the focus.
+    /// Ctrl+Z was pressed and is not a field's.
     want_undo: bool,
+    /// What the field with the focus held when the window was last drawn.
+    field_text: toast::FieldText,
+    /// A frame was drawn: the keys of the one before can be asked about.
+    drawn: bool,
     /// The task whose detail is shown.
     pub(crate) detail: Option<task_detail::TaskDetail>,
     work: Work,
@@ -236,9 +238,15 @@ impl AppView {
         App::on_action(cx, {
             let view = view.clone();
             move |_: &UndoLast, cx| {
-                // Where no field has the focus: it is done on the next frame, which has
-                // the window.
                 view.update(cx, |this, cx| {
+                    // In a field with text it is the field's: the action goes on to it.
+                    if this.field_text == toast::FieldText::Text {
+                        // An action that is handled stops here, unless it is let go.
+                        cx.propagate();
+                        return;
+                    }
+                    // Done on the next frame, which has the window. The field, if there is
+                    // one, does not go back over what it had written.
                     this.want_undo = true;
                     cx.notify();
                 })
@@ -383,6 +391,8 @@ impl AppView {
             said: Vec::new(),
             toasts: toast::ToastState::new(cx),
             want_undo: false,
+            field_text: toast::FieldText::None,
+            drawn: false,
             detail: None,
             work,
             versions_scroll: ScrollHandle::default(),
