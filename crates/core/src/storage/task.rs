@@ -9,10 +9,10 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
 use crate::domain::dates::Date;
+use crate::domain::group::GroupId;
 use crate::domain::recurrence::Recurrence;
 use crate::domain::task::{Due, Raw, RawDue, RawRule, Task, TaskId};
 use crate::storage::database::{now_millis, uuid_column};
-use crate::storage::group::GroupId;
 use crate::storage::subtask;
 
 /// A new pending task at the end of `group`, with `title` and `group` as given: the caller

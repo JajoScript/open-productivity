@@ -1,75 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Groups of tasks, in two levels, and the queries behind them. The methods that run these
-//! are on `Database`, the only one that can reach the connection.
-
-use std::fmt;
+//! The queries behind groups of tasks. The methods that run these are on `Database`, the only
+//! one that can reach the connection.
 
 use rusqlite::{Connection, Row, Transaction, params};
 use uuid::Uuid;
 
+use crate::domain::group::{Group, GroupId, next_position};
 use crate::storage::database::{now_millis, uuid_column};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct GroupId(pub(crate) Uuid);
-
-impl fmt::Display for GroupId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
-    pub id: GroupId,
-    pub name: String,
-    /// `None` at the top level.
-    pub parent: Option<GroupId>,
-    /// Among the groups with the same parent.
-    pub position: i64,
-}
-
-#[derive(Debug)]
-pub enum GroupError {
-    EmptyName,
-    /// Another group with the same parent has that name, whatever its case.
-    DuplicateName,
-    /// There are only two levels, and a group cannot be its own parent.
-    TooDeep,
-    /// A group with subgroups cannot go under another.
-    HasSubgroups,
-    /// There is no such group, or it was deleted.
-    NotFound,
-    Sqlite(rusqlite::Error),
-}
-
-impl fmt::Display for GroupError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyName => write!(f, "the group has no name"),
-            Self::DuplicateName => write!(f, "there is already a group with that name"),
-            Self::TooDeep => write!(f, "a subgroup cannot have subgroups"),
-            Self::HasSubgroups => write!(f, "a group with subgroups cannot go under another"),
-            Self::NotFound => write!(f, "the group does not exist"),
-            Self::Sqlite(e) => write!(f, "database error: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for GroupError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Sqlite(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<rusqlite::Error> for GroupError {
-    fn from(e: rusqlite::Error) -> Self {
-        Self::Sqlite(e)
-    }
-}
 
 /// The groups that are not deleted, by parent (the top level first) and then position.
 pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Group>> {
@@ -91,24 +29,6 @@ fn from_row(r: &Row) -> rusqlite::Result<Group> {
     })
 }
 
-/// Refuses `name` if a group under `parent`, other than `except`, already has it.
-pub(crate) fn check_name(
-    groups: &[Group],
-    name: &str,
-    parent: Option<GroupId>,
-    except: Option<GroupId>,
-) -> Result<(), GroupError> {
-    let name = name.to_lowercase();
-    let taken = groups
-        .iter()
-        .any(|g| g.parent == parent && Some(g.id) != except && g.name.to_lowercase() == name);
-    if taken {
-        Err(GroupError::DuplicateName)
-    } else {
-        Ok(())
-    }
-}
-
 /// A new group after its siblings, with `name` and `parent` as given: the caller has
 /// already checked them.
 pub(crate) fn insert(
@@ -117,16 +37,11 @@ pub(crate) fn insert(
     name: &str,
     parent: Option<GroupId>,
 ) -> rusqlite::Result<Group> {
-    let last = groups
-        .iter()
-        .filter(|g| g.parent == parent)
-        .map(|g| g.position)
-        .max();
     let group = Group {
         id: GroupId(Uuid::now_v7()),
         name: name.to_string(),
         parent,
-        position: last.map_or(0, |p| p + 1),
+        position: next_position(groups, parent),
     };
     tx.execute(
         "INSERT INTO task_group (id, name, parent_id, position, created_at, updated_at)

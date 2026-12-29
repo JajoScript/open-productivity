@@ -14,12 +14,15 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use uuid::Uuid;
 
 use crate::domain::dates::Date;
+use crate::domain::group::{
+    Group, GroupError, GroupId, check_name, children, find_group, group_name,
+};
 use crate::domain::recurrence::{self, Recurrence};
 use crate::domain::subtask::Subtask;
 use crate::domain::task::{Due, Task, TaskChange, TaskError, TaskId, changed};
 use crate::domain::task_lists::day_of;
 use crate::storage::export::TasksExport;
-use crate::storage::group::{self, Group, GroupError, GroupId};
+use crate::storage::group;
 use crate::storage::subtask;
 use crate::storage::task;
 use crate::storage::undo::{self, Undo, Undone};
@@ -357,7 +360,7 @@ impl Database {
                     return Err(GroupError::TooDeep);
                 }
             }
-            group::check_name(&groups, name, parent, None)?;
+            check_name(&groups, name, parent, None)?;
             Ok((group::insert(tx, &groups, name, parent)?, true))
         })
     }
@@ -371,7 +374,7 @@ impl Database {
             if renamed.name == name {
                 return Ok((renamed, false));
             }
-            group::check_name(&groups, name, renamed.parent, Some(id))?;
+            check_name(&groups, name, renamed.parent, Some(id))?;
             group::write_name(tx, id, name)?;
             renamed.name = name.to_string();
             Ok((renamed, true))
@@ -400,7 +403,7 @@ impl Database {
                 }
             }
             if !same {
-                group::check_name(&groups, &moved.name, parent, Some(id))?;
+                check_name(&groups, &moved.name, parent, Some(id))?;
             }
             let mut siblings = children(&groups, parent);
             let before = siblings.iter().position(|g| *g == id);
@@ -850,30 +853,6 @@ fn is_untouched(next: &Task, done: &Task, now: &Zoned) -> bool {
             .iter()
             .zip(&done.subtasks)
             .all(|(a, b)| a.completed_at.is_none() && a.title == b.title)
-}
-
-/// The name trimmed; an empty one is refused.
-fn group_name(name: &str) -> Result<&str, GroupError> {
-    match name.trim() {
-        "" => Err(GroupError::EmptyName),
-        name => Ok(name),
-    }
-}
-
-fn find_group(groups: &[Group], id: GroupId) -> Result<&Group, GroupError> {
-    groups
-        .iter()
-        .find(|g| g.id == id)
-        .ok_or(GroupError::NotFound)
-}
-
-/// The groups right under `parent`, in order, as `group::list` gives them.
-fn children(groups: &[Group], parent: Option<GroupId>) -> Vec<GroupId> {
-    groups
-        .iter()
-        .filter(|g| g.parent == parent)
-        .map(|g| g.id)
-        .collect()
 }
 
 pub(super) fn workspace_dir(data_dir: &Path, ws: &Workspace) -> PathBuf {

@@ -7,9 +7,10 @@
 use jiff::ZonedDateTime as Zoned;
 use rusqlite::{Transaction, params};
 
+use crate::domain::group::GroupId;
 use crate::domain::task::{Raw, RawDue, RawRule, TaskId};
 use crate::storage::database::{now_millis, reopen};
-use crate::storage::group::{self, GroupId};
+use crate::storage::group;
 use crate::storage::subtask;
 use crate::storage::task;
 

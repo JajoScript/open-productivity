@@ -7,9 +7,9 @@ use std::fmt;
 use uuid::Uuid;
 
 use crate::domain::dates::{Date, Time};
+use crate::domain::group::GroupId;
 use crate::domain::recurrence::Recurrence;
 use crate::domain::subtask::Subtask;
-use crate::storage::group::GroupId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(pub(crate) Uuid);

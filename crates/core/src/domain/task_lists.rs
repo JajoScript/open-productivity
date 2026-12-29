@@ -10,8 +10,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::domain::dates::Date;
+use crate::domain::group::{Group, GroupId};
 use crate::domain::task::{Task, TaskId};
-use crate::storage::group::{Group, GroupId};
 
 pub struct TodayList<'a> {
     /// Pending, from the oldest date to the newest.

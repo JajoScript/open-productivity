@@ -3,6 +3,7 @@
 //! Business rules, with no SQL and no disk.
 
 pub mod dates;
+pub(crate) mod group;
 mod language;
 pub mod quick_add;
 pub mod recurrence;
