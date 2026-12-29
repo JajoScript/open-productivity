@@ -17,7 +17,7 @@ pub use domain::task::{Column, Due, Progress, Task, TaskChange, TaskError, TaskI
 pub use domain::undo::{Undo, Undone};
 pub use domain::week::Weekday;
 pub use domain::{
-    Language, board, dates, days, quadrant, quick_add, recurrence, search, task_lists,
+    Language, board, dates, days, empty_list, quadrant, quick_add, recurrence, search, task_lists,
 };
 pub use recurrence::{Every, Recurrence};
 pub use rusqlite::Connection;

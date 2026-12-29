@@ -8,5 +8,6 @@ pub(crate) mod controls;
 pub(crate) mod date_picker;
 pub(crate) mod matching;
 pub(crate) mod parts;
+pub(crate) mod scene_view;
 pub(crate) mod squares;
 pub(crate) mod widget;

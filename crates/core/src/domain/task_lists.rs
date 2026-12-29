@@ -74,7 +74,7 @@ pub fn scheduled(tasks: &[Task], _today: Date) -> Vec<(Date, Vec<&Task>)> {
 }
 
 /// The manual order. Positions repeat between groups, and then the older task goes first.
-fn manual(task: &Task) -> (i64, i64, TaskId) {
+pub(crate) fn manual(task: &Task) -> (i64, i64, TaskId) {
     (task.position, task.created_at, task.id)
 }
 

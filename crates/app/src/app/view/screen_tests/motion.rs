@@ -341,6 +341,7 @@ fn the_completed_close_without_focus_and_let_presses_through(cx: &mut TestAppCon
     let id = super::tasks::mark(&mut app, "Hecha");
     click(&mut app, id);
     moving(&mut app);
+    super::tasks::dismiss_notice(&mut app);
     click(&mut app, "tasks-completed-toggle");
     app.pass(DONE);
     assert!(app.present(done.clone()));

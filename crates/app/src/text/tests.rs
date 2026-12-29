@@ -2,6 +2,7 @@
 
 use super::repeat::ordinal;
 use super::*;
+use crate::design::scenes::Scene;
 use crate::state::cause::{Cause, ProblemKind};
 use crate::state::undo::Undoable;
 use open_productivity_core::dates::Date;
@@ -484,4 +485,41 @@ fn the_menu_and_the_options_of_repeating_say_whole_phrases() {
 
     assert_eq!(repeat_adjusted(es, 2, 29), "porque febrero no tiene 29");
     assert_eq!(repeat_adjusted(en, 4, 31), "because April has no 31st");
+}
+
+#[test]
+fn the_empty_lists_speak_in_both_languages_and_count() {
+    for l in Language::ALL {
+        for step in 0..3 {
+            let (name, long, short) = first_step(l, step);
+            assert!(!name.is_empty() && !long.is_empty() && !short.is_empty());
+            assert!(short.len() < long.len());
+        }
+        assert!(!first_task_title(l).is_empty() && !first_task_button(l).is_empty());
+        assert!(!next_up(l).is_empty() && !done_today_title(l).is_empty());
+        for scene in [Scene::How, Scene::Sunset, Scene::Summit, Scene::Nap] {
+            assert!(!scene_description(l, scene).is_empty());
+        }
+    }
+    assert_eq!(
+        done_today_body(Language::Es, 4, 1),
+        "Completaste 4 tareas, y una venía atrasada. Lo demás puede esperar."
+    );
+    assert_eq!(
+        done_today_body(Language::Es, 1, 0),
+        "Completaste 1 tarea. Lo demás puede esperar."
+    );
+    assert_eq!(
+        done_today_body(Language::En, 3, 2),
+        "You completed 3 tasks, and 2 were overdue. The rest can wait."
+    );
+    assert_eq!(
+        up_to_date_title(Language::Es, Some("Universidad")),
+        "Universidad está al día"
+    );
+    assert_eq!(
+        up_to_date_body(Language::Es, 3, true),
+        "Completaste sus 3 tareas de hoy. No queda ninguna pendiente."
+    );
+    assert_eq!(up_to_date_title(Language::En, None), "All caught up");
 }
