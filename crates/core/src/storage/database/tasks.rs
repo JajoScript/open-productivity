@@ -9,7 +9,7 @@ use crate::domain::dates::Date;
 use crate::domain::export::TasksExport;
 use crate::domain::group::GroupId;
 use crate::domain::recurrence::{self, Recurrence};
-use crate::domain::task::{Due, Task, TaskChange, TaskError, TaskId, changed};
+use crate::domain::task::{Column, Due, Progress, Task, TaskChange, TaskError, TaskId, changed};
 use crate::domain::task_lists::day_of;
 use crate::domain::undo::{Gone, Undo, Undone};
 use crate::storage::database::DatabaseError;
@@ -163,6 +163,59 @@ impl Database {
             let next_id = task::next_of(tx, id)?;
             let next_was_there = undo::next_is_there(tx, id)?;
             let removed = reopen(tx, &current, now)?;
+            let after = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            let undo = Undo::reopened(*id, &before, &after, next_id, next_was_there, removed);
+            Ok(((None, undo), true))
+        })
+    }
+
+    /// Puts a task in a column of the board, in one change. Into `Todo` or `Doing` it sets
+    /// the progress, and a completed task is reopened first, as `set_task_completed` does and
+    /// keeping its steps as they are. Into `Done` it completes, as `set_task_completed` does
+    /// (so one that repeats gets its next one, which is returned). Putting it where it
+    /// already is is not a change. Reopening from the checkbox leaves the progress the task
+    /// had when it was completed.
+    ///
+    /// Also how to take it back, if anything changed.
+    pub fn move_task_to(
+        &mut self,
+        id: &TaskId,
+        column: Column,
+        now: &Zoned,
+    ) -> Result<(Option<Task>, Option<Undo>), TaskError> {
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            let done = current.completed_at.is_some();
+            let wanted = match column {
+                Column::Done => None,
+                Column::Todo => Some(Progress::Todo),
+                Column::Doing => Some(Progress::Doing),
+            };
+            let Some(wanted) = wanted else {
+                if done {
+                    return Ok(((None, None), false));
+                }
+                let next = complete(tx, &current, now)?;
+                let at = now.timestamp().as_millisecond();
+                return Ok(((next, Some(Undo::completed(*id, at))), true));
+            };
+            let before = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            // An unknown saved value reads as `Todo`, and moving to `Todo` leaves it alone.
+            let same = current.progress == wanted;
+            if !done && same {
+                return Ok(((None, None), false));
+            }
+            if !done {
+                task::write_progress(tx, id, wanted.as_str())?;
+                let undo = Undo::progressed(*id, before.progress, wanted.as_str().into());
+                return Ok(((None, Some(undo)), true));
+            }
+            let next_id = task::next_of(tx, id)?;
+            let next_was_there = undo::next_is_there(tx, id)?;
+            let removed = reopen(tx, &current, now)?;
+            if !same {
+                task::write_progress(tx, id, wanted.as_str())?;
+            }
             let after = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
             let undo = Undo::reopened(*id, &before, &after, next_id, next_was_there, removed);
             Ok(((None, undo), true))

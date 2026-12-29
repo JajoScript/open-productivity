@@ -10,7 +10,8 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 
 pub(crate) const FORMAT: &str = "open-productivity-tasks";
-pub(crate) const VERSION: u32 = 1;
+/// 2: tasks have `progress`.
+pub(crate) const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TasksExport {
@@ -46,6 +47,8 @@ pub(crate) struct TaskEntry {
     pub(crate) due_time: Option<String>,
     pub(crate) urgent: bool,
     pub(crate) important: bool,
+    /// As saved: `todo` or `doing`; a completed task keeps the one it had.
+    pub(crate) progress: String,
     pub(crate) repeat: Option<RepeatEntry>,
     pub(crate) created_at: String,
     pub(crate) completed_at: Option<String>,

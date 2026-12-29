@@ -2,6 +2,7 @@
 
 //! Business rules, with no SQL and no disk.
 
+pub mod board;
 pub mod dates;
 pub(crate) mod export;
 pub(crate) mod group;

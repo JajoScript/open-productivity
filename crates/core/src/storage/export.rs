@@ -29,6 +29,7 @@ const EXPORTED: &[&str] = &[
     "position",
     "repeat_rule",
     "repeat_from",
+    "progress",
     "parent_id",
 ];
 
@@ -107,7 +108,7 @@ pub(crate) fn read(
     let containers = std::iter::once(None).chain(ordered.iter().map(|g| Some(g.id.as_str())));
     let mut stmt = tx.prepare(
         "SELECT id, title, note, due_date, due_time, urgent, important, repeat_rule,
-                repeat_from, created_at, completed_at, group_id
+                repeat_from, created_at, completed_at, group_id, progress
          FROM task WHERE parent_id IS NULL AND deleted_at IS NULL
          ORDER BY completed_at IS NOT NULL, position, created_at, id",
     )?;
@@ -125,6 +126,7 @@ pub(crate) fn read(
                     due_time: r.get(4)?,
                     urgent: r.get(5)?,
                     important: r.get(6)?,
+                    progress: r.get(12)?,
                     repeat: repeat(r.get(7)?, r.get(8)?),
                     created_at: moment(r.get(9)?, zone),
                     completed_at: r.get::<_, Option<i64>>(10)?.map(|ms| moment(ms, zone)),
@@ -272,7 +274,9 @@ mod tests {
                 'FREQ=SECONDLY;X=1', 'whenever'),
                ('t-done', 'Hecha', {c0}, 0, {c3}, NULL, '', NULL, NULL, 0, 0, NULL, 0, NULL, NULL, NULL),
                ('t-gone', 'Borrada', {c0}, 0, NULL, {del}, '', NULL, NULL, 0, 0, NULL, 2, NULL, NULL, NULL),
-               ('t-lost', 'Sin grupo', {c3}, 0, NULL, NULL, '', NULL, NULL, 0, 0, 'g-old', 3, NULL, NULL, NULL);",
+               ('t-lost', 'Sin grupo', {c3}, 0, NULL, NULL, '', NULL, NULL, 0, 0, 'g-old', 3, NULL, NULL, NULL);
+             UPDATE task SET progress = 'doing' WHERE id IN ('t-loose', 't-done');
+             UPDATE task SET progress = 'later' WHERE id = 't-odd';",
             del = NOON,
             c0 = NOON,
             c1 = NOON + MIN,
@@ -283,7 +287,7 @@ mod tests {
 
     const FULL_CASE: &str = r#"{
   "format": "open-productivity-tasks",
-  "version": 1,
+  "version": 2,
   "exported_at": "2026-12-29T09:15:00-03:00",
   "workspace": {
     "id": "00000000-0000-0000-0000-000000000000",
@@ -317,6 +321,7 @@ mod tests {
       "due_time": null,
       "urgent": false,
       "important": true,
+      "progress": "doing",
       "repeat": null,
       "created_at": "2026-12-29T09:01:00-03:00",
       "completed_at": null,
@@ -332,6 +337,7 @@ mod tests {
       "due_time": null,
       "urgent": false,
       "important": false,
+      "progress": "later",
       "repeat": {
         "rule": "FREQ=SECONDLY;X=1",
         "from": "whenever"
@@ -350,6 +356,7 @@ mod tests {
       "due_time": null,
       "urgent": false,
       "important": false,
+      "progress": "todo",
       "repeat": null,
       "created_at": "2026-12-29T09:03:00-03:00",
       "completed_at": null,
@@ -365,6 +372,7 @@ mod tests {
       "due_time": null,
       "urgent": false,
       "important": false,
+      "progress": "doing",
       "repeat": null,
       "created_at": "2026-12-29T09:00:00-03:00",
       "completed_at": "2026-12-29T09:03:00-03:00",
@@ -380,6 +388,7 @@ mod tests {
       "due_time": null,
       "urgent": false,
       "important": false,
+      "progress": "todo",
       "repeat": null,
       "created_at": "2026-12-29T09:02:00-03:00",
       "completed_at": null,
@@ -395,6 +404,7 @@ mod tests {
       "due_time": "18:00",
       "urgent": true,
       "important": false,
+      "progress": "todo",
       "repeat": {
         "rule": "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO",
         "from": "due"
@@ -422,6 +432,7 @@ mod tests {
       "due_time": null,
       "urgent": false,
       "important": false,
+      "progress": "todo",
       "repeat": null,
       "created_at": "2026-12-29T09:01:00-03:00",
       "completed_at": "2026-12-29T09:03:00-03:00",

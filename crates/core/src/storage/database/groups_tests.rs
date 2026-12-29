@@ -422,7 +422,7 @@ fn write_schema_4(file: &Path, ws: &Workspace, author: &Device) {
 }
 
 fn assert_migrated(db: &Database) {
-    assert_eq!(user_version(&db.conn).unwrap(), 7);
+    assert_eq!(user_version(&db.conn).unwrap(), 8);
     assert!(db.groups().unwrap().is_empty());
     let mut tasks = db.tasks().unwrap();
     assert!(tasks.iter().all(|t| t.group.is_none()));

@@ -207,7 +207,11 @@ pub(crate) fn run(
             let Some(raw) = task::raw(tx, &r.id)? else {
                 return Ok(None);
             };
-            if raw.completed_at.is_some() || raw.due != r.due || raw.rule != r.rule.1 {
+            if raw.completed_at.is_some()
+                || raw.due != r.due
+                || raw.rule != r.rule.1
+                || (r.progress.0 != r.progress.1 && raw.progress != r.progress.1)
+            {
                 return Ok(None);
             }
             let mut done = vec![r.id];
@@ -221,9 +225,22 @@ pub(crate) fn run(
             if r.rule.0 != r.rule.1 {
                 task::write_raw_rule(tx, &r.id, &r.rule.0)?;
             }
+            if r.progress.0 != r.progress.1 {
+                task::write_progress(tx, &r.id, &r.progress.0)?;
+            }
             task::write_next(tx, &r.id, r.next_id.as_ref())?;
             clear_dangling_next(tx, &r.id, r.next_was_there)?;
             Ok(Some(done))
+        }
+        Action::Progress { id, before, after } => {
+            let Some(raw) = task::raw(tx, id)? else {
+                return Ok(None);
+            };
+            if raw.completed_at.is_some() || raw.progress != *after {
+                return Ok(None);
+            }
+            task::write_progress(tx, id, before)?;
+            Ok(Some(vec![*id]))
         }
         Action::Deleted(gone) => Ok(restore(tx, gone)?.then(|| vec![gone.id])),
         Action::Rescheduled(moves) => {
