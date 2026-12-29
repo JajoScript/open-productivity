@@ -224,6 +224,8 @@ fn a_menu_takes_the_place_of_the_segments_where_they_do_not_fit(cx: &mut TestApp
     assert!(!app.present("view-menu"));
     assert!(has_focus(&mut app, "view-button"));
     key(&mut app, "enter");
+    // Kanban is between the two.
+    key(&mut app, "up");
     key(&mut app, "up");
     key(&mut app, "enter");
     assert_eq!(view_of(&mut app, TaskList::All), TaskView::List);

@@ -38,7 +38,7 @@ fn dated(app: &mut Started, title: &str, on: &str) {
 }
 
 /// Scrolls the detail until the control is in view, as a person would.
-fn reach(app: &mut Started, id: impl Into<ElementId> + Clone) {
+pub(super) fn reach(app: &mut Started, id: impl Into<ElementId> + Clone) {
     app.cx.update(|window, cx| {
         let delta = |by: f32| ScrollDelta::Pixels(point(px(0.), px(by)));
         window.scroll("detail-scroll", delta(100_000.), cx);
@@ -489,7 +489,7 @@ fn the_date_goes_with_the_rule_and_its_options_fold_with_the_focus_on_the_field(
     write(&mut app, "date-input", "2026-12-28");
     key(&mut app, "enter");
     choose(&mut app, "repeat-custom");
-    click(&mut app, "repeat-from-done");
+    tap(&mut app, "repeat-from-done");
     assert!(has_focus(&mut app, "repeat-from-done"));
     let id = task(&mut app, "Uno").id;
     app.view.update(app.cx, |v, cx| {
