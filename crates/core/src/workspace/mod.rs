@@ -3,6 +3,7 @@
 //! The workspace folder, this computer, and the preferences saved beside the data.
 
 mod device;
+mod export;
 mod folder;
 mod preferences;
 

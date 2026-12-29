@@ -14,6 +14,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use uuid::Uuid;
 
 use crate::domain::dates::Date;
+use crate::domain::export::TasksExport;
 use crate::domain::group::{
     Group, GroupError, GroupId, check_name, children, find_group, group_name,
 };
@@ -22,7 +23,6 @@ use crate::domain::subtask::Subtask;
 use crate::domain::task::{Due, Task, TaskChange, TaskError, TaskId, changed};
 use crate::domain::task_lists::day_of;
 use crate::domain::undo::{Gone, Undo, Undone};
-use crate::storage::export::TasksExport;
 use crate::storage::group;
 use crate::storage::subtask;
 use crate::storage::task;

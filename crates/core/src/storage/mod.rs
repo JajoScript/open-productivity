@@ -3,7 +3,7 @@
 //! SQLite: the database, the queries behind each rule, and the copies between computers.
 
 pub(crate) mod database;
-pub(crate) mod export;
+mod export;
 pub(crate) mod group;
 pub(crate) mod subtask;
 mod sync;

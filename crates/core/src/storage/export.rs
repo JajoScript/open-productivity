@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Every task and group of a workspace as a JSON file. The types here are the file's own, not
-//! `Task`'s, so that changing one does not silently change the other. Values are read as they
-//! are saved (dates, times and the repetition rule as text), so nothing is lost by
-//! interpreting it.
+//! Reading every task and group of a workspace for the tasks file (see `domain::export`).
 
 use std::collections::HashMap;
-use std::io;
-use std::path::Path;
 
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime as Zoned};
+use jiff::ZonedDateTime as Zoned;
 use rusqlite::Connection;
-use serde::Serialize;
 
-use crate::fsutil::write_atomic;
+use crate::domain::export::{
+    FORMAT, GroupEntry, StepEntry, TaskEntry, TasksExport, VERSION, WorkspaceEntry, moment, repeat,
+};
 use crate::workspace::Workspace;
-
-const FORMAT: &str = "open-productivity-tasks";
-const VERSION: u32 = 1;
 
 /// Columns of `task` that are in the file, for steps too. A migration that adds one must put
 /// it here or in `LEFT_OUT`; a test fails otherwise.
@@ -44,73 +36,6 @@ const EXPORTED: &[&str] = &[
 /// exported), and `next_id`, a link to the task a repeating one created.
 #[cfg(test)]
 const LEFT_OUT: &[&str] = &["updated_at", "deleted_at", "next_id"];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TasksExport {
-    format: &'static str,
-    version: u32,
-    exported_at: String,
-    workspace: WorkspaceEntry,
-    groups: Vec<GroupEntry>,
-    tasks: Vec<TaskEntry>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct WorkspaceEntry {
-    id: String,
-    name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct GroupEntry {
-    id: String,
-    name: String,
-    parent_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct TaskEntry {
-    id: String,
-    title: String,
-    note: String,
-    group_id: Option<String>,
-    group: Option<String>,
-    due_date: Option<String>,
-    due_time: Option<String>,
-    urgent: bool,
-    important: bool,
-    repeat: Option<RepeatEntry>,
-    created_at: String,
-    completed_at: Option<String>,
-    steps: Vec<StepEntry>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct RepeatEntry {
-    rule: String,
-    from: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct StepEntry {
-    title: String,
-    completed_at: Option<String>,
-}
-
-impl TasksExport {
-    /// How many tasks the file has; steps are not counted.
-    pub fn count(&self) -> usize {
-        self.tasks.len()
-    }
-
-    /// Writes the whole file or nothing: an earlier file at `path` is replaced only once the
-    /// new one is complete, and no temporary file is left behind on failure.
-    pub fn write(&self, path: &Path) -> io::Result<()> {
-        let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
-        text.push('\n');
-        write_atomic(path, text.as_bytes())
-    }
-}
 
 struct GroupRow {
     id: String,
@@ -245,19 +170,6 @@ pub(crate) fn read(
         groups,
         tasks,
     })
-}
-
-/// The rule as saved, even one that cannot be read.
-fn repeat(rule: Option<String>, from: Option<String>) -> Option<RepeatEntry> {
-    rule.map(|rule| RepeatEntry { rule, from })
-}
-
-/// RFC 3339 in the computer's zone, to the second.
-fn moment(millis: i64, zone: &TimeZone) -> String {
-    let at = Timestamp::from_millisecond(millis)
-        .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(zone.clone());
-    at.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
 #[cfg(test)]
