@@ -7,3 +7,8 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/JajoScript/open-productivity"
+
+[profile.release]
+# Symbols stay out of the executable (about 27% smaller). Panic messages and locations
+# are plain strings in the binary, so they are not lost.
+strip = "symbols"
