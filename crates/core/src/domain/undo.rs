@@ -121,7 +121,7 @@ impl Undo {
 
     /// `None` if the marks did not change.
     pub(crate) fn marked(id: TaskId, before: (bool, bool), after: (bool, bool)) -> Option<Undo> {
-        (before != after).then(|| Undo(Action::Marked(Marked { id, before, after })))
+        (before != after).then_some(Undo(Action::Marked(Marked { id, before, after })))
     }
 
     /// `None` if nothing moved.
