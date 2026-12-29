@@ -12,7 +12,7 @@ use open_productivity_core::Language;
 
 use crate::app::panel::show;
 use crate::app::view::AppView;
-use crate::components::controls::{Action, Kind};
+use crate::components::controls::button::{Action, Kind};
 use crate::components::parts::{breakable, grid_cell, headline, label_text, scrolling};
 use crate::design::cells::day_axis_x;
 use crate::design::fonts;

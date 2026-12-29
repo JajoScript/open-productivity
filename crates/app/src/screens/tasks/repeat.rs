@@ -24,7 +24,9 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::recurrence::{self, MAX_INTERVAL};
 use open_productivity_core::{Every, Recurrence, Weekday};
 
-use crate::components::controls::{Glyph, MenuItem, Segment, segmented};
+use crate::components::controls::glyph::Glyph;
+use crate::components::controls::menu::MenuItem;
+use crate::components::controls::segmented::{Segment, segmented};
 use crate::components::date_picker::{DateSettings, field_box};
 use crate::components::parts::label_text;
 use crate::design::scale::*;

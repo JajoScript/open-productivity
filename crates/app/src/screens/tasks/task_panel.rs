@@ -26,9 +26,11 @@ use gpui_kit::{
 use open_productivity_core::{Group, GroupError, GroupId};
 
 use crate::app::view::AppView;
-use crate::components::controls::{
-    Chip, ChipLook, IconButton, MenuItem, NavItem, OnPress, framed_field_focus,
-};
+use crate::components::controls::chip::{Chip, ChipLook};
+use crate::components::controls::icon_button::IconButton;
+use crate::components::controls::menu::MenuItem;
+use crate::components::controls::nav::NavItem;
+use crate::components::controls::{OnPress, framed_field_focus};
 use crate::components::parts::{follow, label_text};
 use crate::design::fonts;
 use crate::design::scale::*;

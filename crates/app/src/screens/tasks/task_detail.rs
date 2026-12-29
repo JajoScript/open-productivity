@@ -24,7 +24,11 @@ use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Due, Language, Recurrence, Task, TaskChange, TaskId};
 
 use crate::app::view::AppView;
-use crate::components::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
+use crate::components::controls::checkbox::CheckBox;
+use crate::components::controls::chip::{Chip, ChipLook};
+use crate::components::controls::glyph::Glyph;
+use crate::components::controls::icon_button::IconButton;
+use crate::components::controls::toggle::Toggle;
 use crate::components::date_picker::{DateField, DateSettings, TimeField};
 use crate::components::parts::label_text;
 use crate::design::scale::*;

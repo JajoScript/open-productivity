@@ -23,10 +23,10 @@ use gpui_kit::{
 use open_productivity_core::quick_add::{QuickTask, group_tag, matching_groups, parse};
 
 use crate::app::view::AppView;
+use crate::components::controls::button::{Action, Kind};
 use crate::components::controls::framed_field_focus;
-use crate::components::controls::{
-    Action, IconButton, Kind, Line, focus_line, focus_visible, wire_press,
-};
+use crate::components::controls::icon_button::IconButton;
+use crate::components::controls::{Line, focus_line, focus_visible, wire_press};
 use crate::components::parts::{breakable_name, label_text};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};

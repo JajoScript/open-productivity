@@ -26,7 +26,9 @@ use jiff::ToSpan as _;
 use open_productivity_core::dates::{Date, Time, parse_date, parse_time};
 use open_productivity_core::{Language, Weekday};
 
-use crate::components::controls::{Chip, DayCell, IconButton};
+use crate::components::controls::chip::Chip;
+use crate::components::controls::day_cell::DayCell;
+use crate::components::controls::icon_button::IconButton;
 use crate::components::parts::title;
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};

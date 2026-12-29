@@ -12,7 +12,8 @@ use gpui_kit::{
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
 use crate::app::view::AppView;
-use crate::components::controls::{OnPress, Segment, segmented};
+use crate::components::controls::OnPress;
+use crate::components::controls::segmented::{Segment, segmented};
 use crate::components::parts::{display_title, grid_cell, scrolling, title};
 use crate::design::fonts;
 use crate::design::scale::*;

@@ -24,7 +24,9 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::{Group, GroupId, Language, Task, TaskId, task_lists};
 
 use crate::app::view::AppView;
-use crate::components::controls::{Chip, ChipLook, Disclosure, framed_field_focus};
+use crate::components::controls::chip::{Chip, ChipLook};
+use crate::components::controls::disclosure::Disclosure;
+use crate::components::controls::framed_field_focus;
 use crate::components::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};

@@ -11,7 +11,7 @@ use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Language, ThemePreference, Weekday};
 
 use super::*;
-use crate::components::controls::IconButton;
+use crate::components::controls::icon_button::IconButton;
 use crate::components::date_picker::{DateField, DateSettings, TimeField};
 
 /// A Saturday.

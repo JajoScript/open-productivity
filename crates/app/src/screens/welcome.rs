@@ -16,7 +16,9 @@ use open_productivity_core::Language;
 
 use crate::app::panel::show;
 use crate::app::view::AppView;
-use crate::components::controls::{Action, IconButton, Kind, RecentRow};
+use crate::components::controls::button::{Action, Kind};
+use crate::components::controls::icon_button::IconButton;
+use crate::components::controls::recent_row::RecentRow;
 use crate::components::parts::{breakable_name, follow, grid_cell, label_text, split_path, title};
 use crate::design::lettering::{self, Lettering};
 use crate::design::scale::*;

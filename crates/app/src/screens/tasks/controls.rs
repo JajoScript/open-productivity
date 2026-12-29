@@ -16,9 +16,9 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
-use crate::components::controls::{
-    Glyph, Line, OnPress, chevron, focus_line, focus_visible, wire_press,
-};
+use crate::components::controls::disclosure::chevron;
+use crate::components::controls::glyph::Glyph;
+use crate::components::controls::{Line, OnPress, focus_line, focus_visible, wire_press};
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::ticks::{Ticker, check_square};

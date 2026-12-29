@@ -26,7 +26,10 @@ use gpui_kit::{
 use open_productivity_core::{Subtask, Task, TaskId};
 
 use crate::app::view::AppView;
-use crate::components::controls::{CheckBox, Glyph, IconButton, Line, focus_line, focus_visible};
+use crate::components::controls::checkbox::CheckBox;
+use crate::components::controls::glyph::Glyph;
+use crate::components::controls::icon_button::IconButton;
+use crate::components::controls::{Line, focus_line, focus_visible};
 use crate::components::parts::{breakable_name, label_text};
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};

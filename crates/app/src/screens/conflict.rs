@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use crate::app::view::AppView;
-use crate::components::controls::{Action, Kind};
+use crate::components::controls::button::{Action, Kind};
 use crate::components::parts::{breakable_name, display, follow, grid_cell};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
