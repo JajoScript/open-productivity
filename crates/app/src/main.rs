@@ -12,6 +12,8 @@ mod design;
 mod screens;
 mod state;
 #[cfg(test)]
+mod structure;
+#[cfg(test)]
 mod testing;
 mod text;
 
