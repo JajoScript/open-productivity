@@ -90,7 +90,12 @@ fn input(
 }
 
 /// The box around the text of a field, with a thicker edge while it has the focus.
-fn field_box(id: &'static str, focused: bool, enabled: bool, p: Palette) -> Stateful<Div> {
+pub(super) fn field_box(
+    id: &'static str,
+    focused: bool,
+    enabled: bool,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .h_flex()
@@ -111,7 +116,12 @@ fn field_box(id: &'static str, focused: bool, enabled: bool, p: Palette) -> Stat
 }
 
 /// The line under a field: what it understood, or that it did not.
-fn under_field(id: &'static str, said: String, understood: bool, p: Palette) -> Stateful<Div> {
+pub(super) fn under_field(
+    id: &'static str,
+    said: String,
+    understood: bool,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Label)

@@ -667,7 +667,10 @@ fn the_focus_line_is_outside_the_border_of_the_control(cx: &mut TestAppContext) 
     tab_to(&mut app, "date-calendar");
     app.frame();
     assert!(line_is_around(&mut app, "date-calendar"));
-    // Without a date there is no time to write, and Tab does not stop there.
+    // Without a date there is no time to write, and Tab does not stop there: it goes to the
+    // field that says how the task repeats, and then on.
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, "repeat-field"));
     key(&mut app, "tab");
     assert!(has_focus(&mut app, "detail-urgent"));
 }

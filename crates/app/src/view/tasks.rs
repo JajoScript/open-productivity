@@ -451,7 +451,8 @@ impl AppView {
             return;
         };
         let completed = task.completed_at.is_some();
-        self.session.set_task_completed(&id, !completed);
+        let now = (self.time)().zoned();
+        self.session.set_task_completed(&id, !completed, &now);
         self.changed(cx);
         cx.notify();
     }
@@ -798,6 +799,7 @@ impl AppView {
         let marks = self.marks.clone();
         let dragged = self.dragged();
         let mut place = 0;
+        let first_weekday = self.session.first_weekday();
         // What a screen reader says of a row and what is drawn under its title.
         let describe = |part: Part, task: &Task| {
             let completed = task.completed_at.is_some();
@@ -828,20 +830,27 @@ impl AppView {
                 let done = task.subtasks.iter().filter(|s| s.completed_at.is_some());
                 (done.count(), task.subtasks.len())
             });
+            // A completed one keeps its rule, but only the pending one is going to come back.
+            let summary = task
+                .recurrence
+                .as_ref()
+                .filter(|_| !completed)
+                .map(|rule| text::repeat_summary(l, rule, first_weekday));
             let name = text::task_row_name(
                 l,
                 &task.title,
                 place_name.map(String::as_str),
                 due.as_ref().map(|(said, past)| (said.as_str(), *past)),
                 steps,
-                task.urgent,
-                task.important,
+                (task.urgent, task.important),
+                summary.as_deref(),
             );
             let detail = RowDetail {
                 place: place_name.map(|name| name.clone().into()),
                 due: due.map(|(said, past)| (said.into(), past)),
                 steps: steps
                     .map(|(done, count)| (done * 1000 + count, format!("{done}/{count}").into())),
+                repeats: summary.map(Into::into),
                 urgent: task.urgent.then(|| text::urgent(l).into()),
                 important: task.important.then(|| text::important(l).into()),
             };

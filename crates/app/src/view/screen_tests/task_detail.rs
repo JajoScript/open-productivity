@@ -17,15 +17,15 @@ use crate::testing::{machine, open_on};
 use crate::view::scale::TEXT_DETAIL_TITLE;
 
 /// Past the width where the detail sits beside the list.
-const WIDE: (f32, f32) = (1200., 900.);
-const NARROW: (f32, f32) = (720., 900.);
+pub(super) const WIDE: (f32, f32) = (1200., 900.);
+pub(super) const NARROW: (f32, f32) = (720., 900.);
 
-fn open(app: &mut Started, title: &str) {
+pub(super) fn open(app: &mut Started, title: &str) {
     let id = row(app, title);
     click(app, id);
 }
 
-fn task(app: &mut Started, title: &str) -> Task {
+pub(super) fn task(app: &mut Started, title: &str) -> Task {
     app.view.read_with(app.cx, |v, _| {
         v.session
             .tasks()
@@ -37,7 +37,7 @@ fn task(app: &mut Started, title: &str) -> Task {
 }
 
 /// What a new session reads from disk.
-fn stored(tmp: &tempfile::TempDir, title: &str) -> Task {
+pub(super) fn stored(tmp: &tempfile::TempDir, title: &str) -> Task {
     let mut session = Session::start(dirs(tmp), Some("es".into()));
     session.go_to(Section::Tasks(TaskList::Inbox));
     session
@@ -49,7 +49,7 @@ fn stored(tmp: &tempfile::TempDir, title: &str) -> Task {
 }
 
 /// Replaces what a field has with `text`, without leaving it.
-fn write(app: &mut Started, field: &'static str, text: &str) {
+pub(super) fn write(app: &mut Started, field: &'static str, text: &str) {
     click(app, field);
     key(app, "ctrl-a");
     key(app, "backspace");
@@ -66,7 +66,7 @@ fn leave(app: &mut Started) {
     click(app, "detail-completed");
 }
 
-fn date(month: i8, day: i8) -> Date {
+pub(super) fn date(month: i8, day: i8) -> Date {
     Date::constant(2026, month, day)
 }
 
@@ -308,7 +308,7 @@ fn the_marks_are_toggles_and_icons_in_the_row_and_the_box_completes(cx: &mut Tes
             let said = app.label(uno);
             assert_eq!(
                 said,
-                text::task_row_name(language, "Uno", None, None, None, true, true)
+                text::task_row_name(language, "Uno", None, None, None, (true, true), None)
             );
             click(&mut app, "detail-urgent");
             assert!(!app.present("row-urgent"));

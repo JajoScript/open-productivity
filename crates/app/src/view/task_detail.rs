@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 
 use open_productivity_core::dates::{Date, Time};
-use open_productivity_core::{Due, Language, Task, TaskChange, TaskId};
+use open_productivity_core::{Due, Language, Recurrence, Task, TaskChange, TaskId};
 
 use super::AppView;
 use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, PlaceField, Toggle};
@@ -29,6 +29,7 @@ use super::date_picker::{DateField, DateSettings, TimeField};
 use super::drag::Mark;
 use super::move_picker;
 use super::parts::label_text;
+use super::repeat::{Props as RepeatProps, RepeatField};
 use super::scale::*;
 use super::subtasks::Steps;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
@@ -47,6 +48,7 @@ pub(super) struct TaskDetail {
     note: Entity<TextareaState>,
     date: Entity<DateField>,
     time: Entity<TimeField>,
+    repeat: Entity<RepeatField>,
     /// What the date field was last given; it changes at midnight.
     settings: DateSettings,
     /// On the panel itself, where the focus goes when it opens.
@@ -82,6 +84,15 @@ impl AppView {
             today: self.today(),
             first_weekday: self.session.first_weekday(),
             language: self.session.language(),
+        }
+    }
+
+    fn repeat_props(&self, task: &Task) -> RepeatProps {
+        RepeatProps {
+            settings: self.date_settings(),
+            rule: task.recurrence.clone(),
+            due: task.due.map(|due| due.date),
+            completed: task.completed_at.is_some(),
         }
     }
 
@@ -154,6 +165,16 @@ impl AppView {
                 cx,
             )
         });
+        let app = cx.weak_entity();
+        let props = self.repeat_props(task);
+        let scroll = ScrollHandle::default();
+        let repeat = cx.new(|cx| {
+            let on_change = move |rule, window: &mut Window, cx: &mut App| {
+                app.update(cx, |this, cx| this.save_repeat(id, rule, window, cx))
+                    .ok();
+            };
+            RepeatField::new(props, scroll.clone(), on_change, window, cx)
+        });
         TaskDetail {
             id,
             list: self.list(),
@@ -161,9 +182,10 @@ impl AppView {
             note,
             date,
             time,
+            repeat,
             settings,
             focus: cx.focus_handle(),
-            scroll: ScrollHandle::default(),
+            scroll,
             confirming: false,
             delete: cx.focus_handle().tab_stop(true),
             cancel: cx.focus_handle().tab_stop(true),
@@ -191,7 +213,13 @@ impl AppView {
                 window.blur(cx);
             }
         } else if self.task(id).is_none() {
+            // Gone with its series: the next one, taken out when the one before was reopened.
+            let inside = detail.focus.contains_focused(window, cx);
             self.detail = None;
+            if inside {
+                let live = self.shown_rows().first().map(|(_, id)| *id);
+                self.focus_row(live, window, cx);
+            }
         } else if self
             .detail
             .as_ref()
@@ -206,6 +234,14 @@ impl AppView {
                     .update(cx, |date, cx| date.set(settings, value, window, cx));
             }
         }
+        if let Some(detail) = &self.detail
+            && let Some(task) = self.task(detail.id)
+        {
+            let props = self.repeat_props(task);
+            detail
+                .repeat
+                .update(cx, |field, cx| field.set(props, window, cx));
+        }
         self.sync_steps(window, cx);
     }
 
@@ -214,6 +250,8 @@ impl AppView {
     pub(super) fn flush_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let (id, date, time) = (detail.id, detail.date.clone(), detail.time.clone());
+        let repeat = detail.repeat.clone();
+        repeat.update(cx, |repeat, cx| repeat.commit(window, cx));
         self.save_title(id, window, cx);
         self.save_note(id, window, cx);
         date.update(cx, |date, cx| date.commit(window, cx));
@@ -233,6 +271,25 @@ impl AppView {
         }
         self.session.update_task(&id, change);
         self.changed(cx);
+        cx.notify();
+    }
+
+    /// The rule of the task, or none. A task without a date gets the first one of the series,
+    /// which the date field shows.
+    fn save_repeat(
+        &mut self,
+        id: TaskId,
+        rule: Option<Recurrence>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.task(id).is_none() {
+            return;
+        }
+        let today = self.today();
+        self.session.set_task_recurrence(&id, rule, today);
+        self.changed(cx);
+        self.show_due(id, window, cx);
         cx.notify();
     }
 
@@ -524,6 +581,11 @@ impl AppView {
                 p,
                 detail.time.clone().into_any_element(),
             ))
+            .child(labelled(
+                text::repeat_label(l),
+                p,
+                detail.repeat.clone().into_any_element(),
+            ))
             .child(marks)
             .child(labelled(
                 text::note_label(l),
@@ -551,7 +613,9 @@ impl AppView {
             ));
 
         let footer = if detail.confirming {
-            self.delete_question(detail, task.subtasks.len(), l, p, cx)
+            // A completed one keeps its rule; deleting it leaves the next one as it is.
+            let stops = task.recurrence.is_some() && task.completed_at.is_none();
+            self.delete_question(detail, task.subtasks.len(), stops, l, p, cx)
                 .into_any_element()
         } else {
             let app = app.clone();
@@ -606,6 +670,7 @@ impl AppView {
                         .child(
                             div()
                                 .id("detail-scroll")
+                                .test_support()
                                 .size_full()
                                 .overflow_y_scroll()
                                 .track_scroll(&scroll)
@@ -646,9 +711,12 @@ impl AppView {
             });
         let app = cx.weak_entity();
         let field = PlaceField {
+            id: "detail-group",
+            disabled: false,
             said: format!("{}: {name}", text::group_label(l)).into(),
             name: name.into(),
-            icon: Icon::default().data(icon),
+            icon: Some(Icon::default().data(icon)),
+            glyph: None,
             open,
             focus: self.picker.field.clone(),
             on_press: Rc::new(move |window, cx| {
@@ -685,6 +753,7 @@ impl AppView {
         &self,
         detail: &TaskDetail,
         steps: usize,
+        stops: bool,
         l: Language,
         p: Palette,
         cx: &mut Context<Self>,
@@ -695,7 +764,15 @@ impl AppView {
             .id("detail-confirm")
             .test_support()
             .role(Role::AlertDialog)
-            .aria_label(text::delete_question(l, steps))
+            .aria_label(if stops {
+                format!(
+                    "{} {}",
+                    text::delete_question(l, steps),
+                    text::repeat_stops(l)
+                )
+            } else {
+                text::delete_question(l, steps)
+            })
             .flex_none()
             .h_flex()
             .flex_wrap()
@@ -709,9 +786,19 @@ impl AppView {
             .border_color(color(p.ink))
             .child(
                 div()
+                    .v_flex()
                     .text_size(px(TEXT))
-                    .font_bold()
-                    .child(text::delete_question(l, steps)),
+                    .child(div().font_bold().child(text::delete_question(l, steps)))
+                    .when(stops, |this| {
+                        this.child(
+                            div()
+                                .id("detail-stops")
+                                .test_support()
+                                .role(Role::Label)
+                                .aria_label(text::repeat_stops(l))
+                                .child(text::repeat_stops(l)),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -801,5 +888,11 @@ impl AppView {
     pub(super) fn detail_title(&self, cx: &App) -> Option<String> {
         let detail = self.detail.as_ref()?;
         Some(detail.title.read(cx).value().to_string())
+    }
+
+    /// What the box of the number of the rule has written.
+    pub(super) fn detail_repeat_number(&self, cx: &App) -> Option<String> {
+        let detail = self.detail.as_ref()?;
+        Some(detail.repeat.read(cx).typed_number(cx))
     }
 }

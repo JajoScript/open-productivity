@@ -33,7 +33,7 @@ pub(super) fn seed(tmp: &tempfile::TempDir) {
     let done = session
         .add_task_in("Comprar gas", Some(kitchen), None)
         .unwrap();
-    session.set_task_completed(&done, true);
+    session.set_task_completed(&done, true, &jiff::ZonedDateTime::now());
 }
 
 /// The application on the inbox of the workspace `seed` made.

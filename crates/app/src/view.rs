@@ -12,6 +12,7 @@ mod layout;
 mod move_picker;
 mod panel;
 mod parts;
+mod repeat;
 mod reschedule;
 mod rows;
 pub(crate) mod scale;

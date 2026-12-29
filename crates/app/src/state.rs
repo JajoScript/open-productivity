@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
     ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Device, Group,
-    GroupError, GroupId, Language, MotionPreference, Preferences, RecentWorkspace, Task,
-    TaskChange, TaskError, TaskId, ThemePreference, Version, Weekday, Workspace, WorkspaceError,
-    first_weekday, set_first_weekday, this_device,
+    GroupError, GroupId, Language, MotionPreference, Preferences, RecentWorkspace, Recurrence,
+    Task, TaskChange, TaskError, TaskId, ThemePreference, Version, Weekday, Workspace,
+    WorkspaceError, first_weekday, set_first_weekday, this_device,
 };
 
 use open_productivity_core::Due;
@@ -135,6 +135,11 @@ pub enum Cause {
         count: usize,
     },
     PublishFailed,
+    /// A task that repeats was completed: `title` comes back on `next`.
+    Repeats {
+        title: String,
+        next: Date,
+    },
 }
 
 /// Why a copy of another computer could not be used.
@@ -154,6 +159,9 @@ enum Slot {
     Arrival,
     /// The last publication failed.
     Publish,
+    /// What completing a task that repeats said; any change to a task or going elsewhere
+    /// makes it obsolete.
+    Completion,
 }
 
 impl Cause {
@@ -163,6 +171,7 @@ impl Cause {
                 Slot::Arrival
             }
             Cause::PublishFailed => Slot::Publish,
+            Cause::Repeats { .. } => Slot::Completion,
             _ => Slot::General,
         }
     }
@@ -472,6 +481,9 @@ impl Session {
     }
 
     pub fn go_to(&mut self, section: Section) {
+        if section != self.section {
+            self.clear(Slot::Completion);
+        }
         self.section = section;
         if let Section::Tasks(list) = section {
             self.last_list = list;
@@ -622,11 +634,59 @@ impl Session {
 
     /// Completing one that repeats adds the next one to the list; reopening it takes that one
     /// out if nobody touched it.
-    pub fn set_task_completed(&mut self, id: &TaskId, completed: bool) {
-        let Some(db) = &mut self.database else { return };
-        match db.set_task_completed(id, completed, &jiff::ZonedDateTime::now()) {
-            Ok(_) => self.task_saved(),
-            Err(e) => self.task_failed(&e),
+    /// The next one, if completing created it; the notice says when it comes back.
+    pub fn set_task_completed(
+        &mut self,
+        id: &TaskId,
+        completed: bool,
+        now: &jiff::ZonedDateTime,
+    ) -> Option<Task> {
+        let title = self
+            .tasks
+            .iter()
+            .find(|task| task.id == *id)
+            .map(|task| task.title.clone());
+        let db = self.database.as_mut()?;
+        match db.set_task_completed(id, completed, now) {
+            Ok(next) => {
+                self.task_saved();
+                let next = next.filter(|_| completed)?;
+                let date = next.due?.date;
+                self.show(Notice::info(Cause::Repeats {
+                    title: title.unwrap_or_default(),
+                    next: date,
+                }));
+                Some(next)
+            }
+            Err(e) => {
+                self.task_failed(&e);
+                None
+            }
+        }
+    }
+
+    /// Makes the task repeat, or stop. One without a date gets the first of the series from
+    /// `today`. `true` if something changed.
+    pub fn set_task_recurrence(
+        &mut self,
+        id: &TaskId,
+        recurrence: Option<Recurrence>,
+        today: Date,
+    ) -> bool {
+        let before = self.tasks.iter().find(|task| task.id == *id).cloned();
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        match db.set_task_recurrence(id, recurrence, today) {
+            Ok(after) if Some(&after) == before.as_ref() => false,
+            Ok(_) => {
+                self.task_saved();
+                true
+            }
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
         }
     }
 
@@ -780,6 +840,7 @@ impl Session {
 
     fn task_saved(&mut self) {
         self.clear_save_failure();
+        self.clear(Slot::Completion);
         self.dirty = true;
         self.read_tasks();
     }
@@ -1712,17 +1773,17 @@ mod tests {
         let db = session.database.as_mut().unwrap();
         db.set_task_recurrence(&id, Some(rule), today).unwrap();
         // Not a change, but it reads the list again, where the rule is now.
-        session.set_task_completed(&id, false);
+        session.set_task_completed(&id, false, &jiff::ZonedDateTime::now());
         assert_eq!(session.tasks().len(), 1);
 
-        session.set_task_completed(&id, true);
+        session.set_task_completed(&id, true, &jiff::ZonedDateTime::now());
         let tasks = session.tasks();
         assert_eq!(tasks.len(), 2);
         let next = tasks.iter().find(|t| t.completed_at.is_none()).unwrap();
         assert_ne!(next.id, id);
         assert!(next.due.unwrap().date > today);
 
-        session.set_task_completed(&id, false);
+        session.set_task_completed(&id, false, &jiff::ZonedDateTime::now());
         assert_eq!(session.tasks().len(), 1);
         assert!(session.tasks()[0].completed_at.is_none());
     }

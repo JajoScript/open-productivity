@@ -500,6 +500,8 @@ pub enum Glyph {
     Trash,
     /// Two ticked lines: the steps of a task.
     Steps,
+    /// Two arrows, one each way: a task that repeats.
+    Repeat,
 }
 
 impl Glyph {
@@ -526,6 +528,12 @@ impl Glyph {
                 &[(2.5, 4.), (13.5, 4.)],
                 &[(6., 4.), (6., 2.), (10., 2.), (10., 4.)],
                 &[(4., 4.), (4.8, 14.5), (11.2, 14.5), (12., 4.)],
+            ],
+            Glyph::Repeat => &[
+                &[(2., 5.), (14., 5.)],
+                &[(11., 2.), (14., 5.), (11., 8.)],
+                &[(14., 11.), (2., 11.)],
+                &[(5., 8.), (2., 11.), (5., 14.)],
             ],
             Glyph::Steps => &[
                 &[(1.5, 4.), (3., 5.5), (6., 2.5)],
@@ -586,6 +594,8 @@ pub struct RowDetail {
     pub due: Option<(SharedString, bool)>,
     /// How many of its steps are done, as "2/5", and a number that grows with it.
     pub steps: Option<(usize, SharedString)>,
+    /// How it repeats, when it is pending and does.
+    pub repeats: Option<SharedString>,
     /// The name of each mark the task has.
     pub urgent: Option<SharedString>,
     pub important: Option<SharedString>,
@@ -786,6 +796,24 @@ impl RenderOnce for TaskRow {
                 this.child(focus_line(Line::Outside(ink, 0.)))
             });
         let place = detail.place;
+        let repeats = detail.repeats;
+        // The icon of a task that repeats, as small as the ones of the steps.
+        let repeat_icon = |name: SharedString, tint: Hsla| {
+            let icon = div()
+                .flex_none()
+                .child(Glyph::Repeat.draw_sized(tint, ICON_SMALL));
+            if inert {
+                icon.into_any_element()
+            } else {
+                icon.id("row-repeats")
+                    .test_support()
+                    .role(Role::Image)
+                    .aria_label(name)
+                    .into_any_element()
+            }
+        };
+        let alone = repeats.clone().filter(|_| detail.due.is_none());
+        let lone_repeat = alone.map(|name| repeat_icon(name, soft));
         let due = detail.due.map(|(said, past)| {
             let tint = if past && !inverted && !dragged {
                 error
@@ -810,8 +838,9 @@ impl RenderOnce for TaskRow {
                     }
                 })
                 .child(said)
+                .when_some(repeats, |this, name| this.child(repeat_icon(name, tint)))
         });
-        let after_due = due.is_some();
+        let after_due = due.is_some() || lone_repeat.is_some();
         let id = self.id.clone();
         let steps = detail.steps.map(|(value, said)| {
             div()
@@ -881,7 +910,7 @@ impl RenderOnce for TaskRow {
                     .child(self.shown),
             )
             .when(
-                place.is_some() || due.is_some() || steps.is_some(),
+                place.is_some() || due.is_some() || steps.is_some() || lone_repeat.is_some(),
                 |this| {
                     this.child(
                         div()
@@ -890,11 +919,12 @@ impl RenderOnce for TaskRow {
                             .items_center()
                             .gap(px(INLINE_GAP))
                             .children(place.map(|place| {
-                                let said = if due.is_some() || steps.is_some() {
-                                    format!("{place} ·")
-                                } else {
-                                    place.to_string()
-                                };
+                                let said =
+                                    if due.is_some() || steps.is_some() || lone_repeat.is_some() {
+                                        format!("{place} ·")
+                                    } else {
+                                        place.to_string()
+                                    };
                                 div()
                                     .min_w_0()
                                     .text_size(px(TEXT_SECONDARY))
@@ -903,6 +933,7 @@ impl RenderOnce for TaskRow {
                                     .child(said)
                             }))
                             .children(due)
+                            .children(lone_repeat)
                             .children(steps),
                     )
                 },
@@ -1162,6 +1193,8 @@ pub struct Segment {
     shown: SharedString,
     chosen: bool,
     first: bool,
+    /// One of several that can be on at once, not one of which only one is.
+    several: bool,
     /// The options of the group in order, with this one's place, when the arrow keys move
     /// the focus between them and only the chosen one is a tab stop.
     arrows: Option<(Rc<[ElementId]>, usize)>,
@@ -1181,6 +1214,7 @@ impl Segment {
             shown: shown.into(),
             chosen,
             first: false,
+            several: false,
             arrows: None,
             on_press: None,
         }
@@ -1188,6 +1222,11 @@ impl Segment {
 
     pub fn first(mut self, first: bool) -> Self {
         self.first = first;
+        self
+    }
+
+    pub fn several(mut self) -> Self {
+        self.several = true;
         self
     }
 
@@ -1222,7 +1261,11 @@ impl RenderOnce for Segment {
 
         Pressable::new(self.id)
             .accessibility_label(self.name)
-            .role(Role::RadioButton)
+            .role(if self.several {
+                Role::CheckBox
+            } else {
+                Role::RadioButton
+            })
             .aria_toggled(if chosen {
                 Toggled::True
             } else {
@@ -1446,6 +1489,10 @@ pub struct MenuItem {
     hint: Option<SharedString>,
     icon: Option<Icon>,
     ruled: bool,
+    /// Whether it is the chosen one, in a menu that has one; it leaves room for the mark.
+    marked: Option<Option<String>>,
+    /// Not a stop of Tab: the arrows move between the options.
+    roving: bool,
     focus: FocusHandle,
     on_press: OnPress,
     inert: bool,
@@ -1466,15 +1513,30 @@ impl MenuItem {
             hint: None,
             icon: None,
             ruled: false,
+            marked: None,
+            roving: false,
             focus,
             on_press: Rc::new(on_press),
             inert: false,
         }
     }
 
+    /// In a menu of which one is chosen: a tick at the right of the chosen one. `said` is
+    /// what a screen reader adds to it.
+    pub fn marked(mut self, marked: bool, said: &str) -> Self {
+        self.marked = Some(marked.then(|| said.to_string()));
+        self
+    }
+
     /// Only painted, in a menu that is leaving.
     pub fn inert(mut self, inert: bool) -> Self {
         self.inert = inert;
+        self
+    }
+
+    /// Tab does not stop at it: it goes past the menu, which closes with the focus.
+    pub fn roving(mut self) -> Self {
+        self.roving = true;
         self
     }
 
@@ -1527,25 +1589,44 @@ impl RenderOnce for MenuItem {
                 .text_color(color(quiet))
                 .child(hint)
         });
+        // Without a hint, the room between the text and the mark.
+        let spacer = (hint.is_none() && self.marked.is_some()).then(|| div().flex_1());
+        let said = match self.marked.as_ref().and_then(Option::as_ref) {
+            Some(marked) => format!("{}, {marked}", self.said).into(),
+            None => self.said,
+        };
+        let mark = self.marked.map(|on| {
+            let slot = div().flex_none().size(px(ICON_SMALL));
+            if on.is_some() {
+                slot.child(Icon::new(IconName::Check).size(px(ICON_SMALL)))
+            } else {
+                slot
+            }
+        });
         if self.inert {
             return menu_row(div().h_flex().items_center(), focused, ruled, p)
                 .children(icon)
                 .child(label)
+                .children(spacer)
                 .children(hint)
+                .children(mark)
                 .into_any_element();
         }
         let hover = color(p.rule_faint);
         Pressable::new(self.id)
-            .accessibility_label(self.said)
+            .accessibility_label(said)
             .role(Role::MenuItem)
             .track_focus(&self.focus)
+            .tab_stop(!self.roving)
             .map(|this| wire_press(this, self.on_press))
             .cursor_pointer()
             .map(|this| menu_row(this, focused, ruled, p))
             .when(!focused, |this| this.hover(|style| style.bg(hover)))
             .children(icon)
             .child(label)
+            .children(spacer)
             .children(hint)
+            .children(mark)
             .into_any_element()
     }
 }
@@ -2341,10 +2422,14 @@ pub fn leaving_subgroup(name: SharedString, count: Option<usize>, icon: Icon, p:
 /// The field of the detail that says where a task is and opens the list to move it.
 #[derive(IntoElement)]
 pub struct PlaceField {
+    pub id: &'static str,
+    /// Shown and not changeable: it is no tab stop and does not answer.
+    pub disabled: bool,
     pub name: SharedString,
     /// What a screen reader says: what the field is and what it has.
     pub said: SharedString,
-    pub icon: Icon,
+    pub icon: Option<Icon>,
+    pub glyph: Option<Glyph>,
     pub open: bool,
     pub focus: FocusHandle,
     pub on_press: OnPress,
@@ -2356,11 +2441,15 @@ impl RenderOnce for PlaceField {
         let focused = focus_visible(&self.focus, window);
         let ink = color(p.ink);
         let on_press = self.on_press;
-        Pressable::new("detail-group")
+        let disabled = self.disabled;
+        let ink = if disabled { color(p.ink_soft) } else { ink };
+        Pressable::new(self.id)
             .accessibility_label(self.said)
             .aria_expanded(self.open)
             .track_focus(&self.focus)
-            .map(|this| wire_press(this, on_press))
+            .disabled(disabled)
+            .tab_stop(!disabled)
+            .when(!disabled, |this| wire_press(this, on_press))
             .relative()
             .w_full()
             .h(px(FIELD_HEIGHT))
@@ -2369,11 +2458,12 @@ impl RenderOnce for PlaceField {
             .gap(px(CONTROL_GAP))
             .px(px(ROW_PAD))
             .border_1()
-            .border_color(ink)
+            .border_color(if disabled { color(p.rule) } else { ink })
             .text_color(ink)
             .text_size(px(TEXT))
-            .cursor_pointer()
-            .child(self.icon.size(px(ICON)).flex_none())
+            .when(!disabled, |this| this.cursor_pointer())
+            .children(self.icon.map(|icon| icon.size(px(ICON)).flex_none()))
+            .children(self.glyph.map(|glyph| glyph.draw(ink)))
             .child(
                 div()
                     .flex_1()
@@ -2390,7 +2480,7 @@ impl RenderOnce for PlaceField {
                     .size(px(ICON_SMALL))
                     .flex_none(),
             )
-            .when(focused, |this| {
+            .when(focused && !disabled, |this| {
                 this.child(focus_line(Line::Outside(ink, 1.)))
             })
     }

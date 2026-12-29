@@ -69,6 +69,13 @@ impl Moment {
         Moment(jiff::ZonedDateTime::now().datetime())
     }
 
+    /// This moment in the time zone of the machine: what a task that is completed is given.
+    pub fn zoned(&self) -> jiff::ZonedDateTime {
+        self.0
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .unwrap_or_else(|_| jiff::ZonedDateTime::now())
+    }
+
     /// `None` for a date or time that does not exist.
     #[cfg(test)]
     pub fn new(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> Option<Moment> {
