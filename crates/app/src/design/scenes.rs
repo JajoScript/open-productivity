@@ -592,6 +592,8 @@ fn how(g: &mut Grid, t: f64, still: bool) {
                     y + (12. + rnd(fi * 5. + 1.) * 34.) * q
                 };
                 let a = sx + (x + col * cw + 1.6 * q - sx) * e;
+                // 3.14 and not pi: it is the number of the mock-up, and the arc must match it.
+                #[allow(clippy::approx_constant)]
                 let b = sy + (y + (9. + row * 12.) * q - sy) * e - (e * 3.14).sin() * 5. * q;
                 boxr(
                     c,
@@ -717,8 +719,8 @@ pub fn paint_squares(
             for y in y0..(y0 + size).min(height) {
                 let row = &mut rgba
                     [(y * width + x0.min(width)) * 4..(y * width + (x0 + size).min(width)) * 4];
-                for pixel in row.chunks_exact_mut(4) {
-                    pixel.copy_from_slice(&color);
+                for pixel in row.as_chunks_mut::<4>().0 {
+                    *pixel = color;
                 }
             }
         }

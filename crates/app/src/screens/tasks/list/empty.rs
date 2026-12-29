@@ -67,6 +67,19 @@ pub(super) fn picture_height(
     (left >= PICTURE_MIN).then_some(left)
 }
 
+impl EmptyState {
+    /// The view of the scene on screen, if there is one.
+    #[cfg(test)]
+    pub(crate) fn step(&self) -> i32 {
+        self.step
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scene(&self) -> Option<Entity<SceneView>> {
+        self.scene.clone()
+    }
+}
+
 /// What the illustrations remember between frames.
 #[derive(Default)]
 pub(crate) struct EmptyState {
@@ -80,8 +93,11 @@ pub(crate) struct EmptyState {
     step: i32,
     /// What was said to a screen reader: only once for each thing.
     announced: Option<(TaskList, SharedString)>,
-    /// The list was drawn in this frame.
-    drawn: bool,
+    /// The list was drawn in this frame, and a scene in it.
+    listed: bool,
+    shown: bool,
+    /// Which scene of which list the view was last given.
+    mounted: Option<(TaskList, Scene)>,
     /// The height of the list that the last layout was made for.
     room: Rc<Cell<f32>>,
 }
@@ -126,7 +142,7 @@ impl AppView {
         hidden: bool,
         going: bool,
     ) -> bool {
-        self.empty.drawn = !hidden;
+        self.empty.listed = !hidden;
         if hidden {
             // Out of sight, nothing is celebrated.
             self.empty.pending = None;
@@ -142,12 +158,15 @@ impl AppView {
     /// At the end of a frame: what was not drawn is forgotten, so that coming back to it
     /// finds the scene in calm and nothing keeps moving behind.
     pub(crate) fn end_of_frame_empty(&mut self) {
-        if !std::mem::take(&mut self.empty.drawn) {
+        if !std::mem::take(&mut self.empty.listed) {
+            self.empty.pending = None;
+        }
+        if !std::mem::take(&mut self.empty.shown) {
             self.empty.scene = None;
             self.empty._watch = None;
-            self.empty.pending = None;
             self.empty.celebrating = false;
             self.empty.announced = None;
+            self.empty.mounted = None;
             self.empty.step = -1;
         }
     }
@@ -225,8 +244,11 @@ impl AppView {
             }
             _ => 0,
         };
-        let fresh = self.empty.scene.is_none();
-        if fresh {
+        self.empty.shown = true;
+        // Another scene, or the same one in another list, starts its own way: celebrating only
+        // if the last task of this list was just completed.
+        if self.empty.mounted != Some((list, scene)) {
+            self.empty.mounted = Some((list, scene));
             self.empty.celebrating = celebrate && fireworks > 0;
         }
         let look = Look {

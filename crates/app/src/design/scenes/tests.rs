@@ -178,7 +178,7 @@ fn picture(
     let mut g = grid(w.div_ceil(unit), h / unit, dark);
     draw(&mut g, scene, t, still, 4);
     let mut rgba = vec![0u8; w * h * 4];
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.copy_from_slice(&bytes(p.paper));
     }
     paint_squares(

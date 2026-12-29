@@ -106,6 +106,7 @@ impl Grid {
     }
 
     /// Whether the point is a solid square of the signal color.
+    #[cfg(test)]
     pub fn is_signal(&self, a: f64, b: f64) -> bool {
         self.index(a, b)
             .is_some_and(|i| self.k[i] == Kind::Signal && self.v[i] > 0.5)
@@ -219,8 +220,10 @@ impl<'a> Canvas<'a> {
     /// Clears a rectangle to nothing, whatever was under it.
     pub fn clear_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
         if let Some(rect) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
-            let mut paint = Paint::default();
-            paint.blend_mode = BlendMode::Clear;
+            let paint = Paint {
+                blend_mode: BlendMode::Clear,
+                ..Paint::default()
+            };
             self.pix.fill_rect(rect, &paint, self.ts, None);
         }
     }
@@ -230,7 +233,7 @@ impl<'a> Canvas<'a> {
     pub fn line(&mut self, color: Rgb, width: f64, p: &[f64]) {
         let mut b = PathBuilder::new();
         b.move_to(p[0] as f32, p[1] as f32);
-        for q in p[2..].chunks_exact(4) {
+        for q in p[2..].as_chunks::<4>().0 {
             b.quad_to(q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32);
         }
         if let Some(path) = b.finish() {
