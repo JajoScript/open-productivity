@@ -22,6 +22,9 @@ pub(super) struct Spy {
     pub(super) open_ms: Arc<AtomicU64>,
     pub(super) resolve_ms: Arc<AtomicU64>,
     pub(super) publish_ms: Arc<AtomicU64>,
+    pub(super) export_ms: Arc<AtomicU64>,
+    /// The path of each file written, in the order they started.
+    pub(super) exports: Arc<Mutex<Vec<PathBuf>>>,
     /// Publications do not do their work, and say so.
     fail: Arc<AtomicBool>,
     /// Publications do not do their work and do not answer.
@@ -87,10 +90,23 @@ impl Spy {
                 }
             })
         });
+        let spy = self.clone();
+        let export = Rc::new(move |cx: &App, job: crate::app::work::ExportJob| {
+            spy.exports.lock().unwrap().push(job.path.clone());
+            let wait = Duration::from_millis(spy.export_ms.load(SeqCst));
+            let executor = cx.background_executor().clone();
+            cx.background_executor().spawn(async move {
+                if !wait.is_zero() {
+                    executor.timer(wait).await;
+                }
+                job.run()
+            })
+        });
         Work {
             open,
             resolve,
             publish,
+            export,
         }
     }
 }
@@ -179,7 +195,7 @@ impl Started<'_> {
         self.cx.update(|window, _| window.try_find(id).is_some())
     }
 
-    fn request_close(&mut self) -> bool {
+    pub(super) fn request_close(&mut self) -> bool {
         let view = self.view.clone();
         self.cx
             .update(|window, cx| view.update(cx, |v, cx| v.request_close(window, cx)))

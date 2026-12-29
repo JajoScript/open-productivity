@@ -2,17 +2,20 @@
 
 use std::rc::Rc;
 
+use gpui_kit::Focusable as _;
 use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::input::{Escape, Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, FontWeight, Role, SharedString, TestSupportExt as _,
-    WeakEntity, Window, div, px,
+    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, Role, SharedString,
+    TestSupportExt as _, WeakEntity, Window, div, px,
 };
 
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
 use crate::app::view::AppView;
 use crate::components::controls::OnPress;
+use crate::components::controls::button::{Action, Kind};
 use crate::components::controls::segmented::{Segment, segmented};
 use crate::components::parts::{display_title, grid_cell, scrolling, title};
 use crate::design::fonts;
@@ -22,8 +25,21 @@ use crate::screens::layout;
 use crate::state::clock::WeekDay;
 use crate::text;
 
+/// The row that exports the tasks.
+#[derive(Clone, PartialEq)]
+pub struct ExportProps {
+    /// The path is typed in the row, because the system has no dialog.
+    pub field: bool,
+    /// The typed path names a file that exists: saving again replaces it.
+    pub replace: bool,
+    pub input: Entity<InputState>,
+    /// The button takes the focus when it is drawn, once.
+    pub refocus: bool,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct SettingsProps {
+    pub export: ExportProps,
     pub language: Language,
     pub saved_language: Option<Language>,
     pub theme: ThemePreference,
@@ -184,10 +200,109 @@ fn group(
         )
 }
 
+/// "Export…" at the right, or under the text where the row is narrow.
+fn export_row(
+    props: &ExportProps,
+    app: &WeakEntity<AppView>,
+    window: &Window,
+    cx: &App,
+    p: Palette,
+    stacked: bool,
+    l: Language,
+) -> AnyElement {
+    let label = text::export_label(l);
+    let description = text::export_description(l);
+    if !props.field {
+        let app = app.clone();
+        let button = Action::new("export", Kind::Secondary, text::export_button(l))
+            .autofocus(props.refocus)
+            .on_press(move |window, cx| {
+                app.update(cx, |this, cx| this.start_export(window, cx))
+                    .ok();
+            });
+        return row(label, description, p, stacked, button).into_any_element();
+    }
+    let writing = props.input.focus_handle(cx).is_focused(window);
+    let (save, cancel) = (app.clone(), app.clone());
+    let field = div()
+        .id("export-field")
+        .test_support()
+        .h_flex()
+        .items_center()
+        .gap(px(CONTROL_GAP))
+        .capture_action({
+            let app = app.clone();
+            move |_: &Escape, _, cx| {
+                cx.stop_propagation();
+                app.update(cx, |this, cx| this.cancel_export(cx)).ok();
+            }
+        })
+        .child(
+            div()
+                .id("export-path-box")
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .h_flex()
+                .items_center()
+                .h(px(BUTTON_HEIGHT))
+                .bg(color(p.sheet))
+                .map(|this| {
+                    // The border takes its width from the padding.
+                    if writing {
+                        this.border_2().px(px(ROW_PAD - 2.))
+                    } else {
+                        this.border_1().px(px(ROW_PAD - 1.))
+                    }
+                })
+                .border_color(color(p.ink))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&props.input)
+                            .id("export-path")
+                            .appearance(false)
+                            .text_size(px(TEXT)),
+                    ),
+                ),
+        )
+        .child(
+            Action::new("export-save", Kind::Secondary, text::export_save(l)).on_press(
+                move |window, cx| {
+                    save.update(cx, |this, cx| this.submit_export(window, cx))
+                        .ok();
+                },
+            ),
+        )
+        .child(
+            Action::new("export-cancel", Kind::Secondary, text::export_cancel(l)).on_press(
+                move |_, cx| {
+                    cancel.update(cx, |this, cx| this.cancel_export(cx)).ok();
+                },
+            ),
+        );
+    // The field is wide: under the text always.
+    let control = div()
+        .v_flex()
+        .gap(px(CONTROL_GAP))
+        .child(field)
+        .when(props.replace, |this| {
+            this.child(
+                div()
+                    .id("export-replace")
+                    .test_support()
+                    .aria_label(text::export_replace_note(l))
+                    .text_size(px(TEXT_SECONDARY))
+                    .line_height(gpui_kit::relative(1.4))
+                    .child(text::export_replace_note(l)),
+            )
+        });
+    row(label, description, p, true, control).into_any_element()
+}
+
 pub fn build(
     props: &SettingsProps,
     app: &WeakEntity<AppView>,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme::palette(cx);
@@ -422,6 +537,7 @@ pub fn build(
                 )
                 .into_any_element(),
                 week.into_any_element(),
+                export_row(&props.export, app, window, cx, p, lay.stacked_rows, l),
             ],
         ))
         .child(

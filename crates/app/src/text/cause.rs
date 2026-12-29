@@ -39,6 +39,43 @@ pub fn cause(l: Language, c: &Cause) -> String {
             "Could not open the folder picker. Type the folder path.",
         )
         .into(),
+        Cause::ExportPathEmpty => pick(
+            l,
+            "Escribe la ruta del archivo.",
+            "Type the path of the file.",
+        )
+        .into(),
+        Cause::ExportPathNotAbsolute(path) => match l {
+            Language::Es => {
+                format!("La ruta «{path}» no es absoluta. Escribe la ruta completa del archivo.")
+            }
+            Language::En => {
+                format!("The path “{path}” is not absolute. Type the full path of the file.")
+            }
+        },
+        Cause::ExportIsFolder(path) => match l {
+            Language::Es => format!(
+                "{} es una carpeta. Escribe el nombre del archivo.",
+                breakable_path(path)
+            ),
+            Language::En => format!(
+                "{} is a folder. Type the name of the file.",
+                breakable_path(path)
+            ),
+        },
+        Cause::ExportFailed(detail) => match l {
+            Language::Es => format!("No se pudieron exportar las tareas: {detail}"),
+            Language::En => format!("Could not export the tasks: {detail}"),
+        },
+        Cause::Exported { count, path } => {
+            let path = breakable_path(path);
+            match (l, count) {
+                (Language::Es, 1) => format!("Exportada 1 tarea en {path}"),
+                (Language::Es, n) => format!("Exportadas {n} tareas en {path}"),
+                (Language::En, 1) => format!("Exported 1 task to {path}"),
+                (Language::En, n) => format!("Exported {n} tasks to {path}"),
+            }
+        }
         Cause::PathEmpty => pick(
             l,
             "Escribe la ruta de la carpeta.",
@@ -324,4 +361,16 @@ fn created(
         when.unwrap_or_default(),
         repeats.unwrap_or_default()
     )
+}
+
+/// A path with a zero-width space after each separator, so a long one breaks there.
+fn breakable_path(path: &std::path::Path) -> String {
+    let mut out = String::new();
+    for c in path.display().to_string().chars() {
+        out.push(c);
+        if c == '/' || c == '\\' {
+            out.push('\u{200B}');
+        }
+    }
+    out
 }

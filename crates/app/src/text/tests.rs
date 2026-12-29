@@ -111,6 +111,18 @@ fn every_cause_reads_differently_in_each_language() {
     let p = PathBuf::from("/some/folder");
     let causes = [
         Cause::PickerFailed,
+        Cause::ExportPathEmpty,
+        Cause::ExportPathNotAbsolute("rel".into()),
+        Cause::ExportIsFolder(p.clone()),
+        Cause::ExportFailed("disk".into()),
+        Cause::Exported {
+            count: 1,
+            path: p.clone(),
+        },
+        Cause::Exported {
+            count: 48,
+            path: p.clone(),
+        },
         Cause::PathEmpty,
         Cause::PathNoHome,
         Cause::PathNotAbsolute("rel".into()),
