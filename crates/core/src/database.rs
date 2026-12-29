@@ -482,7 +482,8 @@ impl Database {
             let differs = new != current;
             if differs {
                 task::write_detail(tx, &new)?;
-                if matches!(change, TaskChange::Due(None)) {
+                // A rule that cannot be read is another version's data: it stays.
+                if matches!(change, TaskChange::Due(None)) && current.recurrence.is_some() {
                     task::write_recurrence(tx, id, None)?;
                 }
             }

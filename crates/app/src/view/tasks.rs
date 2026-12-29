@@ -446,7 +446,9 @@ impl AppView {
     }
 
     /// Completes the task or takes the completion back.
-    pub(super) fn toggle_task(&mut self, id: TaskId, cx: &mut Context<Self>) {
+    pub(super) fn toggle_task(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        // A number written and not confirmed goes with the task that is completed.
+        self.commit_repeat(window, cx);
         let Some(task) = self.session.tasks().iter().find(|task| task.id == id) else {
             return;
         };
@@ -946,8 +948,9 @@ impl AppView {
                             .update(cx, |this, cx| this.open_detail(id, window, cx))
                             .ok();
                     })
-                    .on_press(move |_, cx| {
-                        app.update(cx, |this, cx| this.toggle_task(id, cx)).ok();
+                    .on_press(move |window, cx| {
+                        app.update(cx, |this, cx| this.toggle_task(id, window, cx))
+                            .ok();
                     });
                     match popup.take_if(|_| picking == Some(id)) {
                         Some(popup) => Popup::new("move-popup", task_row)

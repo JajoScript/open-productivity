@@ -844,6 +844,17 @@ fn an_unreadable_rule_does_not_stop_the_task_from_being_read_edited_or_completed
         assert_eq!(saved(&a), stored, "{rule:?} {from:?}");
         assert_eq!(get(&a, task).title, "edited");
 
+        // Taking the date away leaves a rule that cannot be read as it is.
+        a.db.update_task(&task, TaskChange::Due(None)).unwrap();
+        assert_eq!(saved(&a), stored, "{rule:?} {from:?}");
+        a.db.update_task(
+            &task,
+            TaskChange::Due(Some(Due {
+                date: day(2027, 3, 12),
+                time,
+            })),
+        )
+        .unwrap();
         // Choosing a rule replaces it, and taking the date away removes it.
         a.db.set_task_recurrence(&task, Some(daily(1, recurrence::From::Due)), TODAY)
             .unwrap();
@@ -851,9 +862,20 @@ fn an_unreadable_rule_does_not_stop_the_task_from_being_read_edited_or_completed
             column(&a, task, "repeat_rule").as_deref(),
             Some("FREQ=DAILY;INTERVAL=1")
         );
-        write_rule(&a, task, rule, from);
+        // A rule that can be read goes with the date.
         a.db.update_task(&task, TaskChange::Due(None)).unwrap();
         assert_eq!(saved(&a), (None, None));
+        a.db.update_task(
+            &task,
+            TaskChange::Due(Some(Due {
+                date: day(2027, 3, 12),
+                time,
+            })),
+        )
+        .unwrap();
+        write_rule(&a, task, rule, from);
+        a.db.update_task(&task, TaskChange::Due(None)).unwrap();
+        assert_eq!(saved(&a), stored, "{rule:?} {from:?}");
     }
 }
 

@@ -113,9 +113,9 @@ fn asks_for_frames(app: &mut Started) -> bool {
 }
 
 fn toggle(app: &mut Started, id: TaskId) {
-    app.view
-        .clone()
-        .update(app.cx, |v, cx| v.toggle_task(id, cx));
+    let view = app.view.clone();
+    app.cx
+        .update(|window, cx| view.update(cx, |v, cx| v.toggle_task(id, window, cx)));
     app.frame();
 }
 

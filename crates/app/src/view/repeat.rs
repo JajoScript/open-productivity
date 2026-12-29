@@ -66,6 +66,9 @@ const CHOICES: [Choice; 6] = [
 
 pub struct RepeatField {
     props: Props,
+    /// The last rule passed on, until its saving is done: the next change starts from it and
+    /// not from what is stored, which may not be back yet.
+    sent: Option<Option<Recurrence>>,
     open: bool,
     /// "Customize" was asked for: its options show even if the rule is a usual one.
     custom: bool,
@@ -261,6 +264,7 @@ impl RepeatField {
         });
         Self {
             props,
+            sent: None,
             open: false,
             custom: false,
             field,
@@ -275,6 +279,17 @@ impl RepeatField {
             on_change: Rc::new(on_change),
             _subscriptions: [typed, left, changed, field_seen, options_seen],
         }
+    }
+
+    /// The rule the next change starts from.
+    fn current(&self) -> Option<Recurrence> {
+        self.sent.clone().unwrap_or_else(|| self.props.rule.clone())
+    }
+
+    /// Saving what was passed on is over, well or not: what is stored rules again.
+    pub fn saved(&mut self, props: Props, window: &mut Window, cx: &mut Context<Self>) {
+        self.sent = None;
+        self.set(props, window, cx);
     }
 
     /// Takes what is stored. The options of "Customize" fold with the rule that asked for
@@ -370,6 +385,7 @@ impl RepeatField {
     /// Passes the rule on, after what is in progress is done: whoever saves it will set this
     /// field again.
     fn change(&mut self, rule: Option<Recurrence>, window: &mut Window, cx: &mut Context<Self>) {
+        self.sent = Some(rule.clone());
         let on_change = self.on_change.clone();
         window.defer(cx, move |window, cx| on_change(rule, window, cx));
     }
@@ -382,7 +398,7 @@ impl RepeatField {
         match choice {
             Choice::Custom => {
                 self.custom = true;
-                if self.props.rule.is_none() {
+                if self.current().is_none() {
                     let start = self.props.start();
                     self.change(Some(start), window, cx);
                 }
@@ -424,31 +440,50 @@ impl RepeatField {
         cx.notify();
     }
 
-    /// Confirms the number that is written; what is not one from 1 to 999 goes back.
-    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rule) = self.props.rule.clone() else {
-            return;
-        };
+    /// Confirms the number that is written; what is not one from 1 to 999 goes back. The rule
+    /// that results, if it changed, is the one passed on.
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Recurrence> {
+        let rule = self.current()?;
         if self.props.completed {
-            return;
+            return None;
         }
         let typed = self.number.read(cx).value();
-        match digits(&typed) {
+        let changed = match digits(&typed) {
             Some(n) => {
-                if n != rule.interval {
-                    let changed = self.props.with_interval(&rule, n);
-                    self.change(Some(changed), window, cx);
-                }
                 // Until the rule is saved, the number is what was asked for.
                 let shown = n.to_string();
                 if typed.as_ref() != shown {
                     self.number
                         .update(cx, |input, cx| input.set_value(shown, window, cx));
                 }
+                (n != rule.interval).then(|| self.props.with_interval(&rule, n))
             }
-            None => self.show_number(window, cx),
-        }
+            None => {
+                self.show_number(window, cx);
+                None
+            }
+        };
         cx.notify();
+        changed
+    }
+
+    /// Leaving the box or Enter.
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(rule) = self.confirm(window, cx) {
+            self.change(Some(rule), window, cx);
+        }
+    }
+
+    /// The rule to save now, for whoever cannot wait for the deferred one: the detail goes
+    /// away, or the task is completed and its next one has to carry the number.
+    pub fn take_commit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Recurrence> {
+        let rule = self.confirm(window, cx)?;
+        self.sent = Some(Some(rule.clone()));
+        Some(rule)
     }
 
     fn revert_number(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
@@ -462,7 +497,7 @@ impl RepeatField {
     }
 
     fn set_unit(&mut self, unit: Unit, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rule) = self.props.rule.clone() else {
+        let Some(rule) = self.current() else {
             return;
         };
         if Unit::of(&rule.every) == unit {
@@ -473,7 +508,7 @@ impl RepeatField {
     }
 
     fn set_from(&mut self, from: recurrence::From, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rule) = self.props.rule.clone() else {
+        let Some(rule) = self.current() else {
             return;
         };
         if rule.from == from {
@@ -484,7 +519,7 @@ impl RepeatField {
     }
 
     fn toggle_day(&mut self, day: Weekday, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rule) = self.props.rule.clone() else {
+        let Some(rule) = self.current() else {
             return;
         };
         if let Some(rule) = self.props.with_day(&rule, day) {

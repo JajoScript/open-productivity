@@ -1096,3 +1096,148 @@ fn a_long_rule_is_cut_in_the_field_and_whole_for_the_screen_reader(cx: &mut Test
         assert!(field.right() <= detail.right() && field.left() >= detail.left());
     });
 }
+
+/// A custom rule with every 2 weeks on Monday, in the detail of "Uno", dated the 28th.
+fn custom(app: &mut Started) {
+    dated(app, "Uno", "2026-12-28");
+    choose(app, "repeat-custom");
+    type_number(app, "2");
+    key(app, "enter");
+}
+
+#[gpui_kit::test]
+fn a_number_half_written_keeps_both_edits_with_a_unit_a_day_or_a_count_from(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", WIDE);
+    add_all(&mut app, &["Uno"]);
+    custom(&mut app);
+
+    type_number(&mut app, "5");
+    tap(&mut app, "repeat-unit-month");
+    let rule = rule_of(&mut app, "Uno").unwrap();
+    assert_eq!((rule.interval, rule.every), (5, Every::Months { day: 28 }));
+
+    tap(&mut app, "repeat-unit-week");
+    type_number(&mut app, "6");
+    tap(&mut app, ("repeat-day", 3usize));
+    let rule = rule_of(&mut app, "Uno").unwrap();
+    assert_eq!(rule.interval, 6);
+    assert_eq!(
+        rule.every,
+        Every::Weeks(vec![Weekday::Monday, Weekday::Thursday])
+    );
+
+    type_number(&mut app, "7");
+    tap(&mut app, "repeat-from-done");
+    let rule = rule_of(&mut app, "Uno").unwrap();
+    assert_eq!((rule.interval, rule.from), (7, recurrence::From::Done));
+
+    // With the keyboard: the number, Tab to the unit, Space.
+    tap(&mut app, "repeat-from-due");
+    type_number(&mut app, "8");
+    key(&mut app, "tab");
+    key(&mut app, "space");
+    assert_eq!(rule_of(&mut app, "Uno").unwrap().interval, 8);
+}
+
+#[gpui_kit::test]
+fn two_days_pressed_one_after_the_other_both_stay(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", WIDE);
+    add_all(&mut app, &["Uno"]);
+    custom(&mut app);
+    // Both presses before anything is drawn again.
+    app.cx.update(|window, cx| {
+        window.click(("repeat-day", 2usize), cx);
+        window.click(("repeat-day", 4usize), cx);
+    });
+    app.frame();
+    assert_eq!(
+        rule_of(&mut app, "Uno").unwrap().every,
+        Every::Weeks(vec![Weekday::Monday, Weekday::Wednesday, Weekday::Friday])
+    );
+}
+
+#[gpui_kit::test]
+fn a_number_half_written_then_the_menu_the_date_or_completing(cx: &mut TestAppContext) {
+    // The menu wins.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", WIDE);
+    add_all(&mut app, &["Uno"]);
+    custom(&mut app);
+    type_number(&mut app, "5");
+    choose(&mut app, "repeat-month");
+    assert_eq!(
+        rule_of(&mut app, "Uno"),
+        Some(Recurrence {
+            interval: 1,
+            every: Every::Months { day: 28 },
+            from: recurrence::From::Due
+        })
+    );
+
+    // No date, no rule.
+    custom(&mut app);
+    type_number(&mut app, "5");
+    write(&mut app, "date-input", "");
+    key(&mut app, "enter");
+    assert_eq!(rule_of(&mut app, "Uno"), None);
+    assert!(task(&mut app, "Uno").due.is_none());
+
+    // The next one has the new number.
+    dated(&mut app, "Uno", "hoy");
+    choose(&mut app, "repeat-custom");
+    type_number(&mut app, "3");
+    tap(&mut app, "detail-completed");
+    let next = pending_uno(&mut app);
+    let next = app.view.read_with(app.cx, |v, _| {
+        v.session
+            .tasks()
+            .iter()
+            .find(|t| t.id == next)
+            .unwrap()
+            .clone()
+    });
+    assert_eq!(next.recurrence.unwrap().interval, 3);
+}
+
+#[gpui_kit::test]
+fn a_rule_that_could_not_be_saved_does_not_stick_the_field_to_what_was_sent(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", WIDE);
+    add_all(&mut app, &["Uno"]);
+    custom(&mut app);
+    let id = task(&mut app, "Uno").id;
+    // Taken away by another way: the rule that comes back is another one.
+    app.view.update(app.cx, |v, cx| {
+        let today = v.today();
+        v.session.set_task_recurrence(&id, None, today);
+        cx.notify();
+    });
+    app.frame();
+    assert_eq!(field(&mut app), "Repetir: No se repite");
+    choose(&mut app, "repeat-custom");
+    assert_eq!(rule_of(&mut app, "Uno"), Some(weekly(&[Weekday::Monday])));
+}
+
+#[gpui_kit::test]
+fn closing_the_window_with_a_number_half_written_saves_it(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let mut app = on_tasks(cx, &tmp, "es", WIDE);
+        add_all(&mut app, &["Uno"]);
+        custom(&mut app);
+        type_number(&mut app, "9");
+        app.cx.update(|window, cx| {
+            app.view
+                .update(cx, |view, cx| view.request_close(window, cx));
+            window.remove_window();
+        });
+        app.cx.run_until_parked();
+    }
+    assert_eq!(stored(&tmp, "Uno").recurrence.unwrap().interval, 9);
+}

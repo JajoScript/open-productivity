@@ -87,6 +87,16 @@ impl AppView {
         }
     }
 
+    /// Saves at once the number written in the box of the rule, if it changes it.
+    pub(super) fn commit_repeat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = &self.detail else { return };
+        let (id, repeat) = (detail.id, detail.repeat.clone());
+        let rule = repeat.update(cx, |repeat, cx| repeat.take_commit(window, cx));
+        if let Some(rule) = rule {
+            self.save_repeat(id, Some(rule), window, cx);
+        }
+    }
+
     fn repeat_props(&self, task: &Task) -> RepeatProps {
         RepeatProps {
             settings: self.date_settings(),
@@ -250,8 +260,7 @@ impl AppView {
     pub(super) fn flush_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let (id, date, time) = (detail.id, detail.date.clone(), detail.time.clone());
-        let repeat = detail.repeat.clone();
-        repeat.update(cx, |repeat, cx| repeat.commit(window, cx));
+        self.commit_repeat(window, cx);
         self.save_title(id, window, cx);
         self.save_note(id, window, cx);
         date.update(cx, |date, cx| date.commit(window, cx));
@@ -290,6 +299,15 @@ impl AppView {
         self.session.set_task_recurrence(&id, rule, today);
         self.changed(cx);
         self.show_due(id, window, cx);
+        // What was passed on is saved, or not: what is stored rules the field again.
+        if let Some(task) = self.task(id)
+            && let Some(detail) = self.detail.as_ref().filter(|detail| detail.id == id)
+        {
+            let props = self.repeat_props(task);
+            detail
+                .repeat
+                .update(cx, |field, cx| field.saved(props, window, cx));
+        }
         cx.notify();
     }
 
@@ -503,8 +521,9 @@ impl AppView {
                 task.completed_at.is_some(),
             )
             .of(id)
-            .on_press(move |_, cx| {
-                app.update(cx, |this, cx| this.toggle_task(id, cx)).ok();
+            .on_press(move |window, cx| {
+                app.update(cx, |this, cx| this.toggle_task(id, window, cx))
+                    .ok();
             })
         };
         let title_row = div()
