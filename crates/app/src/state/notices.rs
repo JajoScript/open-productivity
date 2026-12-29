@@ -16,9 +16,6 @@ pub(super) enum Slot {
     Arrival,
     /// The last publication failed.
     Publish,
-    /// What completing a task that repeats said, or creating one; any change to a task or
-    /// going elsewhere makes it obsolete.
-    Completion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,11 +70,23 @@ impl Session {
         self.notices.first()
     }
 
-    /// Replaces the notices of the same kind as this one.
+    /// Replaces the notices of the same kind as this one. What the person just did goes
+    /// to the floating notice instead, which replaces the one before.
     pub(super) fn show(&mut self, notice: Notice) {
+        if notice.cause.is_event() {
+            self.show_toast(notice, false);
+            return;
+        }
         let slot = notice.cause.slot();
         self.notices.retain(|n| n.cause.slot() != slot);
         self.notices.push(notice);
+    }
+
+    /// Closes one notice of the top, and no other.
+    pub fn dismiss_notice(&mut self, index: usize) {
+        if index < self.notices.len() {
+            self.notices.remove(index);
+        }
     }
 
     pub(super) fn clear(&mut self, slot: Slot) {

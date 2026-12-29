@@ -324,36 +324,24 @@ fn the_marks_are_toggles_and_icons_in_the_row_and_the_box_completes(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn deleting_asks_first_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContext) {
+fn deleting_does_not_ask_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     {
         let mut app = on_tasks(cx, &tmp, "es", WIDE);
         add_all(&mut app, &["Uno", "Dos", "Tres"]);
         open(&mut app, "Dos");
         click(&mut app, "detail-delete");
-        assert_eq!(app.label("detail-confirm"), "¿Eliminar la tarea?");
-        assert!(has_focus(&mut app, "delete-cancel"));
-        click(&mut app, "delete-cancel");
         assert!(!app.present("detail-confirm"));
-        assert!(has_focus(&mut app, "detail-delete"));
-        key(&mut app, "enter");
-        key(&mut app, "escape");
-        assert!(!app.present("detail-confirm"));
-        assert!(app.present("detail"), "Esc closed only the question");
-        assert_eq!(titles(&mut app, false), ["Uno", "Dos", "Tres"]);
-
-        click(&mut app, "detail-delete");
-        click(&mut app, "delete-confirm");
         assert_eq!(titles(&mut app, false), ["Uno", "Tres"]);
         assert!(!app.present("detail"));
         assert!(!app.present("notice"));
+        assert_eq!(app.label("toast"), "Eliminada: «Dos».");
         let tres = row(&mut app, "Tres");
         assert!(has_focus(&mut app, tres));
 
         // The last one: the one before.
         open(&mut app, "Tres");
         click(&mut app, "detail-delete");
-        click(&mut app, "delete-confirm");
         let uno = row(&mut app, "Uno");
         assert!(has_focus(&mut app, uno));
 
@@ -361,7 +349,6 @@ fn deleting_asks_first_and_the_focus_goes_to_the_next_row(cx: &mut TestAppContex
         open(&mut app, "Uno");
         write(&mut app, "date-input", "hoy");
         click(&mut app, "detail-delete");
-        click(&mut app, "delete-confirm");
         assert!(titles(&mut app, false).is_empty());
         assert!(typing(&mut app));
         assert!(!app.present("notice"));
@@ -442,7 +429,6 @@ fn changes_in_the_detail_are_published(cx: &mut TestAppContext) {
     key(&mut app, "enter");
     one_more(&mut app, "date");
     click(&mut app, "detail-delete");
-    click(&mut app, "delete-confirm");
     one_more(&mut app, "delete");
 }
 

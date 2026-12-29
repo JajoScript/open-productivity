@@ -642,28 +642,14 @@ fn the_rows_say_how_many_are_done_in_every_list(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn deleting_the_task_says_how_many_steps_go_with_it(cx: &mut TestAppContext) {
+fn deleting_the_task_does_not_ask_and_takes_its_steps_with_it(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = with_steps(cx, &tmp, WIDE, &[]);
-    for (step, asked) in [
-        (None, "¿Eliminar la tarea?"),
-        (Some("A"), "¿Eliminar esta tarea y su subtarea?"),
-        (Some("B"), "¿Eliminar esta tarea y sus 2 subtareas?"),
-    ] {
-        if let Some(step) = step {
-            add_step(&mut app, step);
-        }
-        click(&mut app, "detail-delete");
-        assert_eq!(app.label("detail-confirm"), asked);
-        click(&mut app, "delete-cancel");
-    }
-    assert_eq!(
-        text::delete_question(Language::En, 2),
-        "Delete this task and its 2 subtasks?"
-    );
+    add_step(&mut app, "A");
+    add_step(&mut app, "B");
     write_step(&mut app, "a medias");
     click(&mut app, "detail-delete");
-    click(&mut app, "delete-confirm");
+    assert!(!app.present("detail-confirm"));
     assert_eq!(titles(&mut app, false), ["Dos"]);
     let dos: ElementId = row(&mut app, "Dos");
     assert!(has_focus(&mut app, dos));

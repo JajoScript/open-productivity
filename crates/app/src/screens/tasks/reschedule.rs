@@ -107,6 +107,11 @@ impl Reschedule {
         self.button.is_focused(window) || self.menu.contains_focused(window, cx)
     }
 
+    /// The menu or the calendar is showing.
+    pub fn is_open(&self, cx: &App) -> bool {
+        self.open || self.calendar.read(cx).is_open()
+    }
+
     /// Closes what is open, without moving the focus.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.close_menu(cx);

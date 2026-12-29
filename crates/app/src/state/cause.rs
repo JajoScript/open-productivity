@@ -12,6 +12,7 @@ use open_productivity_core::Due;
 use open_productivity_core::dates::Date;
 
 use super::notices::Slot;
+use super::undo::Undoable;
 use crate::state::clock::Stamp;
 
 /// Why a notice exists. Kept as data, not text, so it follows the interface language.
@@ -87,6 +88,28 @@ pub enum Cause {
         title: String,
         next: Date,
     },
+    Completed {
+        title: String,
+    },
+    /// A completed task was marked pending again.
+    Reopened {
+        title: String,
+    },
+    Deleted {
+        title: String,
+    },
+    StepDeleted {
+        title: String,
+    },
+    /// The overdue tasks were moved to `date`.
+    Rescheduled {
+        count: usize,
+        date: Date,
+    },
+    /// What undoing brought back.
+    Undone(Undoable),
+    /// The thing to undo was changed afterwards.
+    TooLate,
 }
 
 /// Why a copy of another computer could not be used.
@@ -105,9 +128,25 @@ impl Cause {
                 Slot::Arrival
             }
             Cause::PublishFailed => Slot::Publish,
-            Cause::Repeats { .. } | Cause::Created { .. } => Slot::Completion,
             _ => Slot::General,
         }
+    }
+
+    /// What the person just did or undid: it floats at the bottom and goes by itself. The
+    /// rest are problems and news from other computers, which stay where they are.
+    pub(super) fn is_event(&self) -> bool {
+        matches!(
+            self,
+            Cause::Created { .. }
+                | Cause::Repeats { .. }
+                | Cause::Completed { .. }
+                | Cause::Reopened { .. }
+                | Cause::Deleted { .. }
+                | Cause::StepDeleted { .. }
+                | Cause::Rescheduled { .. }
+                | Cause::Undone(_)
+                | Cause::TooLate
+        )
     }
 
     /// Notices that a later successful save makes obsolete.

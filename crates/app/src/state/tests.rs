@@ -534,7 +534,7 @@ fn creating_a_task_from_a_line_keeps_it_whole_and_tells_it_only_if_asked() {
         session.groups(),
     );
     assert!(session.create_task(&read, today, false).is_some());
-    assert!(session.notices().is_empty());
+    assert!(session.toast().is_none());
     let task = session.tasks().last().unwrap().clone();
     assert_eq!(task.title, "Comprar pan");
     assert_eq!(task.group, Some(home));
@@ -543,10 +543,16 @@ fn creating_a_task_from_a_line_keeps_it_whole_and_tells_it_only_if_asked() {
     assert!(due.time.is_some());
     let (_, cause) = session.create_task(&read, today, true).unwrap();
     assert!(matches!(cause, Cause::Created { place: Some(ref place), .. } if place == "Hogar"));
-    assert_eq!(session.notices().len(), 1);
-    // Going to another list makes it obsolete, as with the one of a repeating task.
-    session.go_to(Section::Tasks(TaskList::Today));
+    // What was done is said at the bottom, not among the problems of the top.
     assert!(session.notices().is_empty());
+    assert!(matches!(
+        session.toast().map(|toast| &toast.notice.cause),
+        Some(Cause::Created { .. })
+    ));
+    assert!(!session.toast().unwrap().undo, "creating is not undone");
+    // Going to another list does not take it away: it goes by itself.
+    session.go_to(Section::Tasks(TaskList::Today));
+    assert!(session.toast().is_some());
     // Nothing but data is no task, and no error.
     let only_data = open_productivity_core::quick_add::parse(
         "mañana #hogar",

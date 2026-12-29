@@ -507,7 +507,7 @@ fn enter_creates_closes_and_says_what_was_created(cx: &mut TestAppContext) {
         key(&mut app, "enter");
         assert!(!is_open(&mut app));
         assert_eq!(line(&mut app), "", "the line is empty for the next time");
-        let said = app.label("notice");
+        let said = app.label("toast");
         match language {
             Language::Es => assert_eq!(
                 said,
@@ -556,34 +556,35 @@ fn the_notice_has_a_variant_for_each_thing_a_task_can_have(cx: &mut TestAppConte
         key(&mut app, "ctrl-n");
         type_in(&mut app, written);
         key(&mut app, "enter");
-        assert_eq!(app.label("notice"), said);
+        assert_eq!(app.label("toast"), said);
     }
     // A very long title is cut.
     key(&mut app, "ctrl-n");
     type_in(&mut app, &"larguísimo ".repeat(12));
     key(&mut app, "enter");
-    let said = app.label("notice");
+    let said = app.label("toast");
     assert!(said.contains('…') && said.chars().count() < 80, "{said}");
 }
 
 #[gpui_kit::test]
-fn the_notice_goes_with_the_rules_of_the_one_of_a_task_that_repeats(cx: &mut TestAppContext) {
+fn the_notice_of_a_created_task_floats_and_stays_wherever_the_person_goes(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     seed(&tmp);
     let mut app = opened(cx, &tmp, "es", BIG);
     type_in(&mut app, "Llamar");
     key(&mut app, "enter");
-    assert!(app.present("notice"));
-    // Another list is another place: it goes.
-    click(&mut app, "nav-home");
+    assert!(app.present("toast"));
+    // It is not one of the top, and it has nothing to undo: creating is not undone.
     assert!(!app.present("notice"));
+    assert!(!app.present("toast-undo"));
+    click(&mut app, "nav-home");
+    assert!(app.present("toast"), "told over Home too");
     key(&mut app, "ctrl-n");
     type_in(&mut app, "Escribir");
     key(&mut app, "enter");
-    assert!(app.present("notice"), "told over Home too");
-    // Any other change of a task also makes it obsolete.
+    assert_eq!(app.label("toast"), "Creada: «Escribir» en Entrada.");
     key(&mut app, "ctrl-2");
-    assert!(!app.present("notice"));
+    assert!(app.present("toast"), "another list does not take it away");
 }
 
 #[gpui_kit::test]

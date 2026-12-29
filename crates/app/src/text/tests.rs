@@ -3,6 +3,7 @@
 use super::repeat::ordinal;
 use super::*;
 use crate::state::cause::{Cause, ProblemKind};
+use crate::state::undo::Undoable;
 use open_productivity_core::dates::Date;
 use open_productivity_core::{Every, Language, Recurrence, Weekday};
 use std::path::PathBuf;
@@ -177,6 +178,29 @@ fn every_cause_reads_differently_in_each_language() {
             recurrence: None,
             first: Weekday::Monday,
         },
+        Cause::Completed {
+            title: "Comprar pan".into(),
+        },
+        Cause::Reopened {
+            title: "Comprar pan".into(),
+        },
+        Cause::Deleted {
+            title: "Comprar pan".into(),
+        },
+        Cause::StepDeleted {
+            title: "Pagar".into(),
+        },
+        Cause::Rescheduled {
+            count: 3,
+            date: Date::constant(2026, 12, 30),
+        },
+        Cause::Undone(Undoable::Completed("Comprar pan".into())),
+        Cause::Undone(Undoable::Reopened("Comprar pan".into())),
+        Cause::Undone(Undoable::Deleted("Comprar pan".into())),
+        Cause::Undone(Undoable::StepDeleted("Pagar".into())),
+        Cause::Undone(Undoable::Rescheduled(1)),
+        Cause::Undone(Undoable::Rescheduled(3)),
+        Cause::TooLate,
     ];
     for c in &causes {
         let es = cause(Language::Es, c);
@@ -297,10 +321,10 @@ fn the_notice_of_a_task_that_comes_back_cuts_a_long_title() {
     };
     assert_eq!(
         cause(Language::Es, &short),
-        "Completada. «Sacar la basura» vuelve el jue 2026-12-31."
+        "Completada: «Sacar la basura». Vuelve el jue 2026-12-31."
     );
     assert_eq!(
         cause(Language::En, &short),
-        "Completed. “Sacar la basura” comes back on Thu 2026-12-31."
+        "Completed: “Sacar la basura”. Comes back on Thu 2026-12-31."
     );
 }

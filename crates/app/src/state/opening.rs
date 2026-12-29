@@ -88,6 +88,9 @@ impl Session {
             device,
             screen: Screen::Welcome,
             notices: Vec::new(),
+            toast: None,
+            toast_count: 0,
+            undo_stack: Vec::new(),
             section: Section::Home,
             last_list: TaskList::Today,
             database: None,
@@ -219,6 +222,7 @@ impl Session {
         } = ready;
         let remembered = self.prefs.remember_recent(&workspace.name, &opening.root);
         self.database = Some(database);
+        self.forget_undo();
         // Those of the workspace before are not to be kept if these cannot be read.
         self.tasks.clear();
         self.groups.clear();
@@ -256,6 +260,7 @@ impl Session {
         let versions = versions.clone();
         let problems = conflict.arrival.problems.clone();
         self.database = None;
+        self.forget_undo();
         self.dirty = false;
         self.clear(Slot::General);
         self.show_arrival(None, &problems);
@@ -319,6 +324,7 @@ impl Session {
         self.screen = Screen::Welcome;
         self.section = Section::Home;
         self.database = None;
+        self.forget_undo();
         self.dirty = false;
         self.clear(Slot::General);
         self.clear(Slot::Arrival);

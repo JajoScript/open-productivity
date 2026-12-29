@@ -13,6 +13,9 @@ mod publish;
 mod screen_tests;
 #[cfg(test)]
 mod tests;
+pub(crate) mod toast;
+#[cfg(test)]
+mod toast_tests;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -29,7 +32,7 @@ use gpui_kit::{
 
 use open_productivity_core::{TaskId, ThemePreference};
 
-use self::actions::{NewTask, Numbered, OpenSettings, ToggleSidebar};
+use self::actions::{NewTask, Numbered, OpenSettings, ToggleSidebar, UndoLast};
 use self::draw::{clock_props, locale, sidebar_props, tones};
 use crate::app::background::Work;
 use crate::app::panel::Panel;
@@ -106,6 +109,10 @@ pub struct AppView {
     pub(crate) motions: motions::Motions,
     /// The notices last drawn, to show them leaving.
     said: Vec<Notice>,
+    /// The notice at the bottom: its time, its buttons and what it was.
+    pub(crate) toasts: toast::ToastState,
+    /// Ctrl+Z was pressed where no field has the focus.
+    want_undo: bool,
     /// The task whose detail is shown.
     pub(crate) detail: Option<task_detail::TaskDetail>,
     work: Work,
@@ -187,7 +194,10 @@ impl AppView {
             this.system_appearance_changed(window.appearance(), cx);
         });
         // Back on the window after the computer slept: the clock may be minutes behind.
-        let activation = cx.observe_window_activation(window, |this, _, cx| this.refresh_clock(cx));
+        let activation = cx.observe_window_activation(window, |this, _, cx| {
+            this.refresh_clock(cx);
+            this.window_activity_changed(cx);
+        });
         // App-level handlers, so they run whichever control has the focus (or none).
         let view = cx.weak_entity();
         App::on_action(cx, {
@@ -219,6 +229,18 @@ impl AppView {
                     if !this.quick.open {
                         this.numbered_shortcut(action.0, cx)
                     }
+                })
+                .ok();
+            }
+        });
+        App::on_action(cx, {
+            let view = view.clone();
+            move |_: &UndoLast, cx| {
+                // Where no field has the focus: it is done on the next frame, which has
+                // the window.
+                view.update(cx, |this, cx| {
+                    this.want_undo = true;
+                    cx.notify();
                 })
                 .ok();
             }
@@ -359,6 +381,8 @@ impl AppView {
             announcement: SharedString::default(),
             motions: motions::Motions::default(),
             said: Vec::new(),
+            toasts: toast::ToastState::new(cx),
+            want_undo: false,
             detail: None,
             work,
             versions_scroll: ScrollHandle::default(),

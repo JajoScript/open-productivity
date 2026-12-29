@@ -24,7 +24,6 @@ use crate::design::lettering::{self, Lettering};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::screens::layout;
-use crate::screens::notices::notices;
 use crate::text;
 
 /// The cell with the logotype and the sentence under it.
@@ -235,7 +234,8 @@ impl AppView {
 
         // The notice and the typed path go in the empty cell next to the actions: nothing
         // above moves when they appear.
-        let notices = notices(self.session.notices(), l, p, true);
+        let shown_notices = self.session.notices().to_vec();
+        let notices = self.top_notices(&shown_notices, true, p, cx);
         let field = self
             .manual
             .map(|create| self.path_entry(create, window, cx));
@@ -395,7 +395,8 @@ impl AppView {
                     .child(open),
             );
 
-        let notices = notices(self.session.notices(), l, p, true);
+        let shown_notices = self.session.notices().to_vec();
+        let notices = self.top_notices(&shown_notices, true, p, cx);
         let field = self
             .manual
             .map(|create| self.path_entry(create, window, cx));

@@ -21,7 +21,6 @@ use crate::components::parts::{breakable_name, display, follow, grid_cell};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::screens::layout;
-use crate::screens::notices::notices;
 use crate::state::Screen;
 use crate::state::clock::Stamp;
 use crate::text;
@@ -124,6 +123,8 @@ impl AppView {
             );
 
         let scroll = self.versions_scroll.clone();
+        let shown = self.session.notices().to_vec();
+        let top = self.top_notices(&shown, true, p, cx);
         let rows = screen.versions.iter().enumerate().map(|(index, version)| {
             let stamp = Stamp::new(version.changed_at, &now);
             let device = version.device.name.clone();
@@ -222,16 +223,14 @@ impl AppView {
 
         let list = div()
             .v_flex()
-            .child(
-                div().children(notices(self.session.notices(), l, p, true).map(|list| {
-                    div()
-                        .px(px(lay.pad_x))
-                        .py(px(ITEM_GAP))
-                        .border_b_1()
-                        .border_color(rule)
-                        .child(list)
-                })),
-            )
+            .child(div().children(top.map(|list| {
+                div()
+                    .px(px(lay.pad_x))
+                    .py(px(ITEM_GAP))
+                    .border_b_1()
+                    .border_color(rule)
+                    .child(list)
+            })))
             .children(rows);
         let versions = div()
             .id("versions")

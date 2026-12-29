@@ -42,6 +42,14 @@ pub const WEEKDAY_HEIGHT: f32 = 20.;
 /// The preview of the week in the settings.
 pub const WEEK_HEIGHT: f32 = 56.;
 
+// Notices.
+/// A line of the text of a notice. The icon, the actions and the button that closes it are
+/// centered on the first one: `NOTICE_FIRST` is the height of the tallest of them.
+pub const NOTICE_LINE: f32 = 20.;
+pub const NOTICE_FIRST: f32 = CHIP_HEIGHT;
+/// The widest the notice at the bottom gets.
+pub const NOTICE_MAX_WIDTH: f32 = 560.;
+
 // Squares.
 /// A button with only an icon.
 pub const ICON_BUTTON: f32 = 32.;

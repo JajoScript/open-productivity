@@ -897,9 +897,9 @@ fn the_next_of_one_that_repeats_arrives_as_the_completed_one_leaves_and_the_noti
     let one = id_of(&mut app, "Uno");
     repeating(&mut app, one);
     run(&mut app, DONE);
-    assert!(!app.present("notice"));
+    assert!(!app.present("toast"));
     toggle(&mut app, one);
-    assert!(app.present("notice"));
+    assert!(app.present("toast"));
     let next = app.view.read_with(app.cx, |v, _| {
         let tasks = v.session.tasks();
         let next = tasks
@@ -944,5 +944,5 @@ fn the_next_does_not_arrive_in_a_list_it_does_not_belong_to(cx: &mut TestAppCont
         run(&mut app, 100 * MS);
     }
     assert!(!app.present(row_id(next)));
-    assert!(app.present("notice"));
+    assert!(app.present("toast"));
 }

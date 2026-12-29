@@ -10,7 +10,8 @@ use open_productivity_core::quick_add::QuickTask;
 
 use super::Session;
 use super::cause::Cause;
-use super::notices::{Notice, Slot};
+use super::notices::Notice;
+use super::undo::Undoable;
 
 impl Session {
     /// Pending first, then completed, each in the order they were written.
@@ -103,8 +104,20 @@ impl Session {
         let before = self.tasks.clone();
         let Some(db) = &mut self.database else { return };
         match db.reschedule(ids, date) {
-            Ok((after, _)) if after.iter().all(|task| before.contains(task)) => {}
-            Ok(_) => self.task_saved(),
+            Ok((after, undo)) => {
+                let count = after.iter().filter(|task| !before.contains(task)).count();
+                if count == 0 {
+                    return;
+                }
+                self.task_saved();
+                if let Some(undo) = undo {
+                    self.remember(
+                        undo,
+                        Undoable::Rescheduled(count),
+                        Cause::Rescheduled { count, date },
+                    );
+                }
+            }
             Err(e) => self.task_failed(&e),
         }
     }
@@ -125,15 +138,28 @@ impl Session {
             .map(|task| task.title.clone());
         let db = self.database.as_mut()?;
         match db.set_task_completed(id, completed, now) {
-            Ok((next, _)) => {
+            Ok((next, undo)) => {
                 self.task_saved();
-                let next = next.filter(|_| completed)?;
-                let date = next.due?.date;
-                self.show(Notice::info(Cause::Repeats {
-                    title: title.unwrap_or_default(),
-                    next: date,
-                }));
-                Some(next)
+                let title = title.unwrap_or_default();
+                let next = next.filter(|_| completed);
+                let date = next.as_ref().and_then(|next| next.due).map(|due| due.date);
+                if let Some(undo) = undo {
+                    let (what, cause) = match (completed, date) {
+                        (false, _) => {
+                            (Undoable::Reopened(title.clone()), Cause::Reopened { title })
+                        }
+                        (true, Some(next)) => (
+                            Undoable::Completed(title.clone()),
+                            Cause::Repeats { title, next },
+                        ),
+                        (true, None) => (
+                            Undoable::Completed(title.clone()),
+                            Cause::Completed { title },
+                        ),
+                    };
+                    self.remember(undo, what, cause);
+                }
+                next
             }
             Err(e) => {
                 self.task_failed(&e);
@@ -202,12 +228,23 @@ impl Session {
 
     /// `true` if the task is gone from the list.
     pub fn delete_task(&mut self, id: &TaskId) -> bool {
+        let title = self
+            .tasks
+            .iter()
+            .find(|task| task.id == *id)
+            .map(|task| task.title.clone())
+            .unwrap_or_default();
         let Some(db) = &mut self.database else {
             return false;
         };
         match db.delete_task(id) {
-            Ok(_) => {
+            Ok(undo) => {
                 self.task_saved();
+                self.remember(
+                    undo,
+                    Undoable::Deleted(title.clone()),
+                    Cause::Deleted { title },
+                );
                 true
             }
             Err(e) => {
@@ -286,12 +323,24 @@ impl Session {
 
     /// `true` if the step is gone.
     pub fn delete_subtask(&mut self, id: &TaskId) -> bool {
+        let title = self
+            .tasks
+            .iter()
+            .flat_map(|task| &task.subtasks)
+            .find(|step| step.id == *id)
+            .map(|step| step.title.clone())
+            .unwrap_or_default();
         let Some(db) = &mut self.database else {
             return false;
         };
         match db.delete_subtask(id) {
-            Ok(_) => {
+            Ok(undo) => {
                 self.task_saved();
+                self.remember(
+                    undo,
+                    Undoable::StepDeleted(title.clone()),
+                    Cause::StepDeleted { title },
+                );
                 true
             }
             Err(e) => {
@@ -303,12 +352,11 @@ impl Session {
 
     pub(super) fn task_saved(&mut self) {
         self.clear_save_failure();
-        self.clear(Slot::Completion);
         self.dirty = true;
         self.read_tasks();
     }
 
-    fn task_failed(&mut self, error: &TaskError) {
+    pub(super) fn task_failed(&mut self, error: &TaskError) {
         self.show(Notice::warning(Cause::TaskNotSaved(error.to_string())));
         self.read_tasks();
     }

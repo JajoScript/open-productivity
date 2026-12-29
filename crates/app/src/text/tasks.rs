@@ -45,18 +45,6 @@ pub fn delete_task(l: Language) -> &'static str {
     pick(l, "Eliminar tarea", "Delete task")
 }
 
-/// The question before deleting a task that has `steps` subtasks.
-pub fn delete_question(l: Language, steps: usize) -> String {
-    match (l, steps) {
-        (Language::Es, 0) => "¿Eliminar la tarea?".into(),
-        (Language::En, 0) => "Delete the task?".into(),
-        (Language::Es, 1) => "¿Eliminar esta tarea y su subtarea?".into(),
-        (Language::En, 1) => "Delete this task and its subtask?".into(),
-        (Language::Es, n) => format!("¿Eliminar esta tarea y sus {n} subtareas?"),
-        (Language::En, n) => format!("Delete this task and its {n} subtasks?"),
-    }
-}
-
 pub fn subtasks(l: Language) -> &'static str {
     pick(l, "Subtareas", "Subtasks")
 }
