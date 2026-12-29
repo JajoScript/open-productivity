@@ -368,9 +368,9 @@ fn the_sidebar_works_with_the_keyboard(cx: &mut TestAppContext) {
         window.press("enter", cx);
         assert!(settings_open(window));
         assert_eq!(window.find_by_label("Configuración").selected(), Some(true));
-        // The button of the new task is between the sections and the settings.
+        // The button of the commands is between the sections and the settings.
         window.press("shift-tab", cx);
-        assert_eq!(window.find("nav-new-task").focused(), Some(true));
+        assert_eq!(window.find("nav-commands").focused(), Some(true));
         window.press("shift-tab", cx);
         window.press("enter", cx);
         assert!(window.try_find("tasks").is_some());

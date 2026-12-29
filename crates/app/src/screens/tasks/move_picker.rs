@@ -21,6 +21,7 @@ use gpui_kit::{
 use open_productivity_core::{GroupId, TaskId};
 
 use crate::app::view::AppView;
+use crate::components::matching::fold;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions;
@@ -87,26 +88,6 @@ struct Place {
     group: Option<GroupId>,
     name: SharedString,
     icon: &'static [u8],
-}
-
-/// Lower case and without accents, to compare what is written with a name.
-fn fold(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
-            'é' | 'è' | 'ë' | 'ê' => 'e',
-            'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
-            'ú' | 'ù' | 'ü' | 'û' => 'u',
-            'ñ' => 'n',
-            'ç' => 'c',
-            // A decomposed accent.
-            '\u{300}'..='\u{36f}' => '\0',
-            _ => c,
-        })
-        .filter(|&c| c != '\0')
-        .collect()
 }
 
 impl AppView {
