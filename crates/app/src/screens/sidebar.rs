@@ -9,6 +9,7 @@ use gpui_kit::{
 
 use open_productivity_core::Language;
 
+use crate::app::view::AppView;
 use crate::components::controls::{IconButton, NavItem};
 use crate::design::fonts;
 use crate::design::scale::*;
@@ -16,7 +17,6 @@ use crate::design::theme::{self, color};
 use crate::screens::tasks::task_panel::LINES_ICON;
 use crate::state::Section;
 use crate::text;
-use crate::view::AppView;
 
 #[derive(Clone, PartialEq)]
 pub struct SidebarProps {

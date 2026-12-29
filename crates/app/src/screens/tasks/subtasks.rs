@@ -25,6 +25,7 @@ use gpui_kit::{
 
 use open_productivity_core::{Subtask, Task, TaskId};
 
+use crate::app::view::AppView;
 use crate::components::controls::{CheckBox, Glyph, IconButton, Line, focus_line, focus_visible};
 use crate::components::parts::{breakable_name, label_text};
 use crate::design::scale::*;
@@ -36,7 +37,6 @@ use crate::screens::tasks::list::paste_in_one_line;
 use crate::screens::tasks::motions::StepFace;
 use crate::screens::tasks::task_detail::{TaskDetail, one_line, redraw_on_new_width};
 use crate::text;
-use crate::view::AppView;
 
 /// What of the section has to be brought into view on the next frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

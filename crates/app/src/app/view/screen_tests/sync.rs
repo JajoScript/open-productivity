@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use open_productivity_core::Weekday;
 
 use super::*;
+use crate::app::background::Work;
+use crate::app::work::{open_job, resolve_job};
 use crate::state::Cause;
 use crate::testing::{Machine, publish, session_on};
-use crate::view::background::Work;
-use crate::work::{open_job, resolve_job};
 
 /// The slow parts, and what they were asked to do.
 #[derive(Clone, Default)]
@@ -65,7 +65,7 @@ impl Spy {
             })
         });
         let spy = self.clone();
-        let publish = Rc::new(move |cx: &App, job: crate::work::PublishJob| {
+        let publish = Rc::new(move |cx: &App, job: crate::app::work::PublishJob| {
             spy.started.lock().unwrap().push(job.workspace.name.clone());
             let now = spy.in_flight.fetch_add(1, SeqCst) + 1;
             spy.most_at_once.fetch_max(now, SeqCst);

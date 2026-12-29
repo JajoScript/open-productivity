@@ -6,7 +6,7 @@ use gpui_kit::component::{StyledExt as _, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, WeakEntity, div, px, svg};
 
-use super::AppView;
+use super::view::AppView;
 use crate::design::logo;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};

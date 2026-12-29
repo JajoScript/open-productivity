@@ -20,13 +20,13 @@ use gpui_kit::{
 
 use open_productivity_core::{GroupId, TaskId};
 
+use crate::app::view::AppView;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions;
 use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::TaskList;
 use crate::text;
-use crate::view::AppView;
 
 /// What opened the list.
 #[derive(Clone, Copy, PartialEq, Eq)]

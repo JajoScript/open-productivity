@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, StyleRefinement, WeakEntity, Window, div};
 
-use super::AppView;
+use super::view::AppView;
 
 type Build<P> = fn(&P, &WeakEntity<AppView>, &mut Window, &mut App) -> AnyElement;
 

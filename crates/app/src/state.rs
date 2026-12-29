@@ -2,6 +2,8 @@
 
 //! Application state and its transitions. No window code, so it is tested directly.
 
+pub(crate) mod clock;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -16,9 +18,11 @@ use open_productivity_core::Due;
 use open_productivity_core::dates::Date;
 use open_productivity_core::quick_add::QuickTask;
 
-use crate::clock::{Moment, Stamp};
+use crate::app::work::{
+    Conflict, OpenRequest, Opened, PublishJob, Ready, ResolveRequest, Resolved,
+};
+use crate::state::clock::{Moment, Stamp};
 use crate::text;
-use crate::work::{Conflict, OpenRequest, Opened, PublishJob, Ready, ResolveRequest, Resolved};
 
 const APP_DIR: &str = "open-productivity";
 
@@ -1312,7 +1316,7 @@ impl Session {
 
     fn run(&mut self, started: Option<Started>) {
         if let Some(Started { token, request }) = started {
-            let opened = crate::work::open_job(request);
+            let opened = crate::app::work::open_job(request);
             self.finish_open(token, opened, &Moment::now());
         }
     }
@@ -1329,7 +1333,7 @@ impl Session {
 
     pub fn choose(&mut self, index: usize) {
         if let Some(request) = self.choose_version(index) {
-            let resolved = crate::work::resolve_job(request);
+            let resolved = crate::app::work::resolve_job(request);
             self.finish_resolve(resolved, &Moment::now());
         }
     }
@@ -2381,7 +2385,7 @@ mod tests {
         assert!(at_a.choose_version(1).is_none());
         at_a.cancel_conflict();
         assert!(matches!(&at_a.screen, Screen::Conflict(s) if s.resolving));
-        let resolved = crate::work::resolve_job(request);
+        let resolved = crate::app::work::resolve_job(request);
         at_a.finish_resolve(resolved, &Moment::now());
         assert_eq!(open_name(&at_a), Some("Shared"));
     }
@@ -2499,7 +2503,7 @@ mod tests {
         let started = session.begin_last_workspace().expect("a last workspace");
         assert!(session.opening().is_some());
         assert!(session.begin_last_workspace().is_none());
-        let opened = crate::work::open_job(started.request);
+        let opened = crate::app::work::open_job(started.request);
         assert!(session.finish_open(started.token, opened, &Moment::now()));
         assert_eq!(open_name(&session), Some("w"));
         assert!(session.opening().is_none());
@@ -2515,7 +2519,7 @@ mod tests {
         assert!(session.opening().unwrap().visible);
         session.cancel_opening();
         assert!(session.opening().is_none());
-        let late = crate::work::open_job(first.request);
+        let late = crate::app::work::open_job(first.request);
         assert!(!session.finish_open(first.token, late, &Moment::now()));
         assert!(matches!(session.screen, Screen::Welcome));
 
@@ -2525,9 +2529,9 @@ mod tests {
         assert!(!session.opening().unwrap().visible);
         session.reveal_opening(slow.token);
         assert!(!session.opening().unwrap().visible, "only the current one");
-        let fast_done = crate::work::open_job(fast.request);
+        let fast_done = crate::app::work::open_job(fast.request);
         assert!(session.finish_open(fast.token, fast_done, &Moment::now()));
-        let slow_done = crate::work::open_job(slow.request);
+        let slow_done = crate::app::work::open_job(slow.request);
         assert!(!session.finish_open(slow.token, slow_done, &Moment::now()));
         assert_eq!(open_name(&session), Some("b"));
     }
@@ -2542,7 +2546,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         let mut session = session_on(&a);
         let started = session.begin_last_workspace().unwrap();
-        let opened = crate::work::open_job(started.request);
+        let opened = crate::app::work::open_job(started.request);
         assert!(session.finish_open(started.token, opened, &Moment::now()));
         let notice = session.notice().unwrap();
         assert_eq!(notice.kind, NoticeKind::Warning);

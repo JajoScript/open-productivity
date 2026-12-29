@@ -11,15 +11,15 @@ use gpui_kit::{
 
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
-use crate::clock::WeekDay;
+use crate::app::view::AppView;
 use crate::components::controls::{OnPress, Segment, segmented};
 use crate::components::parts::{display_title, grid_cell, scrolling, title};
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::screens::layout;
+use crate::state::clock::WeekDay;
 use crate::text;
-use crate::view::AppView;
 
 #[derive(Clone, PartialEq)]
 pub struct SettingsProps {

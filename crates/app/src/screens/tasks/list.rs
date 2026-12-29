@@ -23,6 +23,7 @@ use std::time::Duration;
 use open_productivity_core::dates::Date;
 use open_productivity_core::{Group, GroupId, Language, Task, TaskId, task_lists};
 
+use crate::app::view::AppView;
 use crate::components::controls::{Chip, ChipLook, Disclosure, framed_field_focus};
 use crate::components::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use crate::design::scale::*;
@@ -37,7 +38,6 @@ use crate::screens::tasks::move_picker;
 use crate::screens::tasks::rows::merge;
 use crate::state::{Section, TaskList};
 use crate::text;
-use crate::view::AppView;
 
 pub(crate) fn row_id(id: TaskId) -> ElementId {
     ElementId::Name(format!("task-{id}").into())

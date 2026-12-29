@@ -21,6 +21,7 @@ use gpui_kit::{
 
 use open_productivity_core::{GroupId, TaskId};
 
+use crate::app::view::{AppView, inner_bounds};
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
@@ -30,7 +31,6 @@ use crate::screens::tasks::drop_target::{
 };
 use crate::screens::tasks::list::Part;
 use crate::state::TaskList;
-use crate::view::{AppView, inner_bounds};
 
 /// Longest time one scroll step accounts for, so a stalled frame does not cause a jump.
 const MAX_STEP: Duration = Duration::from_millis(50);

@@ -23,6 +23,7 @@ use gpui_kit::{
 use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Due, Language, Recurrence, Task, TaskChange, TaskId};
 
+use crate::app::view::AppView;
 use crate::components::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
 use crate::components::date_picker::{DateField, DateSettings, TimeField};
 use crate::components::parts::label_text;
@@ -37,7 +38,6 @@ use crate::screens::tasks::subtasks::Steps;
 use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::{Section, TaskList};
 use crate::text;
-use crate::view::AppView;
 
 /// The fields of the task that is open. A new one for each task, so nothing typed for one
 /// reaches another.

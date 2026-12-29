@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-mod background;
-pub(crate) mod panel;
-mod title_bar;
-
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -26,9 +22,10 @@ use gpui_kit::{
 
 use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
 
-use self::background::Work;
-use self::panel::{Panel, show};
-use crate::clock::Moment;
+use crate::app::background::Work;
+use crate::app::panel::{Panel, show};
+use crate::app::title_bar;
+use crate::app::work::{Opened, PublishQueue, Resolved};
 use crate::components::cell_field::{CellField, DEFAULT_FPS, Tones};
 use crate::components::{date_picker, parts};
 use crate::design::cells::Field;
@@ -39,9 +36,9 @@ use crate::screens::tasks::{
     controls, drag, list, motions, move_picker, reschedule, task_detail, task_panel,
 };
 use crate::screens::{home, layout, notices, quick_add, settings, sidebar, welcome};
+use crate::state::clock::Moment;
 use crate::state::{Notice, Screen, Section, Session, Started, TaskList, parse_typed_path};
 use crate::text;
-use crate::work::{Opened, PublishQueue, Resolved};
 
 /// How long an opening takes before the window says what it is waiting for.
 const OPENING_WAIT: Duration = Duration::from_millis(400);
@@ -446,7 +443,7 @@ impl AppView {
     }
 
     /// The module of the tasks, on what was seen last of it.
-    pub(super) fn open_tasks(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_tasks(&mut self, cx: &mut Context<Self>) {
         self.go_to(Section::Tasks(self.session.last_list), cx);
     }
 

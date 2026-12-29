@@ -22,6 +22,7 @@ use gpui_kit::{
 
 use open_productivity_core::quick_add::{QuickTask, group_tag, matching_groups, parse};
 
+use crate::app::view::AppView;
 use crate::components::controls::framed_field_focus;
 use crate::components::controls::{
     Action, IconButton, Kind, Line, focus_line, focus_visible, wire_press,
@@ -35,7 +36,6 @@ use crate::screens::tasks::list::paste_in_one_line;
 use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::{Cause, Section, TaskList};
 use crate::text::{self, Datum};
-use crate::view::AppView;
 
 /// The parts of a line that can be taken off, in the order they are shown.
 const ORDER: [Datum; 4] = [Datum::Repeat, Datum::Date, Datum::Time, Datum::Group];

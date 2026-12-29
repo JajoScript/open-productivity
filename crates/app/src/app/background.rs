@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Task};
 
-use crate::work::{
+use crate::app::work::{
     OpenRequest, Opened, PublishJob, ResolveRequest, Resolved, open_job, resolve_job,
 };
 

@@ -25,6 +25,7 @@ use gpui_kit::{
 
 use open_productivity_core::{Group, GroupError, GroupId};
 
+use crate::app::view::AppView;
 use crate::components::controls::{
     Chip, ChipLook, IconButton, MenuItem, NavItem, OnPress, framed_field_focus,
 };
@@ -40,7 +41,6 @@ use crate::screens::tasks::list::pending_in;
 use crate::screens::tasks::motions::FoldKey;
 use crate::state::{Section, TaskList};
 use crate::text;
-use crate::view::AppView;
 
 /// The icons of the lists, written here: the ones the application carries do not have them.
 macro_rules! icon {

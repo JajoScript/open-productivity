@@ -15,7 +15,7 @@ use gpui_kit::{
     relative,
 };
 
-use crate::clock::Stamp;
+use crate::app::view::AppView;
 use crate::components::controls::{Action, Kind};
 use crate::components::parts::{breakable_name, display, follow, grid_cell};
 use crate::design::scale::*;
@@ -23,8 +23,8 @@ use crate::design::theme::{self, color};
 use crate::screens::layout;
 use crate::screens::notices::notices;
 use crate::state::Screen;
+use crate::state::clock::Stamp;
 use crate::text;
-use crate::view::AppView;
 
 impl AppView {
     /// The empty grid, and when the wait has gone on, what it is waiting for and a way out.

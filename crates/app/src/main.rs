@@ -6,7 +6,7 @@
     windows_subsystem = "windows"
 )]
 
-mod clock;
+mod app;
 mod components;
 mod design;
 mod screens;
@@ -14,14 +14,12 @@ mod state;
 #[cfg(test)]
 mod testing;
 mod text;
-mod view;
-mod work;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, Bounds, TaskExt as _, WindowBounds, px, size};
 
+use crate::app::view::AppView;
 use crate::state::{Dirs, Session};
-use crate::view::AppView;
 
 fn main() {
     let dirs = match Dirs::from_env() {
@@ -36,7 +34,7 @@ fn main() {
         .with_assets(design::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            view::bind_keys(cx);
+            app::view::bind_keys(cx);
             design::fonts::load(cx);
 
             // Closing the window ends the application.
