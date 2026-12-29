@@ -106,6 +106,8 @@ fn option(
         )
         .child(
             div()
+                .id(ElementId::Name(format!("{}-detail", item.id).into()))
+                .test_support()
                 .text_size(px(TEXT_SECONDARY))
                 .text_color(color(p.ink_soft))
                 .child(item.detail.clone()),

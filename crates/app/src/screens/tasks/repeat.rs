@@ -24,6 +24,7 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::recurrence::{self, MAX_INTERVAL};
 use open_productivity_core::{Every, Recurrence, Weekday};
 
+use crate::components::controls::OnPress;
 use crate::components::controls::choice::{ChoiceItem, choice_group};
 use crate::components::controls::glyph::Glyph;
 use crate::components::controls::icon_button::IconButton;
@@ -140,6 +141,28 @@ impl Props {
             .into_iter()
             .find(|choice| self.usual(*choice).as_ref() == Some(rule))
             .unwrap_or(Choice::Custom)
+    }
+
+    /// The dates the rule gives from the one of the task, each as if the one before were
+    /// completed on its day; from the day of completion, only the one that completing today
+    /// would give. With each, the day the rule wanted when the month is too short for it.
+    pub(super) fn upcoming(&self, rule: &Recurrence) -> Vec<(Date, Option<u8>)> {
+        let Some(due) = self.due else {
+            return Vec::new();
+        };
+        let today = self.settings.today;
+        if rule.from == recurrence::From::Done {
+            let next = rule.next(due, today);
+            return vec![(next, rule.adjusted_day(next, today))];
+        }
+        let mut dates = Vec::new();
+        let (mut from, mut done) = (due, today);
+        for _ in 0..3 {
+            let next = rule.next(from, done);
+            dates.push((next, rule.adjusted_day(next, from)));
+            (from, done) = (next, next);
+        }
+        dates
     }
 
     /// The rule that "Customize" starts from: each week, on the day of the date.
@@ -629,28 +652,6 @@ impl RepeatField {
         cx.notify();
     }
 
-    /// The dates the rule gives from the one of the task, each as if the one before were
-    /// completed on its day; from the day of completion, only the one that completing today
-    /// would give. With each, the day the rule wanted when the month is too short for it.
-    fn upcoming(&self, rule: &Recurrence) -> Vec<(Date, Option<u8>)> {
-        let Some(due) = self.props.due else {
-            return Vec::new();
-        };
-        let today = self.props.settings.today;
-        if rule.from == recurrence::From::Done {
-            let next = rule.next(due, today);
-            return vec![(next, rule.adjusted_day(next, today))];
-        }
-        let mut dates = Vec::new();
-        let (mut from, mut done) = (due, today);
-        for _ in 0..3 {
-            let next = rule.next(from, done);
-            dates.push((next, rule.adjusted_day(next, from)));
-            (from, done) = (next, next);
-        }
-        dates
-    }
-
     /// The options of "Other frequency": the count and its unit, the days, how the next date
     /// is counted and which dates come.
     fn customize(
@@ -755,7 +756,7 @@ impl RepeatField {
         let by_due = rule.from == recurrence::From::Due;
         let kept = self.props.with_from(rule, recurrence::From::Due);
         let counted_from_done = self.props.with_from(rule, recurrence::From::Done);
-        let choose = |from: recurrence::From| -> Rc<dyn Fn(&mut Window, &mut App)> {
+        let choose = |from: recurrence::From| -> OnPress {
             let view = view.clone();
             Rc::new(move |window, cx| view.update(cx, |field, cx| field.set_from(from, window, cx)))
         };
@@ -782,7 +783,7 @@ impl RepeatField {
             cx,
         );
 
-        let upcoming = self.upcoming(rule);
+        let upcoming = self.props.upcoming(rule);
         let next = (!upcoming.is_empty()).then(|| {
             let heading = if by_due {
                 text::repeat_upcoming(l)
@@ -806,7 +807,7 @@ impl RepeatField {
                 .id("repeat-next")
                 .test_support()
                 .role(Role::Group)
-                .aria_label(format!("{heading}: {}", lines.join("; ")))
+                .aria_label(heading)
                 .v_flex()
                 .gap(px(LABEL_GAP))
                 .pt(px(CONTROL_GAP))
@@ -817,6 +818,8 @@ impl RepeatField {
                     div()
                         .id(("repeat-next-date", at))
                         .test_support()
+                        .role(Role::Label)
+                        .aria_label(line.clone())
                         .text_size(px(TEXT_SECONDARY))
                         .text_color(color(p.ink))
                         .child(line)
