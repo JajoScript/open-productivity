@@ -163,6 +163,7 @@ impl Render for AppView {
         self.take_undo_request(window, cx);
         self.drawn = true;
         self.sync_quick(window, cx);
+        self.sync_search(window, cx);
         if !matches!(self.session.section, Section::Tasks(_)) {
             self.reset_panel();
         }
@@ -339,6 +340,7 @@ impl Render for AppView {
         };
 
         let quick = self.quick_box((window_w, window_h), window, cx);
+        let search = self.search_box((window_w, window_h), window, cx);
         // The library clips with a rectangle, so what touches a window corner rounds it itself.
         let radii = window_corner_radii(window, cx);
         div()
@@ -370,7 +372,8 @@ impl Render for AppView {
                     .relative()
                     .v_flex()
                     .child(body)
-                    .children(quick),
+                    .children(quick)
+                    .children(search),
             )
             // Said, not shown.
             .child(

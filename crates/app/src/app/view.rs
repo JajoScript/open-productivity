@@ -32,7 +32,7 @@ use gpui_kit::{
 use open_productivity_core::task_lists::Summary;
 use open_productivity_core::{TaskId, ThemePreference};
 
-use self::actions::{NewTask, Numbered, OpenSettings, ToggleSidebar, UndoLast};
+use self::actions::{NewTask, Numbered, OpenSearch, OpenSettings, ToggleSidebar, UndoLast};
 use self::draw::{clock_props, locale, sidebar_props, tones};
 use crate::app::background::Work;
 use crate::app::panel::Panel;
@@ -46,7 +46,7 @@ use crate::screens::tasks::controls::row::RowFocus;
 use crate::screens::tasks::{
     drag, list, motions, move_picker, reschedule, task_detail, task_panel,
 };
-use crate::screens::{home, layout, quick_add, sidebar, welcome};
+use crate::screens::{home, layout, quick_add, search, sidebar, welcome};
 use crate::state::clock::Moment;
 use crate::state::export::Exporting;
 use crate::state::notices::Notice;
@@ -89,6 +89,8 @@ pub struct AppView {
     pub(crate) task_input: Entity<InputState>,
     /// The box to write a task in one line, and the line while it is closed.
     pub(crate) quick: quick_add::QuickState,
+    /// The box to search the tasks.
+    pub(crate) search: search::SearchState,
     /// Another workspace is open: what was typed for the one before is dropped.
     clear_task: bool,
     clear_quick: bool,
@@ -218,6 +220,7 @@ impl AppView {
             }
         });
         let quick = quick_add::QuickState::new(window, cx, text::quick_placeholder(language));
+        let search = search::SearchState::new(window, cx, text::search_placeholder(language));
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.system_appearance_changed(window.appearance(), cx);
         });
@@ -232,7 +235,7 @@ impl AppView {
             let view = view.clone();
             move |_: &ToggleSidebar, cx| {
                 view.update(cx, |this, cx| {
-                    if !this.quick.open {
+                    if !this.quick.open && !this.search.open {
                         this.toggle_sidebar(cx)
                     }
                 })
@@ -252,9 +255,20 @@ impl AppView {
         });
         App::on_action(cx, {
             let view = view.clone();
+            move |_: &OpenSearch, cx| {
+                // It opens on the next frame, which has the window.
+                view.update(cx, |this, cx| {
+                    this.search.want_open = true;
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+        App::on_action(cx, {
+            let view = view.clone();
             move |action: &Numbered, cx| {
                 view.update(cx, |this, cx| {
-                    if !this.quick.open {
+                    if !this.quick.open && !this.search.open {
                         this.numbered_shortcut(action.0, cx)
                     }
                 })
@@ -283,7 +297,7 @@ impl AppView {
             let view = view.clone();
             move |_: &OpenSettings, cx| {
                 view.update(cx, |this, cx| {
-                    if !this.quick.open {
+                    if !this.quick.open && !this.search.open {
                         this.go_to(Section::Settings, cx)
                     }
                 })
@@ -426,6 +440,7 @@ impl AppView {
             clear_path: false,
             task_input,
             quick,
+            search,
             clear_task: false,
             clear_quick: false,
             task_scroll: ScrollHandle::default(),

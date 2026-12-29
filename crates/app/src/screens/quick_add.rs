@@ -271,6 +271,10 @@ impl AppView {
         if !self.quick_possible() {
             return;
         }
+        // Another box that is open keeps its place: nothing opens over it.
+        if self.search.open {
+            return;
+        }
         if self.quick.open {
             self.focus_quick_line(window, cx);
             return;

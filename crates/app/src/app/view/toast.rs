@@ -317,6 +317,7 @@ impl AppView {
     /// A box that is open over the screen: what is behind does not take Ctrl+Z.
     fn box_open(&self, cx: &gpui_kit::App) -> bool {
         self.quick.open
+            || self.search.open
             || self.picker.open.is_some()
             || self.panel.menu.is_some()
             || self.is_deleting()

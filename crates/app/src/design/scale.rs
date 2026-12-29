@@ -128,6 +128,15 @@ pub const DIALOG_WIDTH: f32 = 440.;
 /// The box to write a task in one line, and how far from the top of the window it sits.
 pub const QUICK_WIDTH: f32 = 560.;
 pub const QUICK_TOP: f32 = 76.;
+/// The results of a search: a row with the task only, one with where it matched, and the
+/// heading of pending and of completed.
+pub const SEARCH_ROW: f32 = 36.;
+pub const SEARCH_ROW_TALL: f32 = 56.;
+pub const SEARCH_HEADING: f32 = 28.;
+/// The most the results take before they scroll.
+pub const SEARCH_LIST_HEIGHT: f32 = 320.;
+/// The line under a search that says what Enter does.
+pub const SEARCH_FOOTER: f32 = 40.;
 
 // Widgets of Home.
 /// The big number of a widget, and where the window leaves less room for it.
