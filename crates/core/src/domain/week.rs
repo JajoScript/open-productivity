@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::database::Database;
+use crate::storage::database::Database;
 
 const KEY: &str = "week.first_day";
 

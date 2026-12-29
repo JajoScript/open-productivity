@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use super::{DatabaseError, now_millis, snapshot};
+use crate::storage::database::{DatabaseError, now_millis, snapshot};
 
 const KEEP: usize = 10;
 /// Digits of the date at the start of a name.
@@ -17,7 +17,7 @@ const DATE_LEN: usize = 15;
 /// Why a backup was made. The last ten of each kind are kept: a routine load must not
 /// push out the version a conflict discarded. The kind is in the file name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(in crate::storage) enum Kind {
     /// A newer version was loaded over local changes.
     Load,
     /// Part of resolving a conflict.
@@ -51,7 +51,7 @@ impl Kind {
 
 /// Copies `from` to `to` in chunks (never the whole file in memory) and flushes it to disk.
 /// Returns the bytes written.
-pub(super) fn copy_synced(from: &Path, to: &Path) -> io::Result<u64> {
+pub(in crate::storage) fn copy_synced(from: &Path, to: &Path) -> io::Result<u64> {
     let mut source = fs::File::open(from)?;
     let mut file = fs::File::create(to)?;
     let written = io::copy(&mut source, &mut file)?;
@@ -62,7 +62,7 @@ pub(super) fn copy_synced(from: &Path, to: &Path) -> io::Result<u64> {
 
 /// The backups of one operation. Each is written under another name and renamed at the end,
 /// so a backup that exists is complete.
-pub(super) struct Batch {
+pub(in crate::storage) struct Batch {
     dir: PathBuf,
     created: Vec<PathBuf>,
 }

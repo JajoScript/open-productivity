@@ -14,7 +14,7 @@ use super::*;
 use crate::domain::dates::Time;
 use crate::domain::recurrence::{self, Every, Recurrence};
 use crate::domain::week::Weekday;
-use crate::task::{Due, TaskChange};
+use crate::storage::task::{Due, TaskChange};
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))

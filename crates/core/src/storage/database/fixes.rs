@@ -10,10 +10,10 @@ use std::sync::{Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use super::lock::Lock;
 use super::scenarios::{Pc, synced_pair, value_in, versions};
 use super::tests::device;
 use super::*;
+use crate::storage::sync::lock::Lock;
 
 /// Enough data that copying it takes a while, so overlaps are likely.
 fn fill(pc: &mut Pc, values: usize) {

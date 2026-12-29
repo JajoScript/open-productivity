@@ -17,12 +17,12 @@ use uuid::Uuid;
 
 use super::backup::{Batch, Kind};
 use super::lock::Lock;
-use super::{
+use crate::device::Device;
+use crate::fsutil::{Scratch, remove_stale};
+use crate::storage::database::{
     APPLY_LOCK, Database, DatabaseError, ReviewFailure, State, merge_counters, record_change,
     review_copy,
 };
-use crate::device::Device;
-use crate::fsutil::{Scratch, remove_stale};
 
 const SCRATCH: &str = "arrival";
 /// How long a load waits for another one that is running. Short in tests, which hold the

@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
-use crate::database::{now_millis, uuid_column};
-use crate::task::TaskId;
+use crate::storage::database::{now_millis, uuid_column};
+use crate::storage::task::TaskId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subtask {

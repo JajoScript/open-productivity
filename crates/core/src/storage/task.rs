@@ -9,11 +9,11 @@ use std::str::FromStr;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
-use crate::database::{now_millis, uuid_column};
 use crate::domain::dates::{Date, Time};
 use crate::domain::recurrence::Recurrence;
-use crate::group::GroupId;
-use crate::subtask::{self, Subtask};
+use crate::storage::database::{now_millis, uuid_column};
+use crate::storage::group::GroupId;
+use crate::storage::subtask::{self, Subtask};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(pub(crate) Uuid);

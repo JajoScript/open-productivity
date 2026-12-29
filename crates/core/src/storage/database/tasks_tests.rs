@@ -8,7 +8,7 @@ use super::scenarios::{Pc, synced_pair, versions};
 use super::tests::{device, now};
 use super::*;
 use crate::domain::dates::{Date, Time};
-use crate::task::{Due, Task, TaskChange};
+use crate::storage::task::{Due, Task, TaskChange};
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))

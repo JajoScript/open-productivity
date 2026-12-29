@@ -8,7 +8,7 @@ use std::fmt;
 use rusqlite::{Connection, Row, Transaction, params};
 use uuid::Uuid;
 
-use crate::database::{now_millis, uuid_column};
+use crate::storage::database::{now_millis, uuid_column};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GroupId(pub(crate) Uuid);

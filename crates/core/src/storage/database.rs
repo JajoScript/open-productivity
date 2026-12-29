@@ -17,21 +17,21 @@ use crate::device::Device;
 use crate::domain::dates::Date;
 use crate::domain::recurrence::{self, Recurrence};
 use crate::domain::task_lists::day_of;
-use crate::export::TasksExport;
-use crate::group::{self, Group, GroupError, GroupId};
-use crate::subtask::{self, Subtask};
-use crate::task::{self, Due, Task, TaskChange, TaskError, TaskId};
-use crate::undo::{self, Undo, Undone};
+use crate::storage::export::TasksExport;
+use crate::storage::group::{self, Group, GroupError, GroupId};
+use crate::storage::subtask::{self, Subtask};
+use crate::storage::task::{self, Due, Task, TaskChange, TaskError, TaskId};
+use crate::storage::undo::{self, Undo, Undone};
 use crate::workspace::Workspace;
 
-mod arrival;
-mod backup;
+// What the tests in this folder reach through `super::*`.
+#[cfg(test)]
+use super::sync::{Arrival, ArrivalStatus, CopyProblemKind, Version, backup, publish};
+
 #[cfg(test)]
 mod fixes;
 #[cfg(test)]
 mod groups_tests;
-mod lock;
-mod publish;
 #[cfg(test)]
 mod quick_add_tests;
 #[cfg(test)]
@@ -45,23 +45,20 @@ mod tasks_tests;
 #[cfg(test)]
 mod undo_tests;
 
-pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version};
-pub use publish::publish;
-
 /// Migration N is at index N-1 and sets `user_version` to N.
 const MIGRATIONS: [&str; 7] = [
-    include_str!("../migrations/0001_setting.sql"),
-    include_str!("../migrations/0002_sync.sql"),
-    include_str!("../migrations/0003_task.sql"),
-    include_str!("../migrations/0004_task_detail.sql"),
-    include_str!("../migrations/0005_task_group.sql"),
-    include_str!("../migrations/0006_subtask.sql"),
-    include_str!("../migrations/0007_recurrence.sql"),
+    include_str!("../../migrations/0001_setting.sql"),
+    include_str!("../../migrations/0002_sync.sql"),
+    include_str!("../../migrations/0003_task.sql"),
+    include_str!("../../migrations/0004_task_detail.sql"),
+    include_str!("../../migrations/0005_task_group.sql"),
+    include_str!("../../migrations/0006_subtask.sql"),
+    include_str!("../../migrations/0007_recurrence.sql"),
 ];
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
-const DB_FILE: &str = "open-productivity.db";
-const APPLY_LOCK: &str = "apply.lock";
+pub(super) const DB_FILE: &str = "open-productivity.db";
+pub(super) const APPLY_LOCK: &str = "apply.lock";
 /// How long a change waits for another process that is loading a version.
 const APPLY_WAIT: Duration = Duration::from_secs(5);
 /// Counters are compared as numbers that other tools may read as floating point, and a
@@ -165,13 +162,13 @@ impl State {
 /// Every change goes through [`Database::apply`], which counts it for this computer in the
 /// same transaction. The connection is private so nothing can change data without counting.
 pub struct Database {
-    conn: Connection,
-    ws: Workspace,
-    device: Device,
+    pub(super) conn: Connection,
+    pub(super) ws: Workspace,
+    pub(super) device: Device,
     /// `<data_dir>/workspaces/<id>`: the database, backups and scratch space.
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     /// The `check_arrival` whose result may still be used.
-    current_check: Option<u64>,
+    pub(super) current_check: Option<u64>,
 }
 
 impl Database {
@@ -691,14 +688,14 @@ impl Database {
                 Some(detail),
             )
         };
-        let _lock = lock::Lock::wait_up_to(&self.dir.join(APPLY_LOCK), APPLY_WAIT)
+        let _lock = super::sync::lock::Lock::wait_up_to(&self.dir.join(APPLY_LOCK), APPLY_WAIT)
             .map_err(|e| busy(e.to_string()))?
             .ok_or_else(|| busy("another process is loading a version".into()))?;
         self.apply_locked(change)
     }
 
     /// `apply` for whoever already holds the apply lock.
-    fn apply_locked(
+    pub(super) fn apply_locked(
         &mut self,
         change: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<bool>,
     ) -> Result<(), rusqlite::Error> {
@@ -745,7 +742,7 @@ impl Database {
         workspace: &Workspace,
         now: &Zoned,
     ) -> Result<TasksExport, DatabaseError> {
-        Ok(crate::export::read(&self.conn, workspace, now)?)
+        Ok(crate::storage::export::read(&self.conn, workspace, now)?)
     }
 }
 
@@ -877,7 +874,7 @@ fn children(groups: &[Group], parent: Option<GroupId>) -> Vec<GroupId> {
         .collect()
 }
 
-fn workspace_dir(data_dir: &Path, ws: &Workspace) -> PathBuf {
+pub(super) fn workspace_dir(data_dir: &Path, ws: &Workspace) -> PathBuf {
     data_dir.join("workspaces").join(ws.id.to_string())
 }
 
@@ -887,7 +884,7 @@ pub(crate) fn now_millis() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-fn supported_version() -> u32 {
+pub(super) fn supported_version() -> u32 {
     MIGRATIONS.len() as u32
 }
 
@@ -895,7 +892,7 @@ fn user_version(conn: &Connection) -> rusqlite::Result<u32> {
     conn.pragma_query_value(None, "user_version", |r| r.get(0))
 }
 
-fn check_version(conn: &Connection) -> Result<u32, DatabaseError> {
+pub(super) fn check_version(conn: &Connection) -> Result<u32, DatabaseError> {
     let found = user_version(conn)?;
     let supported = supported_version();
     if found > supported {

@@ -7,10 +7,10 @@
 use jiff::ZonedDateTime as Zoned;
 use rusqlite::{Transaction, params};
 
-use crate::database::{now_millis, reopen};
-use crate::group::{self, GroupId};
-use crate::subtask;
-use crate::task::{self, RawDue, RawRule, TaskId};
+use crate::storage::database::{now_millis, reopen};
+use crate::storage::group::{self, GroupId};
+use crate::storage::subtask;
+use crate::storage::task::{self, RawDue, RawRule, TaskId};
 
 /// How to take back one action.
 #[derive(Debug, Clone, PartialEq, Eq)]

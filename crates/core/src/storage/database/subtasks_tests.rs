@@ -12,7 +12,7 @@ use super::tests::{device, now};
 use super::*;
 use crate::domain::dates::Date;
 use crate::domain::task_lists;
-use crate::subtask::Subtask;
+use crate::storage::subtask::Subtask;
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))

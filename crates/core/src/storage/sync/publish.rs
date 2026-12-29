@@ -10,12 +10,12 @@ use uuid::Uuid;
 
 use super::backup::copy_synced;
 use super::lock::Lock;
-use super::{
+use crate::device::Device;
+use crate::fsutil::{Scratch, remove_stale};
+use crate::storage::database::{
     DB_FILE, DatabaseError, ReviewFailure, check_version, read_state, review_copy, snapshot,
     workspace_dir,
 };
-use crate::device::Device;
-use crate::fsutil::{Scratch, remove_stale};
 use crate::workspace::Workspace;
 
 const LOCK: &str = "publish.lock";
@@ -68,7 +68,7 @@ fn publish_from(
         ReviewFailure::Damaged(detail) => DatabaseError::DamagedCopy(detail),
         ReviewFailure::NewerSchema(found) => DatabaseError::NewerSchema {
             found,
-            supported: super::supported_version(),
+            supported: crate::storage::database::supported_version(),
         },
         ReviewFailure::OtherWorkspace => DatabaseError::OtherWorkspace,
     })?;

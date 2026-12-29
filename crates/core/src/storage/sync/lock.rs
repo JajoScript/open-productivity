@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 /// Held until dropped (closing the file releases it).
 #[derive(Debug)]
-pub(super) struct Lock {
+pub(in crate::storage) struct Lock {
     _file: File,
 }
 

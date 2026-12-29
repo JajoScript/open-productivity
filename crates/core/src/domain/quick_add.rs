@@ -11,9 +11,9 @@ use crate::domain::dates::{
 };
 use crate::domain::recurrence::{self, Every, MAX_INTERVAL, Recurrence};
 use crate::domain::week::Weekday;
-use crate::group::{Group, GroupId};
 use crate::preferences::Language;
-use crate::task::Due;
+use crate::storage::group::{Group, GroupId};
+use crate::storage::task::Due;
 
 /// What was found and the bytes of the line it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
