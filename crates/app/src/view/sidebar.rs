@@ -10,8 +10,8 @@ use gpui_kit::{
 use open_productivity_core::Language;
 
 use super::AppView;
-use super::controls::{IconButton, NavItem};
 use super::task_panel::LINES_ICON;
+use crate::components::controls::{IconButton, NavItem};
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};

@@ -16,11 +16,11 @@ use gpui_kit::{
 };
 
 use super::AppView;
-use super::controls::{Action, Kind};
 use super::layout;
 use super::notices::notices;
-use super::parts::{breakable_name, display, follow, grid_cell};
 use crate::clock::Stamp;
+use crate::components::controls::{Action, Kind};
+use crate::components::parts::{breakable_name, display, follow, grid_cell};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::state::Screen;

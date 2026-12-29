@@ -26,12 +26,14 @@ use gpui_kit::{
 use open_productivity_core::{Group, GroupError, GroupId};
 
 use super::AppView;
-use super::controls::{Chip, ChipLook, IconButton, MenuItem, NavItem, OnPress, framed_field_focus};
 use super::drag::{DragSource, Dragged, Mark};
 use super::motions::FoldKey;
-use super::parts::{follow, label_text};
 use super::task_controls::{GroupRow, OnKey, leaving_subgroup};
 use super::tasks::pending_in;
+use crate::components::controls::{
+    Chip, ChipLook, IconButton, MenuItem, NavItem, OnPress, framed_field_focus,
+};
+use crate::components::parts::{follow, label_text};
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};

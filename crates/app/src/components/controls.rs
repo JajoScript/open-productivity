@@ -19,7 +19,7 @@ use gpui_kit::{
     relative,
 };
 
-use super::parts::{label_text, title};
+use crate::components::parts::{label_text, title};
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
@@ -29,7 +29,7 @@ use crate::design::ticks::{Ticker, check_square, ticking};
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The focus handle of a control. It lives as long as the control keeps its id.
-pub(super) fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub(crate) fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
         .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
         .read(cx)
@@ -39,7 +39,7 @@ pub(super) fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) ->
 /// Runs `on_press` for the pointer, the keyboard and a screen reader. The last one needs its
 /// own handler: without it the library clicks where the control is drawn, and nothing happens
 /// when that place is scrolled out of view.
-pub(super) fn wire_press(control: Pressable, on_press: OnPress) -> Pressable {
+pub(crate) fn wire_press(control: Pressable, on_press: OnPress) -> Pressable {
     let for_reader = on_press.clone();
     control
         .on_click(move |_, window, cx| on_press(window, cx))
@@ -49,13 +49,13 @@ pub(super) fn wire_press(control: Pressable, on_press: OnPress) -> Pressable {
 }
 
 /// The line is drawn only when the keyboard put the focus there, as a click would not need it.
-pub(super) fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
+pub(crate) fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
 }
 
 /// Where the focus line goes.
 #[derive(Clone, Copy)]
-pub(super) enum Line {
+pub(crate) enum Line {
     /// 2 px thick, with 2 px of space between it and the edge of the control, whose border
     /// is as wide as the second value: the line is placed from inside of it.
     Outside(Hsla, f32),
@@ -63,7 +63,7 @@ pub(super) enum Line {
     Inside(Hsla),
 }
 
-pub(super) fn focus_line(line: Line) -> impl IntoElement {
+pub(crate) fn focus_line(line: Line) -> impl IntoElement {
     let (color, inset) = match line {
         Line::Outside(color, border) => (color, -4. - border),
         Line::Inside(color) => (color, 2.),
@@ -564,7 +564,7 @@ impl Glyph {
     }
 
     /// The strokes are laid on a square of `ICON`, and scaled to `side`.
-    pub(super) fn draw_sized(self, ink: Hsla, side: f32) -> impl IntoElement {
+    pub(crate) fn draw_sized(self, ink: Hsla, side: f32) -> impl IntoElement {
         let scale = side / ICON;
         canvas(
             |_, _, _| {},
@@ -591,7 +591,7 @@ impl Glyph {
 }
 
 /// The arrow of what opens and closes: to the right closed, down open, turning in between.
-pub(super) fn chevron(open: f32) -> Icon {
+pub(crate) fn chevron(open: f32) -> Icon {
     let icon = if open >= 1. {
         Icon::new(IconName::ChevronDown)
     } else if open <= 0. {

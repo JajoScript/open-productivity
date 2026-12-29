@@ -7,6 +7,7 @@
 )]
 
 mod clock;
+mod components;
 mod design;
 mod state;
 #[cfg(test)]

@@ -11,10 +11,10 @@ use gpui_kit::{
 use open_productivity_core::Language;
 
 use super::AppView;
-use super::controls::{Action, Kind};
 use super::layout::{self, AXIS_HEIGHT};
 use super::panel::show;
-use super::parts::{breakable, grid_cell, headline, label_text, scrolling};
+use crate::components::controls::{Action, Kind};
+use crate::components::parts::{breakable, grid_cell, headline, label_text, scrolling};
 use crate::design::cells::day_axis_x;
 use crate::design::fonts;
 use crate::design::lettering::{self, Lettering};

@@ -12,10 +12,10 @@ use gpui_kit::{
 use open_productivity_core::{Language, MotionPreference, ThemePreference, Weekday};
 
 use super::AppView;
-use super::controls::{OnPress, Segment, segmented};
 use super::layout;
-use super::parts::{display_title, grid_cell, scrolling, title};
 use crate::clock::WeekDay;
+use crate::components::controls::{OnPress, Segment, segmented};
+use crate::components::parts::{display_title, grid_cell, scrolling, title};
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};

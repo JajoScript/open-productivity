@@ -15,11 +15,11 @@ use gpui_kit::{
 use open_productivity_core::Language;
 
 use super::AppView;
-use super::controls::{Action, IconButton, Kind, RecentRow};
 use super::layout;
 use super::notices::notices;
 use super::panel::show;
-use super::parts::{breakable_name, follow, grid_cell, label_text, split_path, title};
+use crate::components::controls::{Action, IconButton, Kind, RecentRow};
+use crate::components::parts::{breakable_name, follow, grid_cell, label_text, split_path, title};
 use crate::design::lettering::{self, Lettering};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};

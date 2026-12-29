@@ -24,14 +24,14 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::{Group, GroupId, Language, Task, TaskId, task_lists};
 
 use super::AppView;
-use super::controls::{Chip, ChipLook, Disclosure, framed_field_focus};
 use super::drag::{DragSource, Dragged, Mark};
 use super::layout;
 use super::motions::FoldKey;
 use super::move_picker;
-use super::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use super::rows::merge;
 use super::task_controls::{RowDetail, RowFocus, TaskRow};
+use crate::components::controls::{Chip, ChipLook, Disclosure, framed_field_focus};
+use crate::components::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::ticks::{self, Ticker};

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod background;
-mod cell_field;
 mod conflict;
-mod controls;
-mod date_picker;
 mod drag;
 mod drop_target;
 mod home;
@@ -13,7 +10,6 @@ mod motions;
 mod move_picker;
 mod notices;
 mod panel;
-mod parts;
 mod quick_add;
 mod repeat;
 mod reschedule;
@@ -51,9 +47,10 @@ use gpui_kit::{
 use open_productivity_core::{Language, MotionPreference, TaskId, ThemePreference, Weekday};
 
 use self::background::Work;
-use self::cell_field::{CellField, DEFAULT_FPS, Tones};
 use self::panel::{Panel, show};
 use crate::clock::Moment;
+use crate::components::cell_field::{CellField, DEFAULT_FPS, Tones};
+use crate::components::{date_picker, parts};
 use crate::design::cells::Field;
 use crate::design::motion;
 use crate::design::theme::{self, color};

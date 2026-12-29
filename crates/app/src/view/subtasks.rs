@@ -26,12 +26,12 @@ use gpui_kit::{
 use open_productivity_core::{Subtask, Task, TaskId};
 
 use super::AppView;
-use super::controls::{CheckBox, Glyph, IconButton, Line, focus_line, focus_visible};
 use super::drag::{DragSource, Dragged, Mark};
 use super::motions::StepFace;
-use super::parts::{breakable_name, label_text};
 use super::task_detail::{TaskDetail, one_line, redraw_on_new_width};
 use super::tasks::paste_in_one_line;
+use crate::components::controls::{CheckBox, Glyph, IconButton, Line, focus_line, focus_visible};
+use crate::components::parts::{breakable_name, label_text};
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::ticks::{Epoch, Ticker, check_square};
@@ -898,7 +898,9 @@ impl AppView {
             })
             // Alone it is framed also without the focus, which then needs a line of its own.
             .when(alone && writing, |this| {
-                this.child(super::controls::framed_field_focus(color(p.ink)))
+                this.child(crate::components::controls::framed_field_focus(color(
+                    p.ink,
+                )))
             })
             .child(placed(
                 Reveal::Add,

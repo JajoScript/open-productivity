@@ -11,8 +11,8 @@ use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Language, ThemePreference, Weekday};
 
 use super::*;
-use crate::view::controls::IconButton;
-use crate::view::date_picker::{DateField, DateSettings, TimeField};
+use crate::components::controls::IconButton;
+use crate::components::date_picker::{DateField, DateSettings, TimeField};
 
 /// A Saturday.
 const TODAY: Date = Date::constant(2026, 12, 26);

@@ -26,8 +26,8 @@ use jiff::ToSpan as _;
 use open_productivity_core::dates::{Date, Time, parse_date, parse_time};
 use open_productivity_core::{Language, Weekday};
 
-use super::controls::{Chip, DayCell, IconButton};
-use super::parts::title;
+use crate::components::controls::{Chip, DayCell, IconButton};
+use crate::components::parts::title;
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::transitions::{self, Transition};
@@ -90,7 +90,7 @@ fn input(
 }
 
 /// The box around the text of a field, with a thicker edge while it has the focus.
-pub(super) fn field_box(
+pub(crate) fn field_box(
     id: &'static str,
     focused: bool,
     enabled: bool,
@@ -116,7 +116,7 @@ pub(super) fn field_box(
 }
 
 /// The line under a field: what it understood, or that it did not.
-pub(super) fn under_field(
+pub(crate) fn under_field(
     id: &'static str,
     said: String,
     understood: bool,

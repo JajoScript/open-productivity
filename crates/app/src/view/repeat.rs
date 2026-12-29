@@ -24,10 +24,10 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::recurrence::{self, MAX_INTERVAL};
 use open_productivity_core::{Every, Recurrence, Weekday};
 
-use super::controls::{Glyph, MenuItem, Segment, segmented};
-use super::date_picker::{DateSettings, field_box};
-use super::parts::label_text;
 use super::task_controls::PlaceField;
+use crate::components::controls::{Glyph, MenuItem, Segment, segmented};
+use crate::components::date_picker::{DateSettings, field_box};
+use crate::components::parts::label_text;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions::{self, Transition};

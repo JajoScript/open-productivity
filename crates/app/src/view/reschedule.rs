@@ -16,8 +16,8 @@ use gpui_kit::{
 };
 use open_productivity_core::dates::Date;
 
-use super::controls::{Chip, MenuItem};
-use super::date_picker::{DateField, DateSettings};
+use crate::components::controls::{Chip, MenuItem};
+use crate::components::date_picker::{DateField, DateSettings};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions::{self, Transition};

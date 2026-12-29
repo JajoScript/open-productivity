@@ -10,7 +10,7 @@
 )]
 
 // The crate root is the example file itself, so the module paths are explicit.
-#[path = "../src/view/cell_field.rs"]
+#[path = "../src/components/cell_field.rs"]
 #[allow(dead_code)]
 mod cell_field;
 #[path = "../src/design/cells.rs"]
