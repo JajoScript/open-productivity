@@ -158,10 +158,6 @@ fn a_picture_wider_than_the_image_is_cropped_not_a_panic() {
     paint_squares(&g, 4, 1, [[9; 4]; 3], &mut rgba, width, height);
 }
 
-/// Where the pictures of the scenes go, to compare them with the approved mock-up.
-const PREVIEW_DIR: &str =
-    "/home/jajo/code/project-open-productivity/.orchestrate/version-0-2/20-ref/app";
-
 /// The scene at its size in the window, as the application paints it at scale 1.
 fn picture(
     scene: Scene,
@@ -195,13 +191,13 @@ fn picture(
     pixmap
 }
 
-/// Writes a picture of each scene, light and dark, at the moments of the mock-up's captures.
+/// Writes a picture of each scene in the temporary folder, light and dark, at the moments of the mock-up's captures.
 /// `cargo test --release -p open-productivity-app preview_pictures -- --ignored`
 #[test]
 #[ignore = "writes files; for comparing with the mock-up"]
 fn preview_pictures() {
-    let dir = std::path::Path::new(PREVIEW_DIR);
-    std::fs::create_dir_all(dir).unwrap();
+    let dir = std::env::temp_dir().join("open-productivity-scenes");
+    std::fs::create_dir_all(&dir).unwrap();
     // name, scene, seconds, still, wide size, narrow size.
     let cases = [
         ("primera", Scene::How, 1.5, false, (814, 272), (534, 174)),
