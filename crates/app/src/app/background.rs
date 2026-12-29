@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::{App, Task};
 
 use crate::app::work::{
-    OpenRequest, Opened, PublishJob, ResolveRequest, Resolved, open_job, resolve_job,
+    ExportJob, OpenRequest, Opened, PublishJob, ResolveRequest, Resolved, open_job, resolve_job,
 };
 
 /// Starts a piece of work and gives the task that will end with its result.
@@ -19,6 +19,7 @@ pub struct Work {
     pub open: Starter<OpenRequest, Opened>,
     pub resolve: Starter<ResolveRequest, Resolved>,
     pub publish: Starter<PublishJob, Result<(), String>>,
+    pub export: Starter<ExportJob, Result<(), String>>,
 }
 
 impl Work {
@@ -33,6 +34,7 @@ impl Work {
                     .spawn(async move { resolve_job(request) })
             }),
             publish: Rc::new(|cx, job| cx.background_executor().spawn(async move { job.run() })),
+            export: Rc::new(|cx, job| cx.background_executor().spawn(async move { job.run() })),
         }
     }
 }

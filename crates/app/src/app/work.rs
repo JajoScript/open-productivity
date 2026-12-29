@@ -154,6 +154,19 @@ pub fn resolve_job(request: ResolveRequest) -> Resolved {
     }
 }
 
+/// A tasks file to write: everything is already read, so this is only the disk.
+pub struct ExportJob {
+    pub export: open_productivity_core::TasksExport,
+    pub path: PathBuf,
+}
+
+impl ExportJob {
+    /// The file is complete or it is not there; one that was there stays if this fails.
+    pub fn run(&self) -> Result<(), String> {
+        self.export.write(&self.path).map_err(|e| e.to_string())
+    }
+}
+
 /// What publishing needs, and nothing that is tied to a window.
 #[derive(Clone, Debug)]
 pub struct PublishJob {

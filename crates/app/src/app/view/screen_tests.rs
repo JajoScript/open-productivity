@@ -1293,6 +1293,7 @@ fn the_window_corners_are_round_unless_they_touch_a_docked_edge(cx: &mut TestApp
 mod choose;
 mod date_picker;
 mod drag;
+mod export;
 #[cfg(test)]
 mod focus;
 mod groups;

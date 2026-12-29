@@ -6,6 +6,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod draw;
+mod export;
 #[cfg(test)]
 mod nav_tests;
 mod publish;
@@ -45,6 +46,7 @@ use crate::screens::tasks::{
 };
 use crate::screens::{home, layout, quick_add, sidebar, welcome};
 use crate::state::clock::Moment;
+use crate::state::export::Exporting;
 use crate::state::notices::Notice;
 use crate::state::{Section, Session};
 use crate::text;
@@ -72,6 +74,12 @@ pub struct AppView {
     recent_checks: Vec<Task<()>>,
     /// The system dialog for choosing a folder is open: a second one must not open.
     pub(crate) picking: bool,
+    /// The export of the settings: what it is waiting for and the row's typed path.
+    pub(crate) export: Exporting,
+    pub(crate) export_input: Entity<InputState>,
+    focus_export_field: bool,
+    /// The button "Export…" takes the focus when it is next drawn, after what had it is gone.
+    pub(crate) export_button_focus: Cell<bool>,
     /// The typed path was used and the workspace it named is open: the field is emptied
     /// on the next frame, which has the window.
     clear_path: bool,
@@ -135,6 +143,7 @@ pub struct AppView {
     pub(crate) axis: Entity<Panel<home::AxisProps>>,
     pub(crate) logo: Entity<Panel<welcome::LogoProps>>,
     _subscription: Subscription,
+    _export_subscription: Subscription,
     _task_entry: Subscription,
     _appearance: Subscription,
     _activation: Subscription,
@@ -175,6 +184,18 @@ impl AppView {
                 this.submit_typed(window, cx);
             }
         });
+        let export_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(text::export_path_placeholder(language))
+        });
+        let export_subscription = cx.subscribe_in(
+            &export_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.submit_export(window, cx),
+                InputEvent::Change => this.export_field_changed(cx),
+                _ => {}
+            },
+        );
         let task_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(text::add_task(language)));
         let task_entry = cx.subscribe_in(&task_input, window, |this, _, event, window, cx| {
@@ -339,6 +360,10 @@ impl AppView {
             recent_checked: None,
             recent_checks: Vec::new(),
             picking: false,
+            export: Exporting::default(),
+            export_input,
+            focus_export_field: false,
+            export_button_focus: Cell::new(false),
             clear_path: false,
             task_input,
             quick,
@@ -378,6 +403,7 @@ impl AppView {
             axis,
             logo,
             _subscription: subscription,
+            _export_subscription: export_subscription,
             _task_entry: task_entry,
             _appearance: appearance,
             _activation: activation,

@@ -128,3 +128,40 @@ pub fn first_day_description(l: Language) -> &'static str {
 pub fn week_preview(l: Language) -> &'static str {
     pick(l, "Así se ve la semana", "How the week looks")
 }
+
+pub fn export_label(l: Language) -> &'static str {
+    pick(l, "Exportar tareas", "Export tasks")
+}
+
+pub fn export_description(l: Language) -> &'static str {
+    pick(
+        l,
+        "Todas las tareas y grupos en un archivo JSON. No cambia nada en el workspace.",
+        "All the tasks and groups in a JSON file. Nothing in the workspace changes.",
+    )
+}
+
+pub fn export_button(l: Language) -> &'static str {
+    pick(l, "Exportar…", "Export…")
+}
+
+pub fn export_path_placeholder(l: Language) -> &'static str {
+    pick(l, "Ruta del archivo", "File path")
+}
+
+pub fn export_save(l: Language) -> &'static str {
+    pick(l, "Guardar", "Save")
+}
+
+pub fn export_cancel(l: Language) -> &'static str {
+    pick(l, "Cancelar", "Cancel")
+}
+
+/// Beside the field, when the file is already there.
+pub fn export_replace_note(l: Language) -> &'static str {
+    pick(
+        l,
+        "Ya existe un archivo con ese nombre. Pulsa Guardar de nuevo para reemplazarlo.",
+        "A file with that name already exists. Press Save again to replace it.",
+    )
+}

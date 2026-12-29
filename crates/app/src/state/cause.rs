@@ -71,6 +71,18 @@ pub enum Cause {
         count: usize,
     },
     PublishFailed,
+    /// The tasks file: nothing was typed, or what was typed is not a full path.
+    ExportPathEmpty,
+    ExportPathNotAbsolute(String),
+    /// The typed path is a folder, not a file.
+    ExportIsFolder(PathBuf),
+    /// The tasks could not be read or the file could not be written.
+    ExportFailed(String),
+    /// The file is where `path` says and has `count` tasks.
+    Exported {
+        count: usize,
+        path: PathBuf,
+    },
     /// A task was created from a line: where it is and, if it has them, when and how often.
     Created {
         title: String,

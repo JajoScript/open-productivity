@@ -78,14 +78,16 @@ impl AppView {
         self.flush_detail(window, cx);
         self.publishing.retry_failed();
         self.publish_now(cx);
-        if self.publishing.is_idle() {
+        if self.publishing.is_idle() && !self.exporting_now() {
             return true;
         }
         self.closing = Some(cx.spawn_in(window, async move |this, cx| {
             let polls = CLOSE_WAIT.as_millis() / CLOSE_POLL.as_millis();
             for _ in 0..polls {
                 let idle = this
-                    .read_with(cx, |this, _| this.publishing.is_idle())
+                    .read_with(cx, |this, _| {
+                        this.publishing.is_idle() && !this.exporting_now()
+                    })
                     .unwrap_or(true);
                 if idle {
                     break;

@@ -94,8 +94,10 @@ fn settings_props(
     session: &Session,
     moment: &Moment,
     lay: layout::Settings,
+    export: settings::ExportProps,
 ) -> settings::SettingsProps {
     settings::SettingsProps {
+        export,
         language: session.language(),
         saved_language: session.saved_language(),
         theme: session.theme(),
@@ -135,6 +137,13 @@ impl Render for AppView {
         if self.focus_pending && self.manual.is_some() {
             self.focus_pending = false;
             self.path_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
+        self.export
+            .follow(self.session.workspace().map(|ws| ws.id.to_string()));
+        if self.focus_export_field && self.export.field {
+            self.focus_export_field = false;
+            self.export_input
                 .update(cx, |input, cx| input.focus(window, cx));
         }
         if self.clear_path {
@@ -258,7 +267,14 @@ impl Render for AppView {
                         Section::Settings => {
                             self.drive_field(None, window, cx);
                             // Nothing moves here, so the screen needs no cache.
-                            let props = settings_props(&self.session, &moment, layout::settings(w));
+                            let export = settings::ExportProps {
+                                field: self.export.field,
+                                replace: self.export.replace.is_some(),
+                                input: self.export_input.clone(),
+                                refocus: self.export_button_focus.take(),
+                            };
+                            let props =
+                                settings_props(&self.session, &moment, layout::settings(w), export);
                             settings::build(&props, &cx.weak_entity(), window, cx)
                         }
                     };
