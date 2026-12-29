@@ -9,10 +9,12 @@ use open_productivity_core::Language;
 use open_productivity_core::dates::Date;
 
 use super::groups::{group, open, seed};
+use super::task_detail::{open as open_detail, task, write};
 use super::tasks::{block_saving, click, has_focus, key, row, switch_windows, titles};
 use super::*;
 use crate::state::{Section, TaskList};
 use crate::text::Datum;
+use crate::view::transitions::MovingInTests;
 
 fn line(app: &mut Started) -> String {
     let input = app.view.read_with(app.cx, |v, _| v.quick.input_for_tests());
@@ -779,4 +781,430 @@ fn changing_of_window_neither_closes_nor_creates_nor_takes_the_focus(cx: &mut Te
     // And it still answers to the keyboard.
     key(&mut app, "enter");
     assert!(!is_open(&mut app));
+}
+
+fn section(app: &mut Started) -> Section {
+    app.view.read_with(app.cx, |v, _| v.session.section)
+}
+
+#[gpui_kit::test]
+fn what_is_behind_does_not_take_the_keys_or_the_clicks(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = opened(cx, &tmp, "es", BIG);
+    let before = section(&mut app);
+    for shortcut in ["ctrl-1", "ctrl-3", "ctrl-,", "ctrl-b"] {
+        key(&mut app, shortcut);
+        assert!(is_open(&mut app), "{shortcut}");
+        assert_eq!(section(&mut app), before, "{shortcut}");
+    }
+    let collapsed = app
+        .view
+        .read_with(app.cx, |v, _| v.session.sidebar_collapsed());
+    assert!(!collapsed);
+    // A click on something behind is taken by the box (it closes) and does nothing there.
+    click(&mut app, "nav-home");
+    assert!(!is_open(&mut app));
+    assert_eq!(section(&mut app), before);
+    // The shortcuts are the application's again.
+    key(&mut app, "ctrl-1");
+    assert_eq!(section(&mut app), Section::Tasks(TaskList::Today));
+}
+
+#[gpui_kit::test]
+fn tab_and_shift_tab_stay_inside_the_box(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = opened(cx, &tmp, "es", BIG);
+    type_in(&mut app, "Pagar mañana 9:00 #hogar");
+    let inside = |app: &mut Started| {
+        let focused = app.cx.update(|window, cx| window.focused(cx));
+        let trap = app.view.read_with(app.cx, |v, _| v.quick.trap_for_tests());
+        app.cx.update(|window, cx| {
+            focused.is_some_and(|handle| trap.contains(&handle, window)) || {
+                let _ = cx;
+                false
+            }
+        })
+    };
+    // The line, three parts, the cross and the button, and around again.
+    for _ in 0..14 {
+        key(&mut app, "tab");
+        assert!(inside(&mut app), "forward");
+    }
+    for _ in 0..14 {
+        key(&mut app, "shift-tab");
+        assert!(inside(&mut app), "backward");
+    }
+    // A disabled button is not a stop.
+    key(&mut app, "ctrl-a");
+    key(&mut app, "backspace");
+    type_in(&mut app, "mañana");
+    for _ in 0..10 {
+        key(&mut app, "tab");
+        assert!(!has_focus(&mut app, "quick-create"));
+        assert!(inside(&mut app));
+    }
+}
+
+#[gpui_kit::test]
+fn it_fits_a_small_window_with_everything_a_long_title_and_the_list(cx: &mut TestAppContext) {
+    for locale in ["es", "en-US"] {
+        let tmp = tempfile::tempdir().unwrap();
+        seed(&tmp);
+        let mut app = opened(cx, &tmp, locale, SMALL);
+        let long = "Reorganizar por completo el archivo de documentos del año pasado y archivarlo "
+            .repeat(3);
+        let tail = if locale == "es" {
+            "cada lunes 2027-01-04 a las 9 #hogar"
+        } else {
+            "every Monday 2027-01-04 at 9 #hogar"
+        };
+        type_in(&mut app, &format!("{long}{tail}"));
+        for id in ["quick-repeat", "quick-date", "quick-time", "quick-group"] {
+            assert!(app.present(id), "{id}");
+        }
+        let check = |app: &mut Started, what: &str| {
+            let (create, dialog) = app.cx.update(|window, _| {
+                (
+                    window.find("quick-create").bounds(),
+                    window.find("quick-add").bounds(),
+                )
+            });
+            assert!(create.top() >= dialog.top(), "{what}");
+            assert!(
+                create.bottom() <= px(480.),
+                "{what}: Create task is in the window {create:?}"
+            );
+            assert!(
+                dialog.bottom() <= px(480.) && dialog.top() >= px(0.),
+                "{what}: {dialog:?}"
+            );
+            assert!(
+                dialog.right() <= px(720.) && dialog.left() >= px(0.),
+                "{what}: {dialog:?}"
+            );
+        };
+        check(&mut app, "all four with a long title");
+        // The list open too.
+        key(&mut app, "ctrl-a");
+        key(&mut app, "backspace");
+        type_in(&mut app, &format!("{long}#"));
+        assert!(app.present("quick-groups"));
+        check(&mut app, "the list");
+    }
+}
+
+#[gpui_kit::test]
+fn the_body_scrolls_when_it_does_not_fit_and_the_button_stays(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = opened(cx, &tmp, "es", (720., 300.));
+    let long = "palabra ".repeat(80);
+    type_in(
+        &mut app,
+        &format!("{long}cada lunes 2027-01-04 a las 9 #hogar"),
+    );
+    let bounds =
+        |app: &mut Started, id: &'static str| app.cx.update(|window, _| window.find(id).bounds());
+    let body = bounds(&mut app, "quick-body");
+    let chips = bounds(&mut app, "quick-group");
+    assert!(
+        chips.bottom() > body.bottom(),
+        "the preview does not fit: {chips:?} {body:?}"
+    );
+    let button = bounds(&mut app, "quick-create");
+    assert!(button.bottom() <= px(300.), "{button:?}");
+    app.cx.update(|window, cx| {
+        window.scroll(
+            "quick-body",
+            ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    let chips = bounds(&mut app, "quick-group");
+    assert!(
+        chips.bottom() <= body.bottom() + px(1.),
+        "scrolled to the end: {chips:?} {body:?}"
+    );
+    assert_eq!(
+        bounds(&mut app, "quick-create"),
+        button,
+        "the button does not move"
+    );
+}
+
+#[gpui_kit::test]
+fn opening_it_keeps_what_was_being_written_behind(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    // The title in the detail, written and not confirmed.
+    open_detail(&mut app, "Dentista");
+    write(&mut app, "detail-title", "Dentista del niño");
+    key(&mut app, "ctrl-n");
+    assert!(is_open(&mut app));
+    assert_eq!(
+        task(&mut app, "Dentista del niño").title,
+        "Dentista del niño"
+    );
+    key(&mut app, "escape");
+    // A note, too, and the focus goes back to it.
+    write(&mut app, "detail-note", "llamar por la mañana");
+    let focused = app.cx.update(|window, cx| window.focused(cx));
+    key(&mut app, "ctrl-n");
+    key(&mut app, "escape");
+    assert_eq!(
+        task(&mut app, "Dentista del niño").note,
+        "llamar por la mañana"
+    );
+    assert_eq!(app.cx.update(|window, cx| window.focused(cx)), focused);
+    // A step half written is added.
+    click(&mut app, "step-new");
+    type_in(&mut app, "pedir hora");
+    key(&mut app, "ctrl-n");
+    key(&mut app, "escape");
+    let steps = task(&mut app, "Dentista del niño").subtasks.len();
+    assert_eq!(steps, 1);
+}
+
+#[gpui_kit::test]
+fn opening_it_closes_the_calendar_and_the_menus_and_closing_it_finds_a_live_control(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    open_detail(&mut app, "Dentista");
+    click(&mut app, "date-calendar");
+    assert!(app.present("calendar"));
+    key(&mut app, "ctrl-n");
+    assert!(!app.present("calendar"));
+    key(&mut app, "escape");
+    assert!(!app.present("calendar"));
+    // The list of groups of the detail.
+    click(&mut app, "detail-group");
+    assert!(app.present("move-picker"));
+    key(&mut app, "ctrl-n");
+    assert!(!app.present("move-picker"));
+    key(&mut app, "escape");
+    assert!(!app.present("move-picker"));
+    // The focus is somewhere that is alive.
+    let focused = app.cx.update(|window, cx| window.focused(cx));
+    let alive = app
+        .cx
+        .update(|window, _| focused.is_some_and(|handle| handle.is_rendered(window)));
+    assert!(alive);
+}
+
+#[gpui_kit::test]
+fn what_is_new_with_the_box_open_is_told_in_it(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = opened(cx, &tmp, "es", BIG);
+    type_in(&mut app, "Ir al dentista mañana #nuevo");
+    assert!(!app.present("quick-group"), "no such group yet");
+    // The language: the words and the placeholder follow it.
+    app.view.update_in(app.cx, |v, window, cx| {
+        v.set_language(Some(Language::En), window, cx)
+    });
+    app.frame();
+    assert_eq!(app.label("quick-add"), "New task");
+    assert_eq!(app.label("quick-create"), "Create task");
+    // A group that arrives from another computer is understood at once.
+    app.view.update_in(app.cx, |v, _, cx| {
+        v.session.add_group("Nuevo", None).unwrap();
+        cx.notify();
+    });
+    app.frame();
+    assert!(app.present("quick-group"));
+    // And the day that changes moves what the date is relative to.
+    key(&mut app, "ctrl-a");
+    key(&mut app, "backspace");
+    type_in(&mut app, "Ir today");
+    assert!(app.label("quick-date").contains("2026-12-12"));
+    app.time.set(Moment::new(2026, 12, 13, 0, 0, 0).unwrap());
+    app.pass(Duration::from_secs(60));
+    assert!(app.label("quick-date").contains("2026-12-13"));
+}
+
+#[gpui_kit::test]
+fn the_box_closes_when_the_workspace_is_gone(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = opened(cx, &tmp, "es", BIG);
+    type_in(&mut app, "Algo");
+    app.view.update(app.cx, |v, cx| v.leave_workspace(cx));
+    app.frame();
+    assert!(!is_open(&mut app));
+    key(&mut app, "ctrl-n");
+    assert!(!is_open(&mut app));
+}
+
+#[gpui_kit::test]
+fn it_comes_in_with_the_pieces_of_movement_and_not_with_motion_off(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    app.cx.update(|_, cx| cx.set_global(MovingInTests));
+    let top = |app: &mut Started| {
+        app.cx
+            .update(|window, _| f32::from(window.find("quick-add").bounds().top()))
+    };
+    key(&mut app, "ctrl-n");
+    let start = top(&mut app);
+    app.pass(Duration::from_millis(60));
+    let middle = top(&mut app);
+    app.pass(Duration::from_millis(400));
+    let end = top(&mut app);
+    assert!(start < middle && middle < end, "{start} {middle} {end}");
+    key(&mut app, "escape");
+    // With motion off it is where it goes at once.
+    app.cx.update(|_, cx| cx.set_reduce_motion(true));
+    key(&mut app, "ctrl-n");
+    assert_eq!(top(&mut app), end);
+}
+
+#[gpui_kit::test]
+fn it_is_drawn_in_the_dark_theme_too(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    app.view.update_in(app.cx, |v, window, cx| {
+        v.set_theme(ThemePreference::Dark, window, cx)
+    });
+    key(&mut app, "ctrl-n");
+    type_in(&mut app, "Escribir mañana #hogar");
+    assert!(app.present("quick-group"));
+    assert!(
+        app.cx
+            .update(|window, _| window.find("quick-add").visible())
+    );
+}
+
+#[gpui_kit::test]
+fn what_was_taken_off_follows_an_edit_before_it_with_accents_and_emoji(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = opened(cx, &tmp, "es", BIG);
+    type_in(&mut app, "Café 🎉 Leer Viernes");
+    click(&mut app, "quick-date");
+    assert_eq!(app.label("quick-title"), "Café 🎉 Leer Viernes");
+    // Edits at the start, with letters of two and four bytes: it stays off.
+    key(&mut app, "home");
+    type_in(&mut app, "ñ🎂");
+    assert_eq!(line(&mut app), "ñ🎂Café 🎉 Leer Viernes");
+    assert!(!app.present("quick-date"));
+    key(&mut app, "backspace");
+    key(&mut app, "backspace");
+    assert_eq!(line(&mut app), "Café 🎉 Leer Viernes");
+    assert!(!app.present("quick-date"));
+    // Touching it, even by one letter, forgets it.
+    key(&mut app, "end");
+    key(&mut app, "backspace");
+    assert_eq!(
+        line(&mut app),
+        "Café 🎉 Leer Viernes".replace("Viernes", "Vierne").as_str()
+    );
+    type_in(&mut app, "s");
+    assert!(app.present("quick-date"));
+}
+
+#[gpui_kit::test]
+fn esc_closes_it_from_a_part_and_from_the_button_too(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    for target in ["quick-date", "quick-create", "quick-close"] {
+        key(&mut app, "ctrl-n");
+        type_in(&mut app, "Leer mañana");
+        tab_to(&mut app, target);
+        key(&mut app, "escape");
+        assert!(!is_open(&mut app), "{target}");
+        // What was written is still there.
+        key(&mut app, "ctrl-n");
+        assert_eq!(line(&mut app), "Leer mañana");
+        key(&mut app, "ctrl-a");
+        key(&mut app, "backspace");
+        key(&mut app, "escape");
+    }
+}
+
+#[gpui_kit::test]
+fn a_name_being_written_and_a_drag_in_the_middle_are_kept_or_cancelled_as_when_the_focus_leaves(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    // The name of a new group, half written: it stays, and is where the focus returns to.
+    click(&mut app, "group-new");
+    type_in(&mut app, "Casa");
+    let focused = app.cx.update(|window, cx| window.focused(cx));
+    key(&mut app, "ctrl-n");
+    assert!(is_open(&mut app));
+    assert!(!app.view.read_with(app.cx, |v, _| {
+        v.session.groups().iter().any(|g| g.name == "Casa")
+    }));
+    key(&mut app, "escape");
+    assert_eq!(app.cx.update(|window, cx| window.focused(cx)), focused);
+    type_in(&mut app, "s");
+    key(&mut app, "enter");
+    let names: Vec<String> = app.view.read_with(app.cx, |v, _| {
+        v.session.groups().iter().map(|g| g.name.clone()).collect()
+    });
+    assert!(names.contains(&"Casas".to_string()), "{names:?}");
+    // A drag that is not over: the box cancels it, and nothing moves.
+    let from = {
+        let id = row(&mut app, "Dentista");
+        app.cx.update(|window, _| window.find(id).bounds().center())
+    };
+    let to = app
+        .cx
+        .update(|window, _| window.find("nav-all").bounds().center());
+    super::drag::hold(&mut app, from, to);
+    assert!(
+        app.cx
+            .update(|_, cx: &mut gpui_kit::App| cx.has_active_drag())
+    );
+    key(&mut app, "ctrl-n");
+    assert!(is_open(&mut app));
+    assert!(
+        !app.cx
+            .update(|_, cx: &mut gpui_kit::App| cx.has_active_drag())
+    );
+    assert!(app.view.read_with(app.cx, |v, _| v.drag.is_none()));
+    key(&mut app, "escape");
+    super::drag::release(&mut app, to);
+}
+
+#[gpui_kit::test]
+fn a_new_task_is_brought_into_view_and_the_save_is_scheduled(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut session = Session::start(dirs(&tmp), None);
+    session.open(&tmp.path().join("ws").join("Mine"));
+    for n in 0..30 {
+        session
+            .add_task_in(&format!("Antigua {n:02}"), None, None)
+            .unwrap();
+    }
+    let mut app = opened(cx, &tmp, "es", SMALL);
+    assert!(app.view.read_with(app.cx, |v, _| v.debounce.is_none()));
+    type_in(&mut app, "Recién llegada");
+    key(&mut app, "enter");
+    assert!(
+        app.view.read_with(app.cx, |v, _| v.debounce.is_some()),
+        "a publication is waiting"
+    );
+    let (task, area) = {
+        let id = row(&mut app, "Recién llegada");
+        app.cx
+            .update(|window, _| (window.find(id).bounds(), window.find("tasks-list").bounds()))
+    };
+    assert!(
+        task.top() >= area.top() && task.bottom() <= area.bottom(),
+        "{task:?} in {area:?}"
+    );
 }

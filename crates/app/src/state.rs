@@ -1849,6 +1849,48 @@ mod tests {
     }
 
     #[test]
+    fn creating_a_task_from_a_line_keeps_it_whole_and_tells_it_only_if_asked() {
+        let env = env();
+        let mut session = Session::start(env.dirs.clone(), Some("es".into()));
+        session.create(&env.ws_parent.join("Mine"));
+        let home = session.add_group("Hogar", None).unwrap();
+        let today = Date::constant(2026, 12, 12);
+        let read = open_productivity_core::quick_add::parse(
+            "Comprar pan mañana 18:00 #hogar",
+            &[],
+            today,
+            Language::Es,
+            session.groups(),
+        );
+        assert!(session.create_task(&read, today, false).is_some());
+        assert!(session.notices().is_empty());
+        let task = session.tasks().last().unwrap().clone();
+        assert_eq!(task.title, "Comprar pan");
+        assert_eq!(task.group, Some(home));
+        let due = task.due.unwrap();
+        assert_eq!(due.date, Date::constant(2026, 12, 13));
+        assert!(due.time.is_some());
+        let (_, cause) = session.create_task(&read, today, true).unwrap();
+        assert!(matches!(cause, Cause::Created { place: Some(ref place), .. } if place == "Hogar"));
+        assert_eq!(session.notices().len(), 1);
+        // Going to another list makes it obsolete, as with the one of a repeating task.
+        session.go_to(Section::Tasks(TaskList::Today));
+        assert!(session.notices().is_empty());
+        // Nothing but data is no task, and no error.
+        let only_data = open_productivity_core::quick_add::parse(
+            "mañana #hogar",
+            &[],
+            today,
+            Language::Es,
+            session.groups(),
+        );
+        let count = session.tasks().len();
+        assert!(session.create_task(&only_data, today, true).is_none());
+        assert_eq!(session.tasks().len(), count);
+        assert!(session.notices().is_empty());
+    }
+
+    #[test]
     fn picker_failure_is_shown() {
         let env = env();
         let mut session = Session::start(env.dirs.clone(), None);

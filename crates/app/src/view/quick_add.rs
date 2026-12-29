@@ -118,6 +118,11 @@ impl QuickState {
     }
 
     #[cfg(test)]
+    pub fn trap_for_tests(&self) -> FocusHandle {
+        self.trap.clone()
+    }
+
+    #[cfg(test)]
     pub fn input_for_tests(&self) -> Entity<InputState> {
         self.input.clone()
     }
@@ -200,7 +205,7 @@ struct GroupList {
 
 impl AppView {
     /// What the line says now, with what the person took off left as text.
-    fn quick_task(&self, cx: &App) -> QuickTask {
+    pub(super) fn quick_task(&self, cx: &App) -> QuickTask {
         let line = self.quick.input.read(cx).value();
         let ignored: Vec<Range<usize>> = self
             .quick
@@ -422,7 +427,8 @@ impl AppView {
         let Some(list) = self.quick_list(cx) else {
             return;
         };
-        let Some(choice) = list.choices.get(at) else {
+        // The list may have changed under the highlight.
+        let Some(choice) = list.choices.get(at).or(list.choices.last()) else {
             return;
         };
         let line = self.quick.input.read(cx).value().to_string();
