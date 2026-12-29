@@ -101,6 +101,8 @@ pub enum TaskError {
     NotFound,
     /// A rule that could not be saved and read back (see `Recurrence::is_valid`).
     InvalidRecurrence,
+    /// A task that repeats cannot lose its date.
+    RepeatsNeedADate,
     Sqlite(rusqlite::Error),
 }
 
@@ -110,6 +112,7 @@ impl fmt::Display for TaskError {
             Self::EmptyTitle => write!(f, "the task has no title"),
             Self::NotFound => write!(f, "the task or the group does not exist"),
             Self::InvalidRecurrence => write!(f, "the repetition is not valid"),
+            Self::RepeatsNeedADate => write!(f, "a task that repeats needs a date"),
             Self::Sqlite(e) => write!(f, "database error: {e}"),
         }
     }

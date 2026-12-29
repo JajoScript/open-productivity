@@ -472,6 +472,70 @@ fn rescheduling_a_task_that_repeats_gives_back_its_date_and_keeps_its_rule() {
 }
 
 #[test]
+fn moving_to_a_day_keeps_the_time_and_the_rule_and_moving_to_no_date_drops_date_and_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let timed = Some(Due {
+        date: day(2),
+        time: Some(crate::domain::dates::Time::constant(9, 30, 0, 0)),
+    });
+    let id = a.db.add_task_in("timed", None, timed).unwrap().id;
+    let before = snapshot(&a);
+
+    let (moved, undo_day) = a.db.move_task_to_day(&id, Some(day(9))).unwrap();
+    assert_eq!(moved.due.unwrap().date, day(9));
+    assert_eq!(moved.due.unwrap().time, timed.unwrap().time);
+    let (_, undo_none) = a.db.move_task_to_day(&id, None).unwrap();
+    assert_eq!(get(&a, id).unwrap().due, None);
+    assert_eq!(undo(&mut a, &undo_none.unwrap()), done(&[id]));
+    assert_eq!(get(&a, id).unwrap().due.unwrap().date, day(9));
+    assert_eq!(undo(&mut a, &undo_day.unwrap()), done(&[id]));
+    assert_eq!(snapshot(&a), before);
+
+    // Where it already is, nothing changes and there is nothing to undo.
+    let count = changes(&a);
+    let (_, none) = a.db.move_task_to_day(&id, Some(day(2))).unwrap();
+    assert!(none.is_none());
+    assert_eq!(changes(&a), count);
+    let plain = add(&mut a, "plain");
+    let count = changes(&a);
+    assert!(a.db.move_task_to_day(&plain, None).unwrap().1.is_none());
+    assert_eq!(changes(&a), count);
+}
+
+#[test]
+fn a_task_that_repeats_moves_to_a_day_with_its_rule_and_cannot_lose_its_date() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let id = repeating(&mut a, "daily");
+    let (moved, undo_it) = a.db.move_task_to_day(&id, Some(day(20))).unwrap();
+    assert_eq!(moved.recurrence, Some(daily()));
+    assert_eq!(get(&a, id).unwrap().due, due(day(20)));
+    // After the new date the series follows from it.
+    a.db.set_task_completed(&id, true, &now()).unwrap();
+    let next =
+        a.db.tasks()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.completed_at.is_none());
+    assert_eq!(next.unwrap().due, due(day(21)));
+    let _ = undo_it;
+
+    let other = repeating(&mut a, "other");
+    let state = a.db.state().unwrap();
+    assert!(matches!(
+        a.db.move_task_to_day(&other, None),
+        Err(TaskError::RepeatsNeedADate)
+    ));
+    assert_eq!(a.db.state().unwrap(), state);
+    assert_eq!(get(&a, other).unwrap().due, due(TODAY));
+    assert!(matches!(
+        a.db.move_task_to_day(&TaskId(uuid::Uuid::from_u128(1)), None),
+        Err(TaskError::NotFound)
+    ));
+}
+
+#[test]
 fn deleting_a_step_is_undone_in_its_place_while_its_task_exists() {
     let tmp = tempfile::tempdir().unwrap();
     let mut a = pc(tmp.path());

@@ -351,6 +351,39 @@ impl Database {
         Ok((tasks, Undo::rescheduled(moved)))
     }
 
+    /// Takes the task to a day, keeping its time and its rule, or to no date at all: that
+    /// drops the time too, and a task that repeats refuses (`RepeatsNeedADate`). One change,
+    /// and how to take it back unless the task was already there.
+    pub fn move_task_to_day(
+        &mut self,
+        id: &TaskId,
+        day: Option<Date>,
+    ) -> Result<(Task, Option<Undo>), TaskError> {
+        if let Some(day) = day {
+            let (mut tasks, undo) = self.reschedule(&[*id], day)?;
+            return tasks
+                .pop()
+                .map(|task| (task, undo))
+                .ok_or(TaskError::NotFound);
+        }
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            let before = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            // A rule that cannot be read is still a rule.
+            if current.recurrence.is_some() || before.rule.0.is_some() {
+                return Err(TaskError::RepeatsNeedADate);
+            }
+            if current.due.is_none() {
+                return Ok(((current, None), false));
+            }
+            let new = changed(&current, TaskChange::Due(None));
+            task::write_detail(tx, &new)?;
+            let after = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            let undo = Undo::rescheduled(vec![(*id, before.due, after.due)]);
+            Ok(((new, undo), true))
+        })
+    }
+
     /// Sets `deleted_at` on the task and its steps; none of them appears in `tasks` again.
     /// Gives how to take it back.
     pub fn delete_task(&mut self, id: &TaskId) -> Result<Undo, TaskError> {
