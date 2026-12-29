@@ -118,6 +118,14 @@ pub enum Cause {
         count: usize,
         date: Date,
     },
+    /// A task was left with no date.
+    Unscheduled {
+        title: String,
+    },
+    /// A task that repeats cannot be left with no date.
+    KeepsItsDate {
+        title: String,
+    },
     /// A task was moved to another quadrant: these are its marks now.
     Marked {
         title: String,
@@ -163,6 +171,8 @@ impl Cause {
                 | Cause::StepDeleted { .. }
                 | Cause::Rescheduled { .. }
                 | Cause::Marked { .. }
+                | Cause::Unscheduled { .. }
+                | Cause::KeepsItsDate { .. }
                 | Cause::Undone(_)
                 | Cause::TooLate
         )

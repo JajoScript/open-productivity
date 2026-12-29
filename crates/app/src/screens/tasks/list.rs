@@ -224,8 +224,10 @@ impl AppView {
         let Section::Tasks(list) = self.session.section else {
             return Vec::new();
         };
-        if self.session.task_view(list) == TaskView::Eisenhower {
-            return self.quadrant_rows(list);
+        match self.session.task_view(list) {
+            TaskView::Eisenhower => return self.quadrant_rows(list),
+            TaskView::Week => return self.week_rows(list),
+            TaskView::List => {}
         }
         parts(
             self.session.tasks(),

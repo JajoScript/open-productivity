@@ -69,6 +69,11 @@ fn weekday_of(date: Date) -> Weekday {
     Weekday::ALL[date.weekday().to_monday_zero_offset() as usize]
 }
 
+/// "mar 29": the day of the week and of the month, for the head of a column.
+pub fn day_short(l: Language, date: Date) -> String {
+    format!("{} {}", weekday_short(l, weekday_of(date)), date.day())
+}
+
 /// The day of the week and the date: "viernes 2027-01-01". Numbers are always `YYYY-MM-DD`.
 pub fn date_long(l: Language, date: Date) -> String {
     let day = weekday_name(l, weekday_of(date));

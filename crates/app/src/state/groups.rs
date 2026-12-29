@@ -45,7 +45,20 @@ impl Session {
         let Some(key) = self.view_key(list) else {
             return TaskView::List;
         };
-        self.prefs.task_view(&key)
+        let view = self.prefs.task_view(&key);
+        // A week saved for Today (by hand or by another version) is read as a list.
+        if list == TaskList::Today && !view.fits_today() {
+            return TaskView::List;
+        }
+        view
+    }
+
+    /// The views the list offers.
+    pub fn task_views(&self, list: TaskList) -> Vec<TaskView> {
+        TaskView::ALL
+            .into_iter()
+            .filter(|view| list != TaskList::Today || view.fits_today())
+            .collect()
     }
 
     pub fn set_task_view(&mut self, list: TaskList, view: TaskView) {

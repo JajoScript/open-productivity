@@ -6,8 +6,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::Popup;
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::{Icon, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, Bounds, Context, ElementId, FocusHandle, KeyDownEvent, MouseDownEvent,
@@ -67,6 +68,15 @@ impl ViewMenu {
     }
 }
 
+/// The icon of each view, in its segment and button.
+fn view_icon(view: TaskView) -> IconName {
+    match view {
+        TaskView::List => IconName::List,
+        TaskView::Week => IconName::Columns3,
+        TaskView::Eisenhower => IconName::Grid2x2,
+    }
+}
+
 impl AppView {
     /// Closes the menu without moving the focus.
     pub(crate) fn close_view_menu(&mut self, cx: &mut Context<Self>) {
@@ -81,6 +91,7 @@ impl AppView {
             self.session.set_task_view(list, view);
             // What belongs to the way the list was drawn is not drawn any more.
             self.motions.tasks = Default::default();
+            self.week_offset = 0;
             self.rows.clear();
             self.board.forget();
             self.task_scroll.set_offset(Default::default());
@@ -95,7 +106,9 @@ impl AppView {
         } else {
             self.view_menu.open = true;
             let list = self.list();
-            let at = TaskView::ALL
+            let at = self
+                .session
+                .task_views(list)
                 .iter()
                 .position(|view| *view == self.session.task_view(list))
                 .unwrap_or(0);
@@ -145,21 +158,23 @@ impl AppView {
     ) -> AnyElement {
         let l = self.session.language();
         let current = self.session.task_view(list);
+        let views = self.session.task_views(list);
         if wide {
             // The button and the menu are not drawn: nothing is left to keep the focus.
             if self.view_menu.has_focus(window, cx) {
                 window.blur(cx);
             }
             self.view_menu.open = false;
-            let ids: Rc<[ElementId]> = TaskView::ALL
+            let ids: Rc<[ElementId]> = views
                 .iter()
                 .map(|view| ElementId::Name(format!("view-{view:?}").into()))
                 .collect();
-            let count = TaskView::ALL.len();
-            let segments = TaskView::ALL.iter().enumerate().map(|(at, &view)| {
+            let count = views.len();
+            let segments = views.iter().enumerate().map(|(at, &view)| {
                 let app = cx.weak_entity();
                 let name = text::view_name(l, view);
                 Segment::new(ids[at].clone(), name, name, view == current)
+                    .icon(view_icon(view))
                     .first(at == 0)
                     .arrows(ids.clone(), at)
                     .on_press(move |_, cx| {
@@ -170,7 +185,7 @@ impl AppView {
             return segmented("view-switch", text::view_selector(l), cx)
                 .test_support()
                 .flex_none()
-                .w(px(SEGMENT_WIDTH * count as f32))
+                .w(px(VIEW_SEGMENT_WIDTH * count as f32))
                 .children(segments)
                 .into_any_element();
         }
@@ -187,7 +202,7 @@ impl AppView {
                 disabled: false,
                 name: text::view_name(l, current).into(),
                 said: text::view_button(l, current).into(),
-                icon: None,
+                icon: Some(Icon::new(view_icon(current))),
                 glyph: None,
                 open: self.view_menu.open,
                 focus: self.view_menu.button.clone(),
@@ -204,7 +219,7 @@ impl AppView {
                     .size_full(),
             );
         let menu = self.view_menu.open.then(|| {
-            let items = TaskView::ALL.iter().enumerate().map(|(at, &view)| {
+            let items = views.iter().enumerate().map(|(at, &view)| {
                 let app = cx.weak_entity();
                 let focus = self.view_menu.items[at].clone();
                 MenuItem::new(
@@ -220,6 +235,7 @@ impl AppView {
                         .ok();
                     },
                 )
+                .icon(Icon::new(view_icon(view)))
                 .marked(view == current, text::view_selected(l))
             });
             div()
