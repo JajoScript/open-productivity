@@ -15,9 +15,14 @@ gpui-kit = "=0.13.0"
 jiff = "1"
 open-productivity-core = { path = "../core" }
 sys-locale = "0.3"
+# The illustrations are drawn with it, and `image` carries the pixels to the window.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+image = { version = "0.25", default-features = false }
 
 [build-dependencies]
 embed-resource = "3"
@@ -25,6 +30,7 @@ embed-resource = "3"
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", features = ["test-support"] }
 tempfile = "3"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
 
 [lints.rust]
 unsafe_code = "forbid"
