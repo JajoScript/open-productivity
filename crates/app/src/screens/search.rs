@@ -94,18 +94,8 @@ impl SearchState {
     }
 
     #[cfg(test)]
-    pub fn trap_for_tests(&self) -> FocusHandle {
-        self.trap.clone()
-    }
-
-    #[cfg(test)]
     pub fn input_for_tests(&self) -> Entity<InputState> {
         self.input.clone()
-    }
-
-    #[cfg(test)]
-    pub fn hits_for_tests(&self) -> &[Hit] {
-        &self.hits
     }
 
     #[cfg(test)]
@@ -264,13 +254,40 @@ impl AppView {
             .scroll_to_reveal_item(if first { at - 1 } else { at });
     }
 
+    fn search_jump(&self) {
+        if let Some(at) = self
+            .search
+            .items
+            .iter()
+            .position(|item| *item == Item::Result(self.search.chosen))
+        {
+            let at = if matches!(
+                self.search.items[at.saturating_sub(1)],
+                Item::Heading { .. }
+            ) {
+                at - 1
+            } else {
+                at
+            };
+            self.search.list.scroll_to(ListOffset {
+                item_ix: at,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
     pub(crate) fn walk_search(&mut self, by: isize, cx: &mut Context<Self>) {
         let count = self.search.hits.len() as isize;
         if count == 0 {
             return;
         }
-        self.search.chosen = (self.search.chosen as isize + by).rem_euclid(count) as usize;
+        let before = self.search.chosen;
+        self.search.chosen = (before as isize + by).rem_euclid(count) as usize;
         self.search_reveal();
+        // Going round is a jump to an item that was never measured: put it at the top.
+        if self.search.chosen.abs_diff(before) > 1 {
+            self.search_jump();
+        }
         cx.notify();
     }
 
