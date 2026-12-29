@@ -882,7 +882,8 @@ impl RepeatField {
                         .aria_label(text::repeat_every(l))
                         .appearance(false)
                         .text_size(px(TEXT))
-                        .px(px(ROW_PAD)),
+                        .px(px(ROW_PAD))
+                        .text_center(),
                 ),
             )
     }
