@@ -466,6 +466,24 @@ fn several_changes_in_a_row_are_published_once(cx: &mut TestAppContext) {
     assert_eq!(spy.started().len(), before + 1);
 }
 
+/// Scrolls the list to its end.
+pub(super) fn scroll_to_end(app: &mut Started) {
+    app.frame();
+    let scroll = app.view.read_with(app.cx, |v, _| v.task_scroll.clone());
+    let end = scroll.max_offset().y;
+    scroll.set_offset(gpui_kit::point(px(0.), -end));
+    app.frame();
+}
+
+/// Puts the notice at the bottom away, as the person does or as time does.
+pub(super) fn dismiss_notice(app: &mut Started) {
+    app.view.update(app.cx, |v, cx| {
+        v.session.dismiss_toast();
+        cx.notify();
+    });
+    app.frame();
+}
+
 #[gpui_kit::test]
 fn completing_and_taking_back_are_published_on_their_own(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
@@ -486,7 +504,11 @@ fn completing_and_taking_back_are_published_on_their_own(cx: &mut TestAppContext
         app.pass(PUBLISH_DELAY + SECOND);
         assert_eq!(spy.started().len(), before + 1, "completed: {completed}");
         if completed {
+            // At the bottom of an empty list the notice covers the row of the completed.
+            dismiss_notice(&mut app);
             click(&mut app, "tasks-completed-toggle");
+            // Under the picture, the rows of the completed are below the window.
+            scroll_to_end(&mut app);
         }
     }
 }

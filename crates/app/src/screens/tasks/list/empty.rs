@@ -40,8 +40,8 @@ const HOW_REST_NARROW: f32 = 76. + 60. + 20.;
 const MESSAGE_REST: f32 = 116.;
 const MESSAGE_REST_NARROW: f32 = 95. + 20.;
 const NEXT_ROW: f32 = 52.;
-/// The row of "Completed", which stays reachable.
-const COMPLETED_ROW: f32 = 44.;
+/// The row of "Completed" with the space around it, which stays reachable.
+const COMPLETED_ROW: f32 = 82.;
 /// A picture smaller than this tells nothing: it goes away.
 const PICTURE_MIN: f32 = 96.;
 
@@ -300,6 +300,12 @@ impl AppView {
         let block = div()
             .id("tasks-empty")
             .test_support()
+            .role(Role::Group)
+            .aria_label(if scene == Scene::How {
+                heading.clone().into()
+            } else {
+                line
+            })
             .flex_none()
             .v_flex()
             .child(own);
@@ -463,7 +469,6 @@ fn message(
     pad: f32,
     p: Palette,
 ) -> Div {
-    let line: SharedString = format!("{heading}. {said}").into();
     let size = if narrow {
         TEXT_VIEW_TITLE_NARROW
     } else {
@@ -480,10 +485,6 @@ fn message(
         .py(px(if narrow { ITEM_GAP } else { PANEL_PAD }))
         .child(
             div()
-                .id("empty-message")
-                .test_support()
-                .role(Role::Label)
-                .aria_label(line)
                 .flex_1()
                 .min_w(px(280.))
                 .v_flex()
