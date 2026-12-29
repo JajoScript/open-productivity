@@ -17,6 +17,7 @@ pub(crate) enum Action {
     Reopened(Reopened),
     Deleted(Gone),
     Rescheduled(Vec<Moved>),
+    Marked(Marked),
     StepDeleted(GoneStep),
 }
 
@@ -39,6 +40,14 @@ pub(crate) struct Moved {
     pub(crate) id: TaskId,
     pub(crate) before: RawDue,
     pub(crate) after: RawDue,
+}
+
+/// The two marks of a task, `(urgent, important)`, before and after an action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Marked {
+    pub(crate) id: TaskId,
+    pub(crate) before: (bool, bool),
+    pub(crate) after: (bool, bool),
 }
 
 /// A task that an action deleted, and where it was.
@@ -108,6 +117,11 @@ impl Undo {
 
     pub(crate) fn step_deleted(gone: GoneStep) -> Undo {
         Undo(Action::StepDeleted(gone))
+    }
+
+    /// `None` if the marks did not change.
+    pub(crate) fn marked(id: TaskId, before: (bool, bool), after: (bool, bool)) -> Option<Undo> {
+        (before != after).then(|| Undo(Action::Marked(Marked { id, before, after })))
     }
 
     /// `None` if nothing moved.

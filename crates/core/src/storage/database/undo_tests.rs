@@ -658,3 +658,66 @@ fn undoing_a_run_of_actions_in_reverse_leaves_everything_as_it_was() {
         }
     }
 }
+
+#[test]
+fn changing_the_marks_is_one_change_and_is_undone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let id = a.db.add_task_in("marked", None, due(day(1))).unwrap().id;
+    let other = add(&mut a, "other");
+    let before = snapshot(&a);
+    let count = changes(&a);
+
+    let (task, undo_it) = a.db.set_task_marks(&id, true, true).unwrap();
+    assert_eq!((task.urgent, task.important), (true, true));
+    assert_eq!(changes(&a), count + 1);
+    assert_eq!(get(&a, id).unwrap().due, due(day(1)));
+    assert!(!get(&a, other).unwrap().urgent);
+
+    assert_eq!(undo(&mut a, &undo_it.unwrap()), done(&[id]));
+    assert_eq!(snapshot(&a), before);
+}
+
+#[test]
+fn the_same_marks_are_not_a_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let id = add(&mut a, "plain");
+    let count = changes(&a);
+    let (_, undo_it) = a.db.set_task_marks(&id, false, false).unwrap();
+    assert!(undo_it.is_none());
+    assert_eq!(changes(&a), count);
+    assert!(matches!(
+        a.db.set_task_marks(&TaskId(uuid::Uuid::now_v7()), true, false),
+        Err(crate::domain::task::TaskError::NotFound)
+    ));
+}
+
+#[test]
+fn undoing_marks_puts_back_only_what_was_not_changed_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let id = add(&mut a, "both");
+    let (_, first) = a.db.set_task_marks(&id, true, true).unwrap();
+    a.db.update_task(&id, TaskChange::Important(false)).unwrap();
+    // Urgent is still as the move left it, important is not.
+    assert_eq!(undo(&mut a, &first.unwrap()), done(&[id]));
+    let task = get(&a, id).unwrap();
+    assert_eq!((task.urgent, task.important), (false, false));
+
+    let (_, second) = a.db.set_task_marks(&id, true, false).unwrap();
+    a.db.update_task(&id, TaskChange::Urgent(false)).unwrap();
+    let state = a.db.state().unwrap();
+    assert_eq!(undo(&mut a, &second.unwrap()), Undone::TooLate);
+    assert_eq!(a.db.state().unwrap(), state);
+}
+
+#[test]
+fn undoing_marks_of_a_deleted_task_is_too_late() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = pc(tmp.path());
+    let id = add(&mut a, "gone");
+    let (_, undo_it) = a.db.set_task_marks(&id, false, true).unwrap();
+    a.db.delete_task(&id).unwrap();
+    assert_eq!(undo(&mut a, &undo_it.unwrap()), Undone::TooLate);
+}

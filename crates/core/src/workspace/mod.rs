@@ -9,4 +9,4 @@ mod preferences;
 
 pub use device::{Device, this_device};
 pub use folder::{Workspace, WorkspaceError};
-pub use preferences::{MotionPreference, Preferences, RecentWorkspace, ThemePreference};
+pub use preferences::{MotionPreference, Preferences, RecentWorkspace, TaskView, ThemePreference};

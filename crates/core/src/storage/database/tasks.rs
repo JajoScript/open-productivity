@@ -232,6 +232,31 @@ impl Database {
         saved.ok_or(TaskError::NotFound)
     }
 
+    /// Sets urgent and important together, in one change, and gives how to take it back. The
+    /// same marks are not a change and give no undo.
+    pub fn set_task_marks(
+        &mut self,
+        id: &TaskId,
+        urgent: bool,
+        important: bool,
+    ) -> Result<(Task, Option<Undo>), TaskError> {
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            let before = (current.urgent, current.important);
+            if before == (urgent, important) {
+                return Ok(((current, None), false));
+            }
+            task::write_marks(tx, id, urgent, important)?;
+            let new = Task {
+                urgent,
+                important,
+                ..current
+            };
+            let undo = Undo::marked(*id, before, (urgent, important));
+            Ok(((new, undo), true))
+        })
+    }
+
     /// Moves the due date of these tasks to `date`, keeping each one's time, and returns them
     /// as they are now. One change for all; the same date is not a change. Also how to take
     /// it back, if any task moved.
