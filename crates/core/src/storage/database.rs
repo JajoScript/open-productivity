@@ -21,11 +21,12 @@ use crate::domain::recurrence::{self, Recurrence};
 use crate::domain::subtask::Subtask;
 use crate::domain::task::{Due, Task, TaskChange, TaskError, TaskId, changed};
 use crate::domain::task_lists::day_of;
+use crate::domain::undo::{Gone, Undo, Undone};
 use crate::storage::export::TasksExport;
 use crate::storage::group;
 use crate::storage::subtask;
 use crate::storage::task;
-use crate::storage::undo::{self, Undo, Undone};
+use crate::storage::undo;
 use crate::workspace::Device;
 use crate::workspace::Workspace;
 
@@ -806,7 +807,7 @@ pub(crate) fn reopen(
     tx: &rusqlite::Transaction,
     current: &Task,
     now: &Zoned,
-) -> rusqlite::Result<Option<undo::Gone>> {
+) -> rusqlite::Result<Option<Gone>> {
     task::write_completed(tx, &current.id, None)?;
     let Some(next_id) = task::next_of(tx, &current.id)? else {
         return Ok(None);

@@ -1,134 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What it takes to take back an action. An [`Undo`] keeps the values from before and, where
-//! they have to be compared, those the action left, only of what the action changed. It lives
-//! in memory: nothing of it is saved. `Database::undo` runs it.
+//! The queries that put back what an action changed. An [`Undo`] says what to put back, and
+//! `Database::undo` runs it here.
 
 use jiff::ZonedDateTime as Zoned;
 use rusqlite::{Transaction, params};
 
-use crate::domain::group::GroupId;
-use crate::domain::task::{Raw, RawDue, RawRule, TaskId};
+use crate::domain::task::TaskId;
+use crate::domain::undo::{Action, Gone, GoneStep, Undo, index_in, neighbours};
 use crate::storage::database::{now_millis, reopen};
 use crate::storage::group;
 use crate::storage::subtask;
 use crate::storage::task;
-
-/// How to take back one action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Undo(Action);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Action {
-    Completed { id: TaskId, completed_at: i64 },
-    Reopened(Reopened),
-    Deleted(Gone),
-    Rescheduled(Vec<Moved>),
-    StepDeleted(GoneStep),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Reopened {
-    id: TaskId,
-    completed_at: i64,
-    next_id: Option<TaskId>,
-    /// Whether `next_id` pointed at a task that was there.
-    next_was_there: bool,
-    /// What the task had before, and what it has right after.
-    rule: (RawRule, RawRule),
-    due: RawDue,
-    /// The next task that reopening removed.
-    next: Option<Gone>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Moved {
-    id: TaskId,
-    before: RawDue,
-    after: RawDue,
-}
-
-/// A task that an action deleted, and where it was.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Gone {
-    id: TaskId,
-    deleted_at: i64,
-    group: Option<GroupId>,
-    position: i64,
-    /// Its neighbours among the tasks of its group at that moment.
-    before: Option<TaskId>,
-    after: Option<TaskId>,
-    /// The steps that were deleted along with it, not the ones deleted earlier.
-    steps: Vec<TaskId>,
-    /// Whether the task it pointed at as its next one was there.
-    next_was_there: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GoneStep {
-    id: TaskId,
-    parent: TaskId,
-    deleted_at: i64,
-    position: i64,
-    before: Option<TaskId>,
-    after: Option<TaskId>,
-}
-
-/// What `Database::undo` did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Undone {
-    /// The tasks it put back (for a step, its task).
-    Done(Vec<TaskId>),
-    /// What the action changed was changed again since: nothing was touched.
-    TooLate,
-}
-
-impl Undo {
-    pub(crate) fn completed(id: TaskId, completed_at: i64) -> Undo {
-        Undo(Action::Completed { id, completed_at })
-    }
-
-    /// `before` and `after` are the task as it was and as reopening left it; `next` is the
-    /// task that reopening removed, if it did.
-    pub(crate) fn reopened(
-        id: TaskId,
-        before: &Raw,
-        after: &Raw,
-        next_id: Option<TaskId>,
-        next_was_there: bool,
-        next: Option<Gone>,
-    ) -> Option<Undo> {
-        Some(Undo(Action::Reopened(Reopened {
-            id,
-            completed_at: before.completed_at?,
-            next_id,
-            next_was_there,
-            rule: (before.rule.clone(), after.rule.clone()),
-            due: after.due.clone(),
-            next,
-        })))
-    }
-
-    pub(crate) fn deleted(gone: Gone) -> Undo {
-        Undo(Action::Deleted(gone))
-    }
-
-    pub(crate) fn step_deleted(gone: GoneStep) -> Undo {
-        Undo(Action::StepDeleted(gone))
-    }
-
-    /// `None` if nothing moved.
-    pub(crate) fn rescheduled(moved: Vec<(TaskId, RawDue, RawDue)>) -> Option<Undo> {
-        if moved.is_empty() {
-            return None;
-        }
-        let moved = moved
-            .into_iter()
-            .map(|(id, before, after)| Moved { id, before, after })
-            .collect();
-        Some(Undo(Action::Rescheduled(moved)))
-    }
-}
 
 /// Takes the task and its steps out of the lists, remembering where it was. `None` if there
 /// is no such task.
@@ -188,30 +71,6 @@ fn deleted_at(tx: &Transaction, id: &TaskId) -> rusqlite::Result<i64> {
         [id.to_string()],
         |r| r.get(0),
     )
-}
-
-fn neighbours(order: &[TaskId], id: &TaskId) -> (Option<TaskId>, Option<TaskId>) {
-    let Some(at) = order.iter().position(|other| other == id) else {
-        return (None, None);
-    };
-    (
-        at.checked_sub(1).map(|i| order[i]),
-        order.get(at + 1).copied(),
-    )
-}
-
-/// Where among `order` (without the one that comes back) it goes: before the one that
-/// followed it, else after the one that preceded it, else by the number it had.
-fn index_in(
-    order: &[TaskId],
-    before: Option<TaskId>,
-    after: Option<TaskId>,
-    by_number: i64,
-) -> usize {
-    let find = |wanted: Option<TaskId>| wanted.and_then(|w| order.iter().position(|id| *id == w));
-    find(after)
-        .or_else(|| find(before).map(|i| i + 1))
-        .unwrap_or_else(|| (by_number.max(0) as usize).min(order.len()))
 }
 
 /// Brings a deleted task and the steps deleted with it back, in its place. `false`, and

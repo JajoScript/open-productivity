@@ -10,6 +10,7 @@ pub mod recurrence;
 pub(crate) mod subtask;
 pub(crate) mod task;
 pub mod task_lists;
+pub(crate) mod undo;
 pub mod week;
 
 pub use language::Language;
