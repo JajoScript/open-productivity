@@ -227,6 +227,7 @@ impl AppView {
         match self.session.task_view(list) {
             TaskView::Eisenhower => return self.quadrant_rows(list),
             TaskView::Week => return self.week_rows(list),
+            TaskView::Kanban => return self.column_rows(list),
             TaskView::List => {}
         }
         parts(

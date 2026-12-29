@@ -390,6 +390,8 @@ fn a_task_that_leaves_the_list_goes_and_its_detail_stays(cx: &mut TestAppContext
 
     // Another list closes the detail, and saves what was written in it.
     click(&mut app, plain);
+    // The note is below the fold of the detail.
+    super::repeat::reach(&mut app, "detail-note");
     click(&mut app, "detail-note");
     app.cx.update(|window, cx| window.input("apuntado", cx));
     key(&mut app, "ctrl-4");

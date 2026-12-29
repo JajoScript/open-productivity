@@ -210,7 +210,10 @@ fn the_week_is_offered_in_every_list_but_today_and_a_saved_week_for_today_is_a_l
     again.open(&tmp.path().join("ws").join("Mine"));
     again.set_task_view(TaskList::Today, TaskView::Week);
     assert_eq!(again.task_view(TaskList::Today), TaskView::List);
-    assert_eq!(again.task_views(TaskList::Today).len(), 2);
+    assert_eq!(
+        again.task_views(TaskList::Today),
+        [TaskView::List, TaskView::Kanban, TaskView::Eisenhower]
+    );
     assert_eq!(
         again.task_view(TaskList::Group(again.groups()[0].id)),
         TaskView::Week

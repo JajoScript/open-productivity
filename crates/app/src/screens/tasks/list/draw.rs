@@ -114,7 +114,11 @@ impl AppView {
             .update(cx, |menu, cx| menu.set(settings, window, cx));
 
         let lists_button = (!fixed).then(|| self.lists_button(cx));
-        let switch = (!unknown).then(|| self.view_switch(list, lay.hint, window, cx));
+        // The views in a row only where the title keeps its room; else, the menu.
+        let views_w = VIEW_SEGMENT_WIDTH * self.session.task_views(list).len() as f32;
+        let row_of_views =
+            lay.hint && area_w >= 2. * lay.pad_x + VIEW_TITLE_WIDTH + BLOCK_GAP + views_w;
+        let switch = (!unknown).then(|| self.view_switch(list, row_of_views, window, cx));
         let header = div()
             .id("tasks-header")
             .test_support()
@@ -214,10 +218,10 @@ impl AppView {
             self.motions.tasks = Default::default();
             // An absolute box gives the zones a height to share, which a percentage does not.
             rows.child(div().absolute().top_0().left_0().size_full().child(
-                if self.session.task_view(list) == TaskView::Week {
-                    self.week(list, area_w, window, cx)
-                } else {
-                    self.eisenhower(list, area_w, window, cx)
+                match self.session.task_view(list) {
+                    TaskView::Week => self.week(list, area_w, window, cx),
+                    TaskView::Kanban => self.kanban(list, window, cx),
+                    _ => self.eisenhower(list, area_w, window, cx),
                 },
             ))
         } else {
@@ -460,6 +464,8 @@ impl AppView {
                 .as_ref()
                 .filter(|_| !completed)
                 .map(|rule| text::repeat_summary(l, rule, first_weekday));
+            let in_progress =
+                !completed && task.progress == open_productivity_core::Progress::Doing;
             let name = text::task_row_name(
                 l,
                 &task.title,
@@ -469,7 +475,13 @@ impl AppView {
                 (task.urgent, task.important),
                 summary.as_deref(),
             );
+            let name = if in_progress {
+                text::and_in_progress(l, name)
+            } else {
+                name
+            };
             let detail = RowDetail {
+                doing: in_progress.then(|| text::doing(l).into()),
                 place: place_name.map(|name| name.clone().into()),
                 due: due.map(|(said, past)| (said.into(), past)),
                 steps: steps

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use open_productivity_core::{
-    CopyProblem, CopyProblemKind, DatabaseError, Recurrence, Weekday, WorkspaceError,
+    Column, CopyProblem, CopyProblemKind, DatabaseError, Recurrence, Weekday, WorkspaceError,
 };
 
 use open_productivity_core::Due;
@@ -132,6 +132,11 @@ pub enum Cause {
         urgent: bool,
         important: bool,
     },
+    /// A task was put in a column of the board that is not Done.
+    Progressed {
+        title: String,
+        column: Column,
+    },
     /// What undoing brought back.
     Undone(Undoable),
     /// The thing to undo was changed afterwards.
@@ -173,6 +178,7 @@ impl Cause {
                 | Cause::Marked { .. }
                 | Cause::Unscheduled { .. }
                 | Cause::KeepsItsDate { .. }
+                | Cause::Progressed { .. }
                 | Cause::Undone(_)
                 | Cause::TooLate
         )

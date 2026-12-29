@@ -112,7 +112,9 @@ pub const CALENDAR_WIDTH: f32 = 280.;
 /// One option of a segmented control.
 pub const SEGMENT_WIDTH: f32 = 96.;
 /// A segment of the views of a list, with its icon: "Eisenhower" fits in it.
-pub const VIEW_SEGMENT_WIDTH: f32 = 124.;
+pub const VIEW_SEGMENT_WIDTH: f32 = 114.;
+/// Room the title of a list keeps beside its views: "Programadas" whole.
+pub const VIEW_TITLE_WIDTH: f32 = 264.;
 /// An action of the welcome, and the narrowest it gets beside the other one.
 pub const ACTION_WIDTH: f32 = 216.;
 pub const ACTION_WIDTH_MIN: f32 = 168.;

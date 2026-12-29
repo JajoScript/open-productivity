@@ -2,7 +2,7 @@
 
 //! The views of a list of tasks and the board that some of them are drawn on.
 
-use open_productivity_core::{Language, Quadrant, TaskView};
+use open_productivity_core::{Column, Language, Quadrant, TaskView};
 
 use super::{date_long, date_short, day_short, lower_first, month_name, pick, tasks_count};
 use open_productivity_core::dates::Date;
@@ -16,6 +16,7 @@ pub fn view_name(l: Language, view: TaskView) -> &'static str {
     match view {
         TaskView::List => pick(l, "Lista", "List"),
         TaskView::Week => pick(l, "Semana", "Week"),
+        TaskView::Kanban => "Kanban",
         TaskView::Eisenhower => "Eisenhower",
     }
 }
@@ -171,4 +172,27 @@ pub fn week_outside(l: Language, before: usize, after: usize) -> Option<(String,
         });
     }
     (!shown.is_empty()).then(|| (shown.join(" · "), said.join(", ")))
+}
+
+pub fn progress_column(l: Language, column: Column) -> &'static str {
+    match column {
+        Column::Todo => pick(l, "Por hacer", "To do"),
+        Column::Doing => doing(l),
+        Column::Done => pick(l, "Hecho", "Done"),
+    }
+}
+
+/// What Done reaches back to, in its heading.
+pub fn done_days(l: Language) -> &'static str {
+    pick(l, "Últimos 7 días", "Last 7 days")
+}
+
+/// The progress of a pending task that is under way, as a row and the detail say it.
+pub fn doing(l: Language) -> &'static str {
+    pick(l, "En curso", "In progress")
+}
+
+/// The field of the detail.
+pub fn progress_label(l: Language) -> &'static str {
+    pick(l, "Avance", "Progress")
 }

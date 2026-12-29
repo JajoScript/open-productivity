@@ -193,6 +193,7 @@ fn it_lists_the_commands_by_group_and_hides_undo_until_there_is_something_to_und
             "Universidad",
             "Configuración",
             "Ver como semana",
+            "Ver como kanban",
             "Ver como Eisenhower",
             "Contraer la barra lateral",
             "Cambiar de tema",
@@ -572,6 +573,7 @@ fn it_changes_the_view_of_the_list_and_offers_only_the_others(cx: &mut TestAppCo
     for (typed, view, back) in [
         ("como eisenhower", TaskView::Eisenhower, "Ver como lista"),
         ("como semana", TaskView::Week, "Ver como lista"),
+        ("como kanban", TaskView::Kanban, "Ver como semana"),
         ("como lista", TaskView::List, "Ver como Eisenhower"),
     ] {
         key(&mut app, "ctrl-shift-p");

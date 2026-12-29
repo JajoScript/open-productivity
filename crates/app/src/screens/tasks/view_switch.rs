@@ -73,6 +73,7 @@ pub(crate) fn view_icon(view: TaskView) -> IconName {
     match view {
         TaskView::List => IconName::List,
         TaskView::Week => IconName::Columns3,
+        TaskView::Kanban => IconName::SquareKanban,
         TaskView::Eisenhower => IconName::Grid2x2,
     }
 }

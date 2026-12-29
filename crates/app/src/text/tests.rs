@@ -218,7 +218,12 @@ fn every_cause_reads_differently_in_each_language() {
         Cause::KeepsItsDate {
             title: "Comprar pan".into(),
         },
+        Cause::Progressed {
+            title: "Comprar pan".into(),
+            column: open_productivity_core::Column::Doing,
+        },
         Cause::Undone(Undoable::Marked("Comprar pan".into())),
+        Cause::Undone(Undoable::Progressed("Comprar pan".into())),
         Cause::Undone(Undoable::Completed("Comprar pan".into())),
         Cause::Undone(Undoable::Reopened("Comprar pan".into())),
         Cause::Undone(Undoable::Deleted("Comprar pan".into())),

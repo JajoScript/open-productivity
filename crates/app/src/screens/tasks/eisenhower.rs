@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Context, Window};
 
-use open_productivity_core::{GroupId, Quadrant, Task, TaskId, quadrants};
+use open_productivity_core::{GroupId, Progress, Quadrant, Task, TaskId, quadrants};
 
 use crate::app::view::AppView;
 use crate::screens::tasks::board::{BoardRow, BoardSpec, Look, Zone};
@@ -91,6 +91,7 @@ impl AppView {
                                 language: l,
                                 dated: Dated::Whole,
                                 marks: false,
+                                progress: true,
                             };
                             row_of(task, &paths, &at)
                         })
@@ -158,6 +159,8 @@ pub(crate) struct RowAt {
     pub dated: Dated,
     /// Whether the row shows the marks urgent and important: not where the zone says them.
     pub marks: bool,
+    /// Whether the row says that the task is in progress: not where the column says it.
+    pub progress: bool,
 }
 
 /// What a row of the board says of a task.
@@ -169,6 +172,7 @@ pub(crate) fn row_of(task: &Task, paths: &HashMap<GroupId, String>, at: &RowAt) 
         language: l,
         ..
     } = *at;
+    let in_progress = at.progress && task.progress == Progress::Doing;
     let due = task.due.map(|due| {
         let said = text::due_short(l, due.date, due.time, today);
         (said, due.date < today)
@@ -204,8 +208,14 @@ pub(crate) fn row_of(task: &Task, paths: &HashMap<GroupId, String>, at: &RowAt) 
         (task.urgent, task.important),
         summary.as_deref(),
     );
+    let said = if in_progress {
+        text::and_in_progress(l, said)
+    } else {
+        said
+    };
     BoardRow {
         id: task.id,
+        completed: false,
         said,
         title: task.title.clone(),
         detail: RowDetail {
@@ -214,6 +224,7 @@ pub(crate) fn row_of(task: &Task, paths: &HashMap<GroupId, String>, at: &RowAt) 
             steps: steps
                 .map(|(done, count)| (done * 1000 + count, format!("{done}/{count}").into())),
             repeats: summary.map(Into::into),
+            doing: in_progress.then(|| text::doing(l).into()),
             urgent: (at.marks && task.urgent).then(|| text::urgent(l).into()),
             important: (at.marks && task.important).then(|| text::important(l).into()),
         },

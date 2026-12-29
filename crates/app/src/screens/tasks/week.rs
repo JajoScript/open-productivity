@@ -119,6 +119,7 @@ impl AppView {
             language: l,
             dated,
             marks: true,
+            progress: true,
         };
         let rows = |tasks: &[&open_productivity_core::Task], dated| {
             tasks

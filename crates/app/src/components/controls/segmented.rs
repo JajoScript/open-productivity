@@ -7,8 +7,7 @@ use std::rc::Rc;
 use gpui_kit::accesskit::Toggled;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Button as Pressable;
-use gpui_kit::component::Icon;
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::{Icon, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Div, ElementId, FocusHandle, FontWeight, Role, SharedString, Stateful, Window, div, px,

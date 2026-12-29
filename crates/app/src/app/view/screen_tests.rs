@@ -1300,6 +1300,7 @@ mod export;
 mod focus;
 mod groups;
 mod home_widgets;
+mod kanban;
 mod lists;
 mod motion;
 mod motion_rows;
