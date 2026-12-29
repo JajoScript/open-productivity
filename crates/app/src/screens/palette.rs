@@ -41,6 +41,8 @@ pub(crate) struct PaletteState {
     pub button: FocusHandle,
     trap: FocusHandle,
     placeholder: SharedString,
+    /// What the live region says now.
+    pub said: SharedString,
     _subscription: Subscription,
 }
 
@@ -65,6 +67,7 @@ impl PaletteState {
             button: cx.focus_handle().tab_stop(true),
             trap: cx.focus_handle(),
             placeholder: placeholder.to_string().into(),
+            said: SharedString::default(),
             _subscription: subscription,
         }
     }

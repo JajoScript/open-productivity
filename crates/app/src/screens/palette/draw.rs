@@ -278,6 +278,7 @@ impl AppView {
                 }
             }
         };
+        self.palette.said = said.clone().into();
         Some(
             div()
                 .id("palette-backdrop")
