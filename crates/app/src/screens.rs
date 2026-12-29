@@ -10,6 +10,7 @@ pub(crate) mod layout;
 pub(crate) mod notices;
 pub(crate) mod palette;
 pub(crate) mod quick_add;
+pub(crate) mod search;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod tasks;

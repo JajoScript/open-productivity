@@ -107,9 +107,18 @@ fn number_coming(app: &mut Started) -> bool {
     app.cx.debug_bounds("number-coming").is_some()
 }
 
+/// Whether frames are still asked for once everything had time to end. The library's scroll
+/// bars fade by the real clock, which the tests do not move: on a busy computer that fade can
+/// fall here, and it ends by itself, while a frame the app asks for without end does not.
 fn asks_for_frames(app: &mut Started) -> bool {
     run(app, DONE);
-    frame_asked(app)
+    for _ in 0..40 {
+        if !frame_asked(app) {
+            return false;
+        }
+        std::thread::sleep(50 * MS);
+    }
+    true
 }
 
 fn toggle(app: &mut Started, id: TaskId) {

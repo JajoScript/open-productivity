@@ -180,6 +180,7 @@ fn it_lists_the_commands_by_group_and_hides_undo_until_there_is_something_to_und
         all,
         [
             "Nueva tarea",
+            "Buscar tareas",
             "Nuevo grupo",
             "Inicio",
             "Hoy",
@@ -209,7 +210,7 @@ fn it_lists_the_commands_by_group_and_hides_undo_until_there_is_something_to_und
     click(&mut app, mark);
     key(&mut app, "ctrl-shift-p");
     let with_undo = shown(&mut app);
-    assert_eq!(with_undo[1], "Deshacer la última acción");
+    assert_eq!(with_undo[2], "Deshacer la última acción");
     // With the sidebar collapsed the command says so the other way round.
     key(&mut app, "escape");
     key(&mut app, "ctrl-b");
@@ -275,12 +276,10 @@ fn the_arrows_choose_without_leaving_the_field_and_enter_runs(cx: &mut TestAppCo
 fn a_click_runs_a_command_and_one_outside_closes_the_box(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = palette(cx, &tmp, "es", BIG);
-    // "Configuración".
-    let at = shown(&mut app)
-        .iter()
-        .position(|name| name == "Configuración")
-        .unwrap();
-    click(&mut app, ("palette-option", at));
+    // Alone in the list: it is below what the box shows of the whole of it.
+    type_in(&mut app, "configuración");
+    assert_eq!(shown(&mut app), ["Configuración"]);
+    click(&mut app, ("palette-option", 0usize));
     assert!(!is_open(&mut app));
     assert_eq!(section(&mut app), Section::Settings);
     key(&mut app, "ctrl-shift-p");
@@ -503,7 +502,10 @@ fn a_screen_reader_gets_a_list_with_the_chosen_option_and_how_many_are_left(
         );
         key(&mut app, "down");
         assert_eq!(option(&mut app, 1), (Some(Role::ListBoxOption), Some(true)));
-        assert_eq!(status(&mut app), text::new_group(language));
+        assert_eq!(
+            status(&mut app),
+            format!("{}, Ctrl+F", text::command_search(language))
+        );
         type_in(&mut app, "o");
         let left = shown(&mut app).len();
         assert!(status(&mut app).starts_with(&text::commands_found(language, left)));
@@ -582,4 +584,22 @@ fn it_changes_the_view_of_the_list_and_offers_only_the_others(cx: &mut TestAppCo
         assert!(shown(&mut app).contains(&back.to_string()));
         key(&mut app, "escape");
     }
+}
+
+#[gpui_kit::test]
+fn it_opens_the_search_and_neither_box_opens_over_the_other(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = palette(cx, &tmp, "es", BIG);
+    let searching = |app: &mut Started| app.view.read_with(app.cx, |v, _| v.search.open);
+    key(&mut app, "ctrl-f");
+    assert!(!searching(&mut app) && is_open(&mut app));
+    type_in(&mut app, "buscar");
+    key(&mut app, "enter");
+    assert!(searching(&mut app) && !is_open(&mut app));
+    key(&mut app, "ctrl-shift-p");
+    assert!(searching(&mut app) && !is_open(&mut app));
+    key(&mut app, "ctrl-n");
+    assert!(!quick_is_open(&mut app));
+    key(&mut app, "escape");
+    assert!(!searching(&mut app));
 }

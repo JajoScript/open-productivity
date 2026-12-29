@@ -10,6 +10,7 @@ mod language;
 pub mod quadrant;
 pub mod quick_add;
 pub mod recurrence;
+pub mod search;
 pub(crate) mod subtask;
 pub(crate) mod task;
 pub mod task_lists;

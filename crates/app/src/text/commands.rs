@@ -51,6 +51,10 @@ pub fn command_said(name: &str, shortcut: Option<&str>) -> String {
     }
 }
 
+pub fn command_search(l: Language) -> &'static str {
+    pick(l, "Buscar tareas", "Search tasks")
+}
+
 pub fn commands_group_tasks(l: Language) -> &'static str {
     pick(l, "Tareas", "Tasks")
 }

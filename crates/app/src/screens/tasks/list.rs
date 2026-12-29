@@ -239,6 +239,19 @@ impl AppView {
         .collect()
     }
 
+    /// The part of `list` that has the task, whether it is shown or closed.
+    pub(crate) fn list_has(&self, list: TaskList, id: TaskId) -> Option<Part> {
+        parts(
+            self.session.tasks(),
+            self.session.groups(),
+            list,
+            self.today(),
+        )
+        .into_iter()
+        .find(|(_, tasks)| tasks.iter().any(|task| task.id == id))
+        .map(|(part, _)| part)
+    }
+
     pub(crate) fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
         self.task_focus
             .entry(id)

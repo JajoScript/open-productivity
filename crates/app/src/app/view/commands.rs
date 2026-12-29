@@ -11,7 +11,7 @@ use gpui_kit::{Context, Window};
 use open_productivity_core::{TaskView, ThemePreference};
 
 use super::AppView;
-use super::actions::{NewTask, Numbered, OpenSettings, ToggleSidebar, UndoLast};
+use super::actions::{NewTask, Numbered, OpenSearch, OpenSettings, ToggleSidebar, UndoLast};
 use crate::design::theme;
 use crate::screens::tasks::task_panel::{
     GROUP_ICON, INBOX_ICON, LINES_ICON, SCHEDULED_ICON, SUBGROUP_ICON, TODAY_ICON,
@@ -101,6 +101,13 @@ impl AppView {
                 |this, window, cx| this.open_quick(window, cx),
             )
             .key(NewTask),
+            Command::new(
+                text::command_search(l),
+                Tasks,
+                IconName::Search,
+                |this, window, cx| this.open_search(window, cx),
+            )
+            .key(OpenSearch),
             Command::new(
                 text::command_undo(l),
                 Tasks,

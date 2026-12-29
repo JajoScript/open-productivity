@@ -17,6 +17,7 @@ mod home;
 mod lists;
 mod quick_add;
 mod repeat;
+mod search;
 mod settings;
 mod tasks;
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub use self::home::*;
 pub use self::lists::*;
 pub use self::quick_add::*;
 pub use self::repeat::*;
+pub use self::search::*;
 pub use self::settings::*;
 pub use self::tasks::*;
 pub use self::welcome::*;

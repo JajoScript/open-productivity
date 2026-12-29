@@ -318,6 +318,7 @@ impl AppView {
     pub(crate) fn box_open(&self, cx: &gpui_kit::App) -> bool {
         self.quick.open
             || self.palette.open
+            || self.search.open
             || self.picker.open.is_some()
             || self.panel.menu.is_some()
             || self.is_deleting()

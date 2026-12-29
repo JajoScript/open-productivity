@@ -1312,6 +1312,8 @@ mod recent;
 #[cfg(test)]
 mod repeat;
 #[cfg(test)]
+mod search;
+#[cfg(test)]
 mod subtasks;
 mod sync;
 #[cfg(test)]
