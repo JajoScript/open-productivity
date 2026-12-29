@@ -32,6 +32,7 @@ fn heading(group: Category, l: open_productivity_core::Language) -> &'static str
     match group {
         Category::Tasks => text::commands_group_tasks(l),
         Category::GoTo => text::commands_group_go(l),
+        Category::View => text::commands_group_view(l),
         Category::App => text::commands_group_app(l),
     }
 }

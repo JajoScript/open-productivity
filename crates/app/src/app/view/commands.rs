@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{Context, Window};
-use open_productivity_core::ThemePreference;
+use open_productivity_core::{TaskView, ThemePreference};
 
 use super::AppView;
 use super::actions::{NewTask, Numbered, OpenSettings, ToggleSidebar, UndoLast};
@@ -43,6 +43,7 @@ const WORKSPACE_ICON: &[u8] =
 pub(crate) enum Category {
     Tasks,
     GoTo,
+    View,
     App,
 }
 
@@ -90,7 +91,7 @@ impl Command {
 impl AppView {
     /// Every command, in the order the palette shows them.
     pub(crate) fn commands(&self) -> Vec<Command> {
-        use Category::{App, GoTo, Tasks};
+        use Category::{App, GoTo, Tasks, View};
         let l = self.session.language();
         let mut all = vec![
             Command::new(
@@ -160,14 +161,32 @@ impl AppView {
             }
         }
         let collapsed = self.session.sidebar_collapsed();
+        all.extend([Command::new(
+            text::command_go_settings(l),
+            GoTo,
+            IconName::Settings,
+            |this, window, cx| this.go_from_palette(Section::Settings, window, cx),
+        )
+        .key(OpenSettings)]);
+        if let Section::Tasks(list) = self.session.section {
+            let now = self.session.task_view(list);
+            for view in TaskView::ALL {
+                all.push(
+                    Command::new(
+                        text::command_view_as(l, view),
+                        View,
+                        Icon::default().data(LINES_ICON),
+                        move |this, window, cx| {
+                            this.choose_view(list, view, cx);
+                            // The row that had the focus is not drawn any more.
+                            this.focus_somewhere_alive(window, cx)
+                        },
+                    )
+                    .when(view != now),
+                );
+            }
+        }
         all.extend([
-            Command::new(
-                text::command_go_settings(l),
-                GoTo,
-                IconName::Settings,
-                |this, window, cx| this.go_from_palette(Section::Settings, window, cx),
-            )
-            .key(OpenSettings),
             Command::new(
                 if collapsed {
                     text::command_show_sidebar(l)

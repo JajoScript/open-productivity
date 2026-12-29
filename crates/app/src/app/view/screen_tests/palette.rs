@@ -191,6 +191,7 @@ fn it_lists_the_commands_by_group_and_hides_undo_until_there_is_something_to_und
             "Hogar › Oficina",
             "Universidad",
             "Configuración",
+            "Ver como Eisenhower",
             "Contraer la barra lateral",
             "Cambiar de tema",
             "Exportar tareas",
@@ -540,5 +541,45 @@ fn it_fits_the_smallest_window_in_both_languages_and_both_themes(cx: &mut TestAp
                 );
             }
         }
+    }
+}
+
+#[gpui_kit::test]
+fn it_changes_the_view_of_the_list_and_offers_only_the_others(cx: &mut TestAppContext) {
+    use open_productivity_core::TaskView;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = palette(cx, &tmp, "es", BIG);
+    key(&mut app, "escape");
+    key(&mut app, "ctrl-,");
+    key(&mut app, "ctrl-shift-p");
+    type_in(&mut app, "ver como");
+    assert!(shown(&mut app).is_empty(), "the settings are not a list");
+    key(&mut app, "escape");
+    key(&mut app, "ctrl-2");
+    add(&mut app, "Uno");
+    let id = row(&mut app, "Uno");
+    app.cx.update(|window, cx| window.input("", cx));
+    click(&mut app, id);
+    key(&mut app, "escape");
+    for (typed, view, back) in [
+        ("como eisenhower", TaskView::Eisenhower, "Ver como lista"),
+        ("como lista", TaskView::List, "Ver como Eisenhower"),
+    ] {
+        key(&mut app, "ctrl-shift-p");
+        type_in(&mut app, typed);
+        key(&mut app, "enter");
+        let inbox = crate::state::TaskList::Inbox;
+        let now = app
+            .view
+            .read_with(app.cx, |v, _| v.session.task_view(inbox));
+        assert_eq!(now, view);
+        let focused = app
+            .cx
+            .update(|window, cx| window.focused(cx).is_some_and(|f| f.is_rendered(window)));
+        assert!(focused, "the focus is on something that is drawn");
+        key(&mut app, "ctrl-shift-p");
+        type_in(&mut app, "ver como");
+        assert!(shown(&mut app).contains(&back.to_string()));
+        key(&mut app, "escape");
     }
 }

@@ -154,6 +154,7 @@ impl AppView {
         if self.box_open(cx) {
             return;
         }
+        self.close_view_menu(cx);
         let came_from = window.focused(cx);
         // What was being done behind is kept as it is when the focus leaves it.
         self.flush_detail(window, cx);

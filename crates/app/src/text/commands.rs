@@ -2,8 +2,8 @@
 
 //! The palette of commands and the commands it lists.
 
-use super::{nav_home, nav_settings, pick};
-use open_productivity_core::Language;
+use super::{nav_home, nav_settings, pick, view_name};
+use open_productivity_core::{Language, TaskView};
 
 pub fn commands(l: Language) -> &'static str {
     pick(l, "Comandos", "Commands")
@@ -53,6 +53,19 @@ pub fn command_said(name: &str, shortcut: Option<&str>) -> String {
 
 pub fn commands_group_tasks(l: Language) -> &'static str {
     pick(l, "Tareas", "Tasks")
+}
+
+pub fn commands_group_view(l: Language) -> &'static str {
+    pick(l, "Vista de esta lista", "View of this list")
+}
+
+/// "Ver como lista", "View as list". Eisenhower is a name and keeps its capital.
+pub fn command_view_as(l: Language, view: TaskView) -> String {
+    let name = match view {
+        TaskView::Eisenhower => view_name(l, view).to_string(),
+        _ => view_name(l, view).to_lowercase(),
+    };
+    format!("{} {name}", pick(l, "Ver como", "View as"))
 }
 
 pub fn commands_group_go(l: Language) -> &'static str {
