@@ -2,7 +2,7 @@
 
 //! The views of a list of tasks and the board that some of them are drawn on.
 
-use open_productivity_core::{Language, Quadrant, TaskView};
+use open_productivity_core::{Column, Language, Quadrant, TaskView};
 
 use super::{lower_first, pick, tasks_count};
 
@@ -14,6 +14,7 @@ pub fn view_selector(l: Language) -> &'static str {
 pub fn view_name(l: Language, view: TaskView) -> &'static str {
     match view {
         TaskView::List => pick(l, "Lista", "List"),
+        TaskView::Kanban => "Kanban",
         TaskView::Eisenhower => "Eisenhower",
     }
 }
@@ -61,6 +62,9 @@ pub fn zone_empty(l: Language) -> &'static str {
 
 /// What a screen reader says of a zone of the board.
 pub fn zone_name(l: Language, name: &str, note: &str, count: usize) -> String {
+    if note.is_empty() {
+        return format!("{name}, {}", tasks_count(l, count));
+    }
     format!("{name}, {}, {}", lower_first(note), tasks_count(l, count))
 }
 
@@ -72,4 +76,27 @@ pub fn board_name(l: Language, list: &str, view: TaskView) -> String {
 /// What a screen reader adds to the view that is chosen in the menu.
 pub fn view_selected(l: Language) -> &'static str {
     pick(l, "elegida", "chosen")
+}
+
+pub fn progress_column(l: Language, column: Column) -> &'static str {
+    match column {
+        Column::Todo => pick(l, "Por hacer", "To do"),
+        Column::Doing => doing(l),
+        Column::Done => pick(l, "Hecho", "Done"),
+    }
+}
+
+/// What Done reaches back to, in its heading.
+pub fn done_days(l: Language) -> &'static str {
+    pick(l, "Últimos 7 días", "Last 7 days")
+}
+
+/// The progress of a pending task that is under way, as a row and the detail say it.
+pub fn doing(l: Language) -> &'static str {
+    pick(l, "En curso", "In progress")
+}
+
+/// The field of the detail.
+pub fn progress_label(l: Language) -> &'static str {
+    pick(l, "Avance", "Progress")
 }

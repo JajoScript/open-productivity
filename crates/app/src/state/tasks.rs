@@ -2,7 +2,7 @@
 
 //! The tasks and steps of the open workspace.
 
-use open_productivity_core::{GroupId, Recurrence, Task, TaskChange, TaskError, TaskId};
+use open_productivity_core::{Column, GroupId, Recurrence, Task, TaskChange, TaskError, TaskId};
 
 use open_productivity_core::Due;
 use open_productivity_core::dates::Date;
@@ -119,6 +119,51 @@ impl Session {
                         important,
                     },
                 );
+                true
+            }
+            Ok((_, None)) => false,
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
+        }
+    }
+
+    /// Puts a task in a column of the board: into Done it completes (and the next of one that
+    /// repeats starts in Todo), out of Done it reopens, else only the progress changes.
+    /// `true` if it changed; where it already is, nothing is saved or said. The notice can
+    /// undo it.
+    pub fn move_task_to(&mut self, id: &TaskId, column: Column, now: &jiff::ZonedDateTime) -> bool {
+        let Some(title) = self
+            .tasks
+            .iter()
+            .find(|task| task.id == *id)
+            .map(|task| task.title.clone())
+        else {
+            return false;
+        };
+        let Some(db) = self.database.as_mut() else {
+            return false;
+        };
+        match db.move_task_to(id, column, now) {
+            Ok((next, Some(undo))) => {
+                self.task_saved();
+                let date = next.and_then(|next| next.due).map(|due| due.date);
+                let (what, cause) = match (column, date) {
+                    (Column::Done, Some(next)) => (
+                        Undoable::Completed(title.clone()),
+                        Cause::Repeats { title, next },
+                    ),
+                    (Column::Done, None) => (
+                        Undoable::Completed(title.clone()),
+                        Cause::Completed { title },
+                    ),
+                    _ => (
+                        Undoable::Progressed(title.clone()),
+                        Cause::Progressed { title, column },
+                    ),
+                };
+                self.remember(undo, what, cause);
                 true
             }
             Ok((_, None)) => false,

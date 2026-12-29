@@ -22,6 +22,7 @@ pub enum Undoable {
     StepDeleted(String),
     Rescheduled(usize),
     Marked(String),
+    Progressed(String),
 }
 
 pub(super) struct Entry {

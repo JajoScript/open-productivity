@@ -143,6 +143,11 @@ pub fn task_row_name(
     name
 }
 
+/// What a screen reader adds to the row of a task that is under way.
+pub fn and_in_progress(l: Language, name: String) -> String {
+    format!("{name}, {}", super::doing(l).to_lowercase())
+}
+
 pub fn tasks_unknown(l: Language) -> &'static str {
     pick(
         l,

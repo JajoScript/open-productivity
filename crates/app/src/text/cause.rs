@@ -311,6 +311,14 @@ pub fn cause(l: Language, c: &Cause) -> String {
                 Language::En => format!("Moved to {to}: “{title}”."),
             }
         }
+        Cause::Progressed { title, column } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            let to = super::progress_column(l, *column);
+            match l {
+                Language::Es => format!("Movida a {to}: «{title}»."),
+                Language::En => format!("Moved to {to}: “{title}”."),
+            }
+        }
         Cause::Undone(what) => undone(l, what),
         Cause::TooLate => pick(
             l,
@@ -417,6 +425,12 @@ fn undone(l: Language, what: &Undoable) -> String {
         }
         (Language::En, Undoable::Marked(t)) => {
             format!("Undone: “{}” is back in its quadrant.", quoted(t))
+        }
+        (Language::Es, Undoable::Progressed(t)) => {
+            format!("Deshecho: «{}» volvió a su columna.", quoted(t))
+        }
+        (Language::En, Undoable::Progressed(t)) => {
+            format!("Undone: “{}” is back in its column.", quoted(t))
         }
         (Language::En, Undoable::Rescheduled(1)) => "Undone: the task has its date back.".into(),
         (Language::En, Undoable::Rescheduled(n)) => {
