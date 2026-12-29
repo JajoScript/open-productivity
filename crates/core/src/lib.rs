@@ -2,6 +2,8 @@
 
 //! Rules and data for Open Productivity. No UI dependencies: every path is a parameter.
 
+#[cfg(test)]
+mod dependency_rules;
 mod domain;
 mod fsutil;
 mod storage;
