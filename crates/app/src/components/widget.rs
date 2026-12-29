@@ -37,6 +37,8 @@ pub struct Widget {
     message: Option<SharedString>,
     chart: Option<AnyElement>,
     link: Option<(SharedString, OnPress)>,
+    /// The text under the number, for where there is no room beside it.
+    text_below: bool,
     edge: Edge,
     pad: f32,
 }
@@ -53,6 +55,7 @@ impl Widget {
             message: None,
             chart: None,
             link: None,
+            text_below: false,
             edge: Edge::None,
             pad: MARGIN,
         }
@@ -96,6 +99,11 @@ impl Widget {
         on_press: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.link = Some((label.into(), std::rc::Rc::new(on_press)));
+        self
+    }
+
+    pub fn text_below(mut self, below: bool) -> Self {
+        self.text_below = below;
         self
     }
 
@@ -152,40 +160,60 @@ impl RenderOnce for Widget {
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-title")))
+                    .test_support()
+                    .aria_label(self.title.clone())
                     .child(self.title),
             );
-        let number = self.number.map(|(number, size)| {
+        let below = self.text_below;
+        let text = (!self.lines.is_empty()).then(|| {
             div()
-                .h_flex()
-                .items_end()
-                .gap(px(ROW_PAD))
+                .id(SharedString::from(format!("{id}-text")))
+                .test_support()
+                .aria_label(self.lines.join(". "))
+                .min_w_0()
+                .v_flex()
+                .text_size(px(TEXT))
+                .text_color(color(p.ink_soft))
+                .map(|this| {
+                    if below {
+                        this.w_full()
+                    } else {
+                        this.flex_1().pb(px(HAIR_GAP))
+                    }
+                })
+                .children(self.lines.iter().cloned().map(|line| div().child(line)))
+        });
+        let (beside, text_below) = if below { (None, text) } else { (text, None) };
+        let number = self.number.map(|(number, size)| {
+            let digits = div()
+                .id(SharedString::from(format!("{id}-number")))
+                .test_support()
+                .flex_none()
+                .font_family(fonts::DISPLAY)
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_size(px(size))
+                .line_height(relative(1.))
+                .text_color(tone)
+                .aria_label(number.clone())
+                .child(number);
+            div()
+                .v_flex()
+                .gap(px(LABEL_GAP))
                 .child(
                     div()
-                        .id(SharedString::from(format!("{id}-number")))
-                        .test_support()
-                        .flex_none()
-                        .font_family(fonts::DISPLAY)
-                        .font_weight(FontWeight::EXTRA_BOLD)
-                        .text_size(px(size))
-                        .line_height(relative(1.))
-                        .text_color(tone)
-                        .child(number),
+                        .h_flex()
+                        .items_end()
+                        .gap(px(ROW_PAD))
+                        .child(digits)
+                        .children(beside),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .v_flex()
-                        .pb(px(HAIR_GAP))
-                        .text_size(px(TEXT))
-                        .text_color(color(p.ink_soft))
-                        .children(self.lines.into_iter().map(|line| div().child(line))),
-                )
+                .children(text_below)
         });
         let message = self.message.map(|message| {
             div()
                 .id(SharedString::from(format!("{id}-message")))
                 .test_support()
+                .aria_label(message.clone())
                 .h_flex()
                 .items_start()
                 .gap(px(CONTROL_GAP))

@@ -1296,6 +1296,7 @@ mod drag;
 #[cfg(test)]
 mod focus;
 mod groups;
+mod home_widgets;
 mod lists;
 mod motion;
 mod motion_rows;

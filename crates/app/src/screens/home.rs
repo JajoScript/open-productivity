@@ -147,6 +147,7 @@ pub fn build_pending(
     let p = theme::palette(cx);
     let widget = Widget::new("pending", text::pending_title(l))
         .pad(lay.pad)
+        .text_below(lay.text_below)
         .edge(if lay.stacked {
             Edge::Bottom
         } else {

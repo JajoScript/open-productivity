@@ -304,3 +304,42 @@ fn the_notice_of_a_task_that_comes_back_cuts_a_long_title() {
         "Completed. “Sacar la basura” comes back on Thu 2026-12-31."
     );
 }
+
+#[test]
+fn the_widgets_of_home_are_written_in_both_languages() {
+    let first = Date::constant(2026, 12, 12);
+    for l in Language::ALL {
+        for said in [
+            pending_title(l),
+            pending_none(l),
+            see_all(l),
+            see_overdue(l),
+            overdue_title(l),
+            overdue_none(l),
+            overdue_since_yesterday(l),
+            overdue_week(l),
+            overdue_older(l),
+        ] {
+            assert!(!said.is_empty());
+        }
+        assert!(pending_next_days(l, 5).contains('5'));
+        assert!(overdue_oldest(l, first, false).contains("2026-12-12"));
+        assert!(overdue_oldest(l, first, true).len() < overdue_oldest(l, first, false).len());
+        // The week starts with today and goes on with the next days of the week.
+        let names: Vec<_> = (0..7).map(|i| column_name(l, first, i)).collect();
+        assert_eq!(names[0], today(l));
+        assert_eq!(names[1], weekday_short(l, Weekday::Sunday));
+        assert_eq!(names[6], weekday_short(l, Weekday::Friday));
+        let said = pending_chart_said(l, first, &[3, 1, 0, 0, 0, 1, 0]);
+        assert!(said.contains(&format!("{} 3", names[0])) && said.ends_with('.'));
+        assert!(overdue_chart_said(l, [1, 2, 3]).contains('3'));
+    }
+    // Only the breaks between the counts are real: the words of each count stay together.
+    let rest = pending_rest(Language::Es, 1, 2, 3);
+    assert_eq!(rest.matches(' ').count(), 4, "{rest:?}");
+    assert!(pending_rest(Language::Es, 1, 2, 1).ends_with("1\u{a0}atrasada"));
+    assert_ne!(
+        pending_rest(Language::Es, 1, 2, 3),
+        pending_rest(Language::En, 1, 2, 3)
+    );
+}

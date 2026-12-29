@@ -224,3 +224,25 @@ pub fn rows(
         .w_full()
         .children(lines.iter().map(row))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn squares_fit_with_a_gap_between_them() {
+        assert_eq!(fit(0.), 0);
+        assert_eq!(fit(11.), 0);
+        assert_eq!(fit(12.), 1);
+        assert_eq!(fit(27.), 1);
+        assert_eq!(fit(28.), 2);
+        assert_eq!(extent(0), 0.);
+        assert_eq!(extent(1), 12.);
+        assert_eq!(extent(3), 44.);
+        for room in 0..200 {
+            let n = fit(room as f32);
+            assert!(extent(n) <= room as f32, "{room}");
+            assert!(extent(n + 1) > room as f32, "{room}");
+        }
+    }
+}

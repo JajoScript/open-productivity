@@ -28,19 +28,31 @@ pub fn pending_next_days(l: Language, count: usize) -> String {
     }
 }
 
-/// What is pending beyond the week, with no date, or behind.
+/// What is pending beyond the week, with no date, or behind. The words of each count are
+/// joined with no-break spaces, so a long line breaks only between the counts.
 pub fn pending_rest(l: Language, later: usize, undated: usize, overdue: usize) -> String {
-    match l {
-        Language::Es => {
-            let overdue_word = if overdue == 1 {
-                "atrasada"
-            } else {
-                "atrasadas"
-            };
-            format!("{later} más adelante · {undated} sin fecha · {overdue} {overdue_word}")
-        }
-        Language::En => format!("{later} later · {undated} with no date · {overdue} overdue"),
-    }
+    let (later, undated, overdue) = match l {
+        Language::Es => (
+            format!("{later} más adelante"),
+            format!("{undated} sin fecha"),
+            format!(
+                "{overdue} {}",
+                if overdue == 1 {
+                    "atrasada"
+                } else {
+                    "atrasadas"
+                }
+            ),
+        ),
+        Language::En => (
+            format!("{later} later"),
+            format!("{undated} with no date"),
+            format!("{overdue} overdue"),
+        ),
+    };
+    [later, undated, overdue]
+        .map(|part| part.replace(' ', "\u{a0}"))
+        .join(" · ")
 }
 
 pub fn see_all(l: Language) -> &'static str {

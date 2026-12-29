@@ -175,7 +175,7 @@ pub fn summary(tasks: &[Task], today: Date) -> Summary {
             .map_or(0, |span| i64::from(span.get_days()));
         match ahead {
             0..=6 => found.next_days[ahead as usize] += 1,
-            1.. => found.later += 1,
+            7.. => found.later += 1,
             _ => {
                 let overdue = &mut found.overdue;
                 overdue.total += 1;
