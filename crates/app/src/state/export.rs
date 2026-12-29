@@ -119,14 +119,28 @@ impl Session {
         )
     }
 
+    /// What the person just did, so it floats at the bottom; out of the workspace, which is
+    /// where that notice lives, it goes with the others.
     pub fn exported(&mut self, count: usize, path: &Path) {
-        self.show(Notice::info(Cause::Exported {
+        let notice = Notice::info(Cause::Exported {
             count,
             path: path.to_path_buf(),
-        }));
+        });
+        // A failure of a try before is not news any more.
+        self.notices.retain(|n| !n.cause.is_export_failure());
+        if self.workspace().is_some() {
+            self.show_toast(notice, false);
+        } else {
+            self.show(notice);
+        }
     }
 
     pub fn export_failed(&mut self, cause: Cause) {
+        // The one that went well before would say the opposite at the bottom.
+        if matches!(self.toast(), Some(toast) if matches!(toast.notice.cause, Cause::Exported { .. }))
+        {
+            self.dismiss_toast();
+        }
         self.show(Notice::error(cause));
     }
 }

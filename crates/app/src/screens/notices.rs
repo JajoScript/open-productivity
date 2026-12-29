@@ -49,9 +49,10 @@ fn mark(notice: &Notice) -> Mark {
         NoticeKind::Info => {}
     }
     match &notice.cause {
-        Cause::Completed { .. } | Cause::Repeats { .. } | Cause::Created { .. } => {
-            Mark::Icon(IconName::Check)
-        }
+        Cause::Completed { .. }
+        | Cause::Repeats { .. }
+        | Cause::Created { .. }
+        | Cause::Exported { .. } => Mark::Icon(IconName::Check),
         Cause::Deleted { .. } | Cause::StepDeleted { .. } => Mark::Glyph(Glyph::Trash),
         Cause::Rescheduled { .. } => Mark::Icon(IconName::Calendar),
         Cause::Undone(Undoable::Completed(_) | Undoable::Deleted(_)) | Cause::Reopened { .. } => {

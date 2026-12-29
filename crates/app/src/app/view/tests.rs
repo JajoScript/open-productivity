@@ -8,7 +8,7 @@ use crate::state::cause::Cause;
 use gpui_kit::base::Root;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, px, size};
+use gpui_kit::{ScrollDelta, TestAppContext, point, px, size};
 use open_productivity_core::Preferences;
 use open_productivity_core::{Language, MotionPreference};
 
@@ -272,6 +272,11 @@ fn a_save_warning_is_visible_with_the_workspace_open(cx: &mut TestAppContext) {
     std::fs::write(tmp.path().join("config"), "in the way").unwrap();
     cx.update_window(handle.into(), |_, window, cx| {
         view.update(cx, |v, cx| v.set_sidebar_collapsed(true, cx));
+        window.render_frame(cx);
+        assert!(window.find("notice").visible());
+        // The notice takes its place at the top, so Home scrolls: the button is reached, and
+        // the notice stays.
+        window.scroll("clock", ScrollDelta::Pixels(point(px(0.), px(-400.))), cx);
         window.render_frame(cx);
         assert!(window.find("change").visible());
         assert!(window.find("notice").visible());

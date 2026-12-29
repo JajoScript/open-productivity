@@ -161,6 +161,17 @@ impl Cause {
         )
     }
 
+    /// Notices that a later successful export makes obsolete.
+    pub(super) fn is_export_failure(&self) -> bool {
+        matches!(
+            self,
+            Cause::ExportPathEmpty
+                | Cause::ExportPathNotAbsolute(_)
+                | Cause::ExportIsFolder(_)
+                | Cause::ExportFailed(_)
+        )
+    }
+
     /// Notices that a later successful save makes obsolete.
     pub(super) fn is_save_failure(&self) -> bool {
         matches!(

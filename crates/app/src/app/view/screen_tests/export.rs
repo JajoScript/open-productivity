@@ -40,12 +40,13 @@ fn settings<'a>(
     app
 }
 
-/// What the notices say now.
+/// What the notices say now, those of the top and then the one at the bottom.
 fn said(app: &mut Started) -> Vec<String> {
     app.view.read_with(app.cx, |v, _| {
         v.session
             .notices()
             .iter()
+            .chain(v.session.toast().map(|toast| &toast.notice))
             .map(|n| n.text(v.session.language()))
             .collect()
     })
@@ -56,6 +57,7 @@ fn causes(app: &mut Started) -> Vec<Cause> {
         v.session
             .notices()
             .iter()
+            .chain(v.session.toast().map(|toast| &toast.notice))
             .map(|n| n.cause.clone())
             .collect()
     })
@@ -495,6 +497,13 @@ fn leaving_the_workspace_mid_export_drops_the_row_but_not_the_news(cx: &mut Test
             .unwrap()
             .contains("\"name\": \"Mine\"")
     );
+    app.view.read_with(app.cx, |v, _| {
+        assert_eq!(
+            v.session.notices().len(),
+            1,
+            "the one at the bottom is not drawn here"
+        )
+    });
     assert!(matches!(
         causes(&mut app)[..],
         [Cause::Exported { count: 1, .. }]
@@ -545,6 +554,20 @@ fn the_row_fits_at_the_three_sizes_with_the_button_and_with_the_field(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn a_failure_and_a_success_are_never_said_together(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = settings(cx, &tmp, "es", "Mine", 1, TALL);
+    let good = tmp.path().join("good.json");
+    let bad = tmp.path().join("missing").join("bad.json");
+    for _ in 0..2 {
+        export_to(&mut app, Some(&bad));
+        assert!(matches!(causes(&mut app)[..], [Cause::ExportFailed(_)]));
+        export_to(&mut app, Some(&good));
+        assert!(matches!(causes(&mut app)[..], [Cause::Exported { .. }]));
+    }
+}
+
+#[gpui_kit::test]
 fn the_notice_of_the_export_is_whole_at_the_smallest_window(cx: &mut TestAppContext) {
     for locale in ["es", "en-US"] {
         let tmp = tempfile::tempdir().unwrap();
@@ -560,9 +583,12 @@ fn the_notice_of_the_export_is_whole_at_the_smallest_window(cx: &mut TestAppCont
         );
         app.cx.update(|win, cx| {
             win.draw(cx).clear(cx);
-            let notice = win.find("notice").bounds();
+            let notice = win.find("toast").bounds();
             assert!(
-                notice.left() >= px(0.) && notice.right() <= px(SMALL.0),
+                notice.left() >= px(0.)
+                    && notice.right() <= px(SMALL.0)
+                    && notice.top() >= px(0.)
+                    && notice.bottom() <= px(SMALL.1),
                 "{notice:?}"
             );
         });
