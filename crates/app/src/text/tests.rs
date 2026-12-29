@@ -207,6 +207,12 @@ fn every_cause_reads_differently_in_each_language() {
             count: 3,
             date: Date::constant(2026, 12, 30),
         },
+        Cause::Marked {
+            title: "Comprar pan".into(),
+            urgent: true,
+            important: false,
+        },
+        Cause::Undone(Undoable::Marked("Comprar pan".into())),
         Cause::Undone(Undoable::Completed("Comprar pan".into())),
         Cause::Undone(Undoable::Reopened("Comprar pan".into())),
         Cause::Undone(Undoable::Deleted("Comprar pan".into())),
