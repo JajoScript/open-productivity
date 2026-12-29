@@ -8,7 +8,7 @@ use open_productivity_core::dates::Date;
 use super::groups::{group, open, seed};
 use super::tasks::{add, click, has_focus, key, on_tasks, row, switch_windows};
 use super::*;
-use crate::view::task_panel::{group_more_id, group_row_id};
+use crate::screens::tasks::task_panel::{group_more_id, group_row_id};
 
 /// Opens what `opener` opens, leaves the window and comes back, and closes it by each of the
 /// ways of always: Esc, Tab until the focus is out of it, and a press outside it.

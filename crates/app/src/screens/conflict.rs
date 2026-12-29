@@ -15,20 +15,20 @@ use gpui_kit::{
     relative,
 };
 
-use super::AppView;
-use super::layout;
-use super::notices::notices;
 use crate::clock::Stamp;
 use crate::components::controls::{Action, Kind};
 use crate::components::parts::{breakable_name, display, follow, grid_cell};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
+use crate::screens::layout;
+use crate::screens::notices::notices;
 use crate::state::Screen;
 use crate::text;
+use crate::view::AppView;
 
 impl AppView {
     /// The empty grid, and when the wait has gone on, what it is waiting for and a way out.
-    pub(super) fn opening_screen(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn opening_screen(&self, cx: &mut Context<Self>) -> AnyElement {
         let l = self.session.language();
         let p = theme::palette(cx);
         let shown = self.session.opening().filter(|o| o.visible);
@@ -62,7 +62,7 @@ impl AppView {
                                     .text_size(px(TEXT_SECTION))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .line_height(relative(1.3))
-                                    .child(super::parts::breakable(&message)),
+                                    .child(crate::components::parts::breakable(&message)),
                             )
                             .child(
                                 Action::new("cancel-open", Kind::Secondary, text::cancel(l))
@@ -77,7 +77,7 @@ impl AppView {
     }
 
     /// `w` × `h` is the area under the title bar.
-    pub(super) fn conflict_screen(
+    pub(crate) fn conflict_screen(
         &self,
         w: f32,
         h: f32,
@@ -293,7 +293,7 @@ impl AppView {
             .size_full()
             .v_flex()
             .child(head)
-            .child(super::parts::fill_space(versions))
+            .child(crate::components::parts::fill_space(versions))
             .child(foot)
             .into_any_element()
     }

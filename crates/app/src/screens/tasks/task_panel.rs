@@ -25,11 +25,6 @@ use gpui_kit::{
 
 use open_productivity_core::{Group, GroupError, GroupId};
 
-use super::AppView;
-use super::drag::{DragSource, Dragged, Mark};
-use super::motions::FoldKey;
-use super::task_controls::{GroupRow, OnKey, leaving_subgroup};
-use super::tasks::pending_in;
 use crate::components::controls::{
     Chip, ChipLook, IconButton, MenuItem, NavItem, OnPress, framed_field_focus,
 };
@@ -39,8 +34,13 @@ use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::ticks::Epoch;
 use crate::design::transitions;
+use crate::screens::tasks::controls::{GroupRow, OnKey, leaving_subgroup};
+use crate::screens::tasks::drag::{DragSource, Dragged, Mark};
+use crate::screens::tasks::list::pending_in;
+use crate::screens::tasks::motions::FoldKey;
 use crate::state::{Section, TaskList};
 use crate::text;
+use crate::view::AppView;
 
 /// The icons of the lists, written here: the ones the application carries do not have them.
 macro_rules! icon {
@@ -54,25 +54,25 @@ macro_rules! icon {
     };
 }
 
-pub(super) const GROUP_ICON: &[u8] = icon!(r#"<path d="M1.5 3h5l1.5 2h6.5v8.5h-13z"/>"#);
+pub(crate) const GROUP_ICON: &[u8] = icon!(r#"<path d="M1.5 3h5l1.5 2h6.5v8.5h-13z"/>"#);
 /// The corner and the arrow of what hangs from something.
-pub(super) const SUBGROUP_ICON: &[u8] = icon!(r#"<path d="M4 2v7.5h8M10 7.5l2 2-2 2"/>"#);
+pub(crate) const SUBGROUP_ICON: &[u8] = icon!(r#"<path d="M4 2v7.5h8M10 7.5l2 2-2 2"/>"#);
 const RENAME_ICON: &[u8] = icon!(r#"<path d="M2.5 13.5h3l8-8-3-3-8 8z"/>"#);
 const TRASH_ICON: &[u8] = icon!(r#"<path d="M2.5 4h11M6 4V2h4v2M4 4l.8 10.5h6.4L12 4"/>"#);
 /// Lines with their marks: the tasks, and all of them.
-pub(super) const LINES_ICON: &[u8] =
+pub(crate) const LINES_ICON: &[u8] =
     icon!(r#"<path d="M5.5 3.5h9M5.5 8h9M5.5 12.5h9M1.5 3.5h1.5M1.5 8h1.5M1.5 12.5h1.5"/>"#);
 /// A calendar with a day.
 const TODAY_ICON: &[u8] = icon!(
     r#"<rect x="1.5" y="3" width="13" height="11.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3"/><rect x="6" y="9" width="4" height="3"/>"#
 );
-pub(super) const INBOX_ICON: &[u8] =
+pub(crate) const INBOX_ICON: &[u8] =
     icon!(r#"<path d="M1.5 9.5 3.5 2.5h9l2 7V14h-13z"/><path d="M1.5 9.5h4l1 2h3l1-2h4"/>"#);
 const SCHEDULED_ICON: &[u8] = icon!(
     r#"<rect x="1.5" y="3" width="13" height="11.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3M4.5 9.5h2M9.5 9.5h2M4.5 12h2"/>"#
 );
 
-pub(super) struct PanelState {
+pub(crate) struct PanelState {
     /// The panel is open over the list, where it does not fit beside it.
     pub overlay: bool,
     /// On the panel itself, to know whether the focus is in it.
@@ -90,7 +90,7 @@ pub(super) struct PanelState {
     pub menu: Option<GroupId>,
     menu_focus: FocusHandle,
     /// New subgroup, rename, move into or out of a group, and delete.
-    pub(super) menu_items: [FocusHandle; 4],
+    pub(crate) menu_items: [FocusHandle; 4],
     /// Where the button of the open menu was drawn.
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Where the open menu was drawn: it may reach beyond the panel.
@@ -103,7 +103,7 @@ pub(super) struct PanelState {
 }
 
 #[derive(Clone)]
-pub(super) struct GroupFocus {
+pub(crate) struct GroupFocus {
     pub row: FocusHandle,
     more: FocusHandle,
 }
@@ -179,15 +179,15 @@ fn list_item(list: TaskList) -> (&'static str, &'static [u8]) {
     }
 }
 
-pub(super) fn group_row_id(id: GroupId) -> ElementId {
+pub(crate) fn group_row_id(id: GroupId) -> ElementId {
     ElementId::Name(format!("group-{id}").into())
 }
 
-pub(super) fn group_more_id(id: GroupId) -> ElementId {
+pub(crate) fn group_more_id(id: GroupId) -> ElementId {
     ElementId::Name(format!("group-more-{id}").into())
 }
 
-pub(super) fn group_chevron_id(id: GroupId) -> ElementId {
+pub(crate) fn group_chevron_id(id: GroupId) -> ElementId {
     ElementId::Name(format!("group-chevron-{id}").into())
 }
 
@@ -200,21 +200,21 @@ impl AppView {
     }
 
     /// The focus goes back to the button that opened it, when the screen is drawn.
-    pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
         self.panel.overlay = false;
         self.reset_panel();
         cx.notify();
     }
 
     /// Drops the menu, the name being written and the question, without moving the focus.
-    pub(super) fn reset_panel(&mut self) {
+    pub(crate) fn reset_panel(&mut self) {
         self.panel.menu = None;
         self.panel.edit = None;
         self.panel.deleting = None;
     }
 
     /// Esc on what the panel has open, the innermost first. `false` if it had nothing.
-    pub(super) fn escape_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn escape_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.panel.menu.is_some() {
             self.leave_menu(window, cx);
         } else if self
@@ -235,7 +235,7 @@ impl AppView {
         true
     }
 
-    pub(super) fn group_focus(&mut self, id: GroupId, cx: &mut Context<Self>) -> GroupFocus {
+    pub(crate) fn group_focus(&mut self, id: GroupId, cx: &mut Context<Self>) -> GroupFocus {
         self.panel
             .groups
             .entry(id)
@@ -446,7 +446,7 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.panel.menu.take().is_some() {
             cx.notify();
         }
@@ -656,7 +656,7 @@ impl AppView {
     }
 
     /// The button in the header of a list, where the panel is not beside it.
-    pub(super) fn lists_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn lists_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let l = self.session.language();
         let app = cx.weak_entity();
         div()
@@ -674,7 +674,7 @@ impl AppView {
     }
 
     /// `over` the list, instead of beside it.
-    pub(super) fn task_panel(
+    pub(crate) fn task_panel(
         &mut self,
         over: bool,
         window: &mut Window,
@@ -944,7 +944,7 @@ impl AppView {
 
     /// `at` is its place in the tree as drawn.
     /// Before drawing: how far the menu of a group has come in, or gone.
-    pub(super) fn sync_menu_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_menu_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let menu = self.panel.menu;
         // The menu of another group comes in as a new one.
         if menu.is_some() && menu != self.motions.menu_of {

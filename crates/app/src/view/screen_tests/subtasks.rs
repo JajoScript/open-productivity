@@ -13,9 +13,9 @@ use super::tasks::{
     add_all, block_saving, click, has_focus, key, on_tasks, row, switch_windows, titles,
 };
 use super::*;
+use crate::screens::tasks::list::row_id;
 use crate::state::{Section, TaskList};
 use crate::testing::{machine, open_on};
-use crate::view::tasks::row_id;
 
 const WIDE: (f32, f32) = (1200., 760.);
 
@@ -823,7 +823,7 @@ fn the_rows_of_today_scheduled_and_a_group_say_the_steps_done(cx: &mut TestAppCo
     app.frame();
     key(&mut app, "ctrl-2");
     let steps = text::subtasks_done(Language::Es, 1, 2);
-    let group_row = crate::view::task_panel::group_row_id(group);
+    let group_row = crate::screens::tasks::task_panel::group_row_id(group);
     for (list, keys) in [
         ("today", Some("ctrl-1")),
         ("scheduled", Some("ctrl-3")),

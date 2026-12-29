@@ -16,13 +16,13 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, px, relative,
 };
 
-use super::drag::DragSource;
 use crate::components::controls::{
     Glyph, Line, OnPress, chevron, focus_line, focus_visible, wire_press,
 };
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::ticks::{Ticker, check_square};
+use crate::screens::tasks::drag::DragSource;
 
 /// A mark of a task, as an icon with its name.
 fn mark_icon(id: &'static str, name: SharedString, glyph: Glyph, ink: Hsla) -> impl IntoElement {

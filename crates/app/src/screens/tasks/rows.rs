@@ -41,7 +41,7 @@ enum Phase {
 
 /// How a row is at one instant.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) struct Look {
+pub(crate) struct Look {
     /// How much of its height it takes.
     pub open: f32,
     pub alpha: f32,
@@ -60,7 +60,7 @@ const AT_REST: Look = Look {
     moving: false,
 };
 
-pub(super) struct Item<P, K, F> {
+pub(crate) struct Item<P, K, F> {
     pub part: P,
     pub key: K,
     /// What it was last drawn with.
@@ -98,11 +98,11 @@ impl<P, K, F> Item<P, K, F> {
         }
     }
 
-    pub(super) fn leaving(&self) -> bool {
+    pub(crate) fn leaving(&self) -> bool {
         matches!(self.phase, Phase::Going { .. })
     }
 
-    pub(super) fn look(&self, now: Instant) -> Look {
+    pub(crate) fn look(&self, now: Instant) -> Look {
         if self.hurried.get() {
             let gone = if self.leaving() { 0. } else { 1. };
             return Look {
@@ -149,7 +149,7 @@ impl<P, K, F> Item<P, K, F> {
     }
 
     /// For a row out of view: it is at once where it was going.
-    pub(super) fn hurry(&self) {
+    pub(crate) fn hurry(&self) {
         self.hurried.set(true);
     }
 
@@ -164,7 +164,7 @@ impl<P, K, F> Item<P, K, F> {
     }
 
     /// The row in its frame: cut to the height it has now, moved and faded as `look` says.
-    pub(super) fn frame(&self, look: Look, content: impl IntoElement) -> Div {
+    pub(crate) fn frame(&self, look: Look, content: impl IntoElement) -> Div {
         let (height, bounds) = (self.height.clone(), self.bounds.clone());
         let drawn = self.height.get();
         div()
@@ -198,7 +198,7 @@ impl<P, K, F> Item<P, K, F> {
     }
 
     /// Whether it was last painted outside what `scroll` shows. Never painted, it is not.
-    pub(super) fn out_of_view(&self, scroll: &ScrollHandle) -> bool {
+    pub(crate) fn out_of_view(&self, scroll: &ScrollHandle) -> bool {
         let (at, view) = (self.bounds.get(), scroll.bounds());
         at.size.width > px(0.) && (at.top() > view.bottom() || at.bottom() < view.top())
     }
@@ -206,7 +206,7 @@ impl<P, K, F> Item<P, K, F> {
 
 /// `old` and `new` as one: the order of `new`, with what is only in `old` after whatever it
 /// was after.
-pub(super) fn merge<T: Copy + Eq + Hash>(old: &[T], new: &[T]) -> Vec<T> {
+pub(crate) fn merge<T: Copy + Eq + Hash>(old: &[T], new: &[T]) -> Vec<T> {
     let present: HashSet<T> = new.iter().copied().collect();
     let mut after: HashMap<Option<T>, Vec<T>> = HashMap::new();
     let mut previous = None;
@@ -232,7 +232,7 @@ pub(super) fn merge<T: Copy + Eq + Hash>(old: &[T], new: &[T]) -> Vec<T> {
     out
 }
 
-pub(super) struct Rows<P, K, F> {
+pub(crate) struct Rows<P, K, F> {
     /// What the rows are of: with another, they are simply drawn.
     context: Option<u64>,
     items: Vec<Item<P, K, F>>,
@@ -249,23 +249,23 @@ impl<P, K, F> Default for Rows<P, K, F> {
 
 impl<P: Copy + Eq + Hash, K: Copy + Eq + Hash, F> Rows<P, K, F> {
     /// The rows there are, those leaving among them, in the order they are drawn.
-    pub(super) fn items(&self) -> &[Item<P, K, F>] {
+    pub(crate) fn items(&self) -> &[Item<P, K, F>] {
         &self.items
     }
 
-    pub(super) fn items_mut(&mut self) -> &mut [Item<P, K, F>] {
+    pub(crate) fn items_mut(&mut self) -> &mut [Item<P, K, F>] {
         &mut self.items
     }
 
     /// Forgets the rows leaving that would not be seen to: with nothing painted of them,
     /// nobody asks for the frame that would take them away.
-    pub(super) fn forget_leaving(&mut self, unseen: impl Fn(&Item<P, K, F>) -> bool) {
+    pub(crate) fn forget_leaving(&mut self, unseen: impl Fn(&Item<P, K, F>) -> bool) {
         self.items.retain(|item| !item.leaving() || !unseen(item));
     }
 
     /// Takes what is in the list now. `still` settles everything, and `held` says for how long
     /// a row that leaves stays before it fades.
-    pub(super) fn update(
+    pub(crate) fn update(
         &mut self,
         context: u64,
         live: &[(P, K)],

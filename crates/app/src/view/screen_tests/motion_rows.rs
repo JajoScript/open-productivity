@@ -12,10 +12,10 @@ use super::groups::{group, open as open_groups, seed};
 use super::tasks::{add, add_all, block_saving, click, key, mark, on_tasks, row, titles};
 use super::*;
 use crate::design::transitions::MovingInTests;
+use crate::screens::tasks::list::{box_id, row_id};
+use crate::screens::tasks::rows::Look;
+use crate::screens::tasks::task_panel::group_row_id;
 use crate::state::{Section, TaskList};
-use crate::view::rows::Look;
-use crate::view::task_panel::group_row_id;
-use crate::view::tasks::{box_id, row_id};
 
 const MS: Duration = Duration::from_millis(1);
 const DONE: Duration = Duration::from_millis(700);

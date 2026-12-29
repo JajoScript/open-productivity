@@ -23,33 +23,33 @@ use std::time::Duration;
 use open_productivity_core::dates::Date;
 use open_productivity_core::{Group, GroupId, Language, Task, TaskId, task_lists};
 
-use super::AppView;
-use super::drag::{DragSource, Dragged, Mark};
-use super::layout;
-use super::motions::FoldKey;
-use super::move_picker;
-use super::rows::merge;
-use super::task_controls::{RowDetail, RowFocus, TaskRow};
 use crate::components::controls::{Chip, ChipLook, Disclosure, framed_field_focus};
 use crate::components::parts::{breakable_name, display, follow, grid_cell, label_text, title};
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::ticks::{self, Ticker};
 use crate::design::transitions;
+use crate::screens::layout;
+use crate::screens::tasks::controls::{RowDetail, RowFocus, TaskRow};
+use crate::screens::tasks::drag::{DragSource, Dragged, Mark};
+use crate::screens::tasks::motions::FoldKey;
+use crate::screens::tasks::move_picker;
+use crate::screens::tasks::rows::merge;
 use crate::state::{Section, TaskList};
 use crate::text;
+use crate::view::AppView;
 
-pub(super) fn row_id(id: TaskId) -> ElementId {
+pub(crate) fn row_id(id: TaskId) -> ElementId {
     ElementId::Name(format!("task-{id}").into())
 }
 
 /// The box of a row, which completes the task without opening it.
-pub(super) fn box_id(id: TaskId) -> ElementId {
+pub(crate) fn box_id(id: TaskId) -> ElementId {
     ElementId::Name(format!("check-{id}").into())
 }
 
 /// What a row that leaves is painted with: what it was last drawn with.
-pub(super) struct Face {
+pub(crate) struct Face {
     title: SharedString,
     detail: RowDetail,
     completed: bool,
@@ -57,7 +57,7 @@ pub(super) struct Face {
 
 /// The part of a list a row is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Part {
+pub(crate) enum Part {
     Overdue,
     Today,
     /// A later day of Scheduled.
@@ -150,7 +150,7 @@ fn parts<'a>(
 }
 
 /// How many pending tasks a list has: the number beside its name.
-pub(super) fn pending_in(tasks: &[Task], groups: &[Group], list: TaskList, today: Date) -> usize {
+pub(crate) fn pending_in(tasks: &[Task], groups: &[Group], list: TaskList, today: Date) -> usize {
     parts(tasks, groups, list, today)
         .iter()
         .filter(|(part, _)| *part != Part::Completed)
@@ -160,7 +160,7 @@ pub(super) fn pending_in(tasks: &[Task], groups: &[Group], list: TaskList, today
 
 impl AppView {
     /// The list on screen; Today while the tasks are not shown.
-    pub(super) fn list(&self) -> TaskList {
+    pub(crate) fn list(&self) -> TaskList {
         match self.session.section {
             Section::Tasks(list) => list,
             Section::Home | Section::Settings => TaskList::Today,
@@ -168,7 +168,7 @@ impl AppView {
     }
 
     /// "Cocina" under Hogar is "Hogar › Cocina"; empty if there is no such group.
-    pub(super) fn group_path(&self, id: GroupId) -> String {
+    pub(crate) fn group_path(&self, id: GroupId) -> String {
         let Some(group) = self.session.group(id) else {
             return String::new();
         };
@@ -179,7 +179,7 @@ impl AppView {
     }
 
     /// The name of a list or of a group, as its title says it.
-    pub(super) fn view_name(&self, list: TaskList) -> String {
+    pub(crate) fn view_name(&self, list: TaskList) -> String {
         match list {
             TaskList::Group(id) => self
                 .session
@@ -191,7 +191,7 @@ impl AppView {
     }
 
     /// What is kept of a list that is left.
-    pub(super) fn reset_list(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reset_list(&mut self, cx: &mut Context<Self>) {
         self.completed_open = false;
         self.overdue_open = false;
         self.rows.clear();
@@ -217,7 +217,7 @@ impl AppView {
     }
 
     /// The rows on screen, in order. The tasks of a part that is closed are not among them.
-    pub(super) fn shown_rows(&self) -> Vec<(Part, TaskId)> {
+    pub(crate) fn shown_rows(&self) -> Vec<(Part, TaskId)> {
         if !matches!(self.session.section, Section::Tasks(_)) {
             return Vec::new();
         }
@@ -233,7 +233,7 @@ impl AppView {
         .collect()
     }
 
-    pub(super) fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
+    pub(crate) fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
         self.task_focus
             .entry(id)
             .or_insert_with(|| RowFocus::new(cx))
@@ -244,7 +244,7 @@ impl AppView {
     /// (completed, deleted, another date, midnight), the focus goes to the row that takes its
     /// place: the next of its part, or the one before. Failing that, the task itself where it
     /// is now, any row around, or the field.
-    pub(super) fn follow_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn follow_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_rows();
         let before = std::mem::replace(&mut self.rows, shown.clone());
         // Whether the focus was on the box of a row or on the rest of it.
@@ -312,7 +312,7 @@ impl AppView {
 
     /// The row of the task, if it is on screen; else the field where tasks are written, and
     /// in a list without one, its first row.
-    pub(super) fn focus_row(
+    pub(crate) fn focus_row(
         &mut self,
         id: Option<TaskId>,
         window: &mut Window,
@@ -336,7 +336,7 @@ impl AppView {
         }
     }
 
-    pub(super) fn add_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn add_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = self.list();
         // Scheduled has no field.
         if list == TaskList::Scheduled {
@@ -359,7 +359,7 @@ impl AppView {
     }
 
     /// Moves every pending overdue task to `date`.
-    pub(super) fn reschedule_overdue(
+    pub(crate) fn reschedule_overdue(
         &mut self,
         date: Date,
         window: &mut Window,
@@ -441,12 +441,12 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn announce_move(&mut self, name: &str, at: usize, count: usize) {
+    pub(crate) fn announce_move(&mut self, name: &str, at: usize, count: usize) {
         self.announcement = text::moved_to(self.session.language(), name, at + 1, count).into();
     }
 
     /// Completes the task or takes the completion back.
-    pub(super) fn toggle_task(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_task(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
         // A number written and not confirmed goes with the task that is completed.
         self.commit_repeat(window, cx);
         let Some(task) = self.session.tasks().iter().find(|task| task.id == id) else {
@@ -460,7 +460,7 @@ impl AppView {
     }
 
     /// `w` is the width right of the sidebar.
-    pub(super) fn tasks_screen(
+    pub(crate) fn tasks_screen(
         &mut self,
         list: TaskList,
         w: f32,
@@ -1348,7 +1348,7 @@ fn card(p: Palette) -> Div {
 
 /// The field takes a single line and the library drops the breaks, which would join the
 /// words around them: a pasted text with any of them is put in one line first.
-pub(super) fn paste_in_one_line(
+pub(crate) fn paste_in_one_line(
     input: Entity<InputState>,
 ) -> impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool {
     move |clipboard, window, cx| {

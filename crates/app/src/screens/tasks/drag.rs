@@ -21,16 +21,16 @@ use gpui_kit::{
 
 use open_productivity_core::{GroupId, TaskId};
 
-use super::drop_target::{
-    GroupMark, GroupPlace, Moving, Section, TaskPlace, TreeRow, autoscroll_velocity, group_place,
-    task_place,
-};
-use super::tasks::Part;
-use super::{AppView, inner_bounds};
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
+use crate::screens::tasks::drop_target::{
+    GroupMark, GroupPlace, Moving, Section, TaskPlace, TreeRow, autoscroll_velocity, group_place,
+    task_place,
+};
+use crate::screens::tasks::list::Part;
 use crate::state::TaskList;
+use crate::view::{AppView, inner_bounds};
 
 /// Longest time one scroll step accounts for, so a stalled frame does not cause a jump.
 const MAX_STEP: Duration = Duration::from_millis(50);
@@ -40,7 +40,7 @@ const OPEN_AFTER: Duration = Duration::from_millis(700);
 const LINE: f32 = 2.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Dragged {
+pub(crate) enum Dragged {
     Task(TaskId),
     Group(GroupId),
     /// A step of the task whose detail is open.
@@ -49,7 +49,7 @@ pub(super) enum Dragged {
 
 /// Something of the screen that a drop is measured against.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Mark {
+pub(crate) enum Mark {
     /// The whole window of the application.
     Root,
     /// What is seen of the list of tasks, and all of its content.
@@ -72,7 +72,7 @@ type Measure = (Mark, Bounds<Pixels>);
 
 /// The measures of the last frame, in window space and in the order they were drawn.
 #[derive(Clone, Default)]
-pub(super) struct Marks(Rc<RefCell<Vec<Measure>>>);
+pub(crate) struct Marks(Rc<RefCell<Vec<Measure>>>);
 
 impl Marks {
     pub fn clear(&self) {
@@ -111,7 +111,7 @@ impl Marks {
 
 /// What a row needs to be dragged.
 #[derive(Clone)]
-pub(super) struct DragSource {
+pub(crate) struct DragSource {
     pub app: WeakEntity<AppView>,
     pub item: Dragged,
     pub title: SharedString,
@@ -184,7 +184,7 @@ impl Render for Copy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Target {
+pub(crate) enum Target {
     /// A place among the tasks of the list.
     Order(TaskPlace),
     /// The end of a group, or of the inbox, from the panel.
@@ -195,7 +195,7 @@ pub(super) enum Target {
     Step(usize),
 }
 
-pub(super) struct DragState {
+pub(crate) struct DragState {
     pub item: Dragged,
     pointer: Point<Pixels>,
     pub target: Option<Target>,
@@ -563,7 +563,7 @@ impl AppView {
         changed
     }
 
-    pub(super) fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_active_drag(window);
         self.drag = None;
         cx.notify();
@@ -651,12 +651,12 @@ impl AppView {
     }
 
     /// The task or the group that is being dragged.
-    pub(super) fn dragged(&self) -> Option<Dragged> {
+    pub(crate) fn dragged(&self) -> Option<Dragged> {
         self.drag.as_ref().map(|drag| drag.item)
     }
 
     /// The group (or the inbox, `Some(None)`) that a drop now would go into.
-    pub(super) fn drop_into(&self) -> Option<Option<GroupId>> {
+    pub(crate) fn drop_into(&self) -> Option<Option<GroupId>> {
         match self.drag.as_ref()?.target? {
             Target::Into(group) => Some(group),
             Target::Tree(GroupPlace {
@@ -667,7 +667,7 @@ impl AppView {
         }
     }
 
-    pub(super) fn drag_line(&self, cx: &Context<Self>) -> Option<Div> {
+    pub(crate) fn drag_line(&self, cx: &Context<Self>) -> Option<Div> {
         let line = self.drag.as_ref()?.line?;
         Some(
             div()
@@ -687,7 +687,7 @@ impl AppView {
     }
 
     /// The last layer of the application: measures it and follows the pointer during a drag.
-    pub(super) fn drag_layer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn drag_layer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let marks = self.marks.clone();
         let app = cx.weak_entity();
         canvas(

@@ -22,10 +22,6 @@ use gpui_kit::{
 
 use open_productivity_core::quick_add::{QuickTask, group_tag, matching_groups, parse};
 
-use super::AppView;
-use super::notices::notice_box;
-use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
-use super::tasks::paste_in_one_line;
 use crate::components::controls::framed_field_focus;
 use crate::components::controls::{
     Action, IconButton, Kind, Line, focus_line, focus_visible, wire_press,
@@ -34,8 +30,12 @@ use crate::components::parts::{breakable_name, label_text};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions;
+use crate::screens::notices::notice_box;
+use crate::screens::tasks::list::paste_in_one_line;
+use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::{Cause, Section, TaskList};
 use crate::text::{self, Datum};
+use crate::view::AppView;
 
 /// The parts of a line that can be taken off, in the order they are shown.
 const ORDER: [Datum; 4] = [Datum::Repeat, Datum::Date, Datum::Time, Datum::Group];
@@ -47,7 +47,7 @@ const CLOCK_ICON: &[u8] = concat!(
 .as_bytes();
 
 /// What the box keeps while it is open, and the line while it is closed.
-pub(super) struct QuickState {
+pub(crate) struct QuickState {
     pub open: bool,
     /// Ctrl+N asked for it: it opens on the next frame, which has the window.
     pub want_open: bool,
@@ -208,7 +208,7 @@ struct GroupList {
 
 impl AppView {
     /// What the line says now, with what the person took off left as text.
-    pub(super) fn quick_task(&self, cx: &App) -> QuickTask {
+    pub(crate) fn quick_task(&self, cx: &App) -> QuickTask {
         let line = self.quick.input.read(cx).value();
         let ignored: Vec<Range<usize>> = self
             .quick
@@ -282,7 +282,7 @@ impl AppView {
     }
 
     /// Opens the box on whatever screen it is asked on; with it open, only gives it the focus.
-    pub(super) fn open_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.quick_possible() {
             return;
         }
@@ -321,7 +321,7 @@ impl AppView {
     }
 
     /// Closes the box, and the focus goes back to what had it, or to something alive.
-    pub(super) fn close_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.quick.open {
             return;
         }
@@ -368,7 +368,7 @@ impl AppView {
     }
 
     /// Empties the line, and what was taken off with it.
-    pub(super) fn quick_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn quick_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.quick
             .input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -485,7 +485,7 @@ impl AppView {
     // Drawing
 
     /// Before the screen is drawn: what Ctrl+N asked, and what the box keeps up with.
-    pub(super) fn sync_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.quick.want_open) {
             self.open_quick(window, cx);
         }
@@ -504,7 +504,7 @@ impl AppView {
         }
     }
 
-    pub(super) fn quick_box(
+    pub(crate) fn quick_box(
         &mut self,
         window_size: (f32, f32),
         window: &mut Window,
@@ -526,7 +526,7 @@ impl AppView {
         let writing = self.quick.input.focus_handle(cx).is_focused(window);
 
         // How much room there is: the box takes what it needs and scrolls the rest.
-        let room = (window_size.1 - super::layout::TITLE_BAR).max(0.);
+        let room = (window_size.1 - crate::screens::layout::TITLE_BAR).max(0.);
         let top = (room * 0.1).clamp(MENU_MARGIN, QUICK_TOP);
         let width = QUICK_WIDTH.min((window_size.0 - 2. * MARGIN_NARROW).max(0.));
 
@@ -785,7 +785,7 @@ impl AppView {
             .border_b_1()
             .border_color(rule)
             .child(
-                super::parts::title(TEXT)
+                crate::components::parts::title(TEXT)
                     .id("quick-heading")
                     .test_support()
                     .role(Role::Heading)

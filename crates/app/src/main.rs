@@ -9,6 +9,7 @@
 mod clock;
 mod components;
 mod design;
+mod screens;
 mod state;
 #[cfg(test)]
 mod testing;

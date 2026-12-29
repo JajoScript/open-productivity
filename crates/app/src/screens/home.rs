@@ -10,9 +10,6 @@ use gpui_kit::{
 
 use open_productivity_core::Language;
 
-use super::AppView;
-use super::layout::{self, AXIS_HEIGHT};
-use super::panel::show;
 use crate::components::controls::{Action, Kind};
 use crate::components::parts::{breakable, grid_cell, headline, label_text, scrolling};
 use crate::design::cells::day_axis_x;
@@ -20,7 +17,10 @@ use crate::design::fonts;
 use crate::design::lettering::{self, Lettering};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
+use crate::screens::layout::{self, AXIS_HEIGHT};
 use crate::text;
+use crate::view::AppView;
+use crate::view::panel::show;
 
 /// The hours written under the day field.
 pub const AXIS_HOURS: [u8; 6] = [6, 9, 12, 15, 18, 21];
@@ -124,7 +124,7 @@ pub fn build_axis(
 
 impl AppView {
     /// `w` × `h` is the area right of the sidebar.
-    pub(super) fn home_screen(
+    pub(crate) fn home_screen(
         &self,
         w: f32,
         h: f32,

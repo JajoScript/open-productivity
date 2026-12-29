@@ -20,22 +20,22 @@ use gpui_kit::{
 
 use open_productivity_core::{GroupId, TaskId};
 
-use super::AppView;
-use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions;
+use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::TaskList;
 use crate::text;
+use crate::view::AppView;
 
 /// What opened the list.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum From {
+pub(crate) enum From {
     Detail,
     Row,
 }
 
-pub(super) struct MovePicker {
+pub(crate) struct MovePicker {
     pub task: TaskId,
     pub from: From,
     input: Entity<InputState>,
@@ -45,7 +45,7 @@ pub(super) struct MovePicker {
     _subscription: Subscription,
 }
 
-pub(super) struct PickerState {
+pub(crate) struct PickerState {
     pub open: Option<MovePicker>,
     pub focus: FocusHandle,
     /// The field of the detail, which opens it, and where it was drawn.
@@ -148,7 +148,7 @@ impl AppView {
         places
     }
 
-    pub(super) fn open_picker(
+    pub(crate) fn open_picker(
         &mut self,
         task: TaskId,
         from: From,
@@ -184,7 +184,7 @@ impl AppView {
     }
 
     /// Without moving the focus.
-    pub(super) fn close_picker(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_picker(&mut self, cx: &mut Context<Self>) {
         if self.picker.open.take().is_some() {
             cx.notify();
         }
@@ -267,7 +267,7 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn picker_popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn picker_popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = self.picker.open.as_ref()?;
         let l = self.session.language();
         let p = theme::palette(cx);

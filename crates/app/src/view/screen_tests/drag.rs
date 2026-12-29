@@ -11,8 +11,8 @@ use super::groups::{group, open, seed, shown};
 use super::tasks::{add, click, has_focus, key, row};
 use super::*;
 use crate::design::scale::{CONTROL_GAP, GROUP_INDENT, ITEM_GAP, SUBGROUP_INDENT};
+use crate::screens::tasks::task_panel::{group_chevron_id, group_row_id};
 use crate::state::{Section, TaskList};
-use crate::view::task_panel::{group_chevron_id, group_row_id};
 
 const FRAME: Duration = Duration::from_millis(16);
 

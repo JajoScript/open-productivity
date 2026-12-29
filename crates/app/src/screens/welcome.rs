@@ -14,16 +14,16 @@ use gpui_kit::{
 
 use open_productivity_core::Language;
 
-use super::AppView;
-use super::layout;
-use super::notices::notices;
-use super::panel::show;
 use crate::components::controls::{Action, IconButton, Kind, RecentRow};
 use crate::components::parts::{breakable_name, follow, grid_cell, label_text, split_path, title};
 use crate::design::lettering::{self, Lettering};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
+use crate::screens::layout;
+use crate::screens::notices::notices;
 use crate::text;
+use crate::view::AppView;
+use crate::view::panel::show;
 
 /// The cell with the logotype and the sentence under it.
 #[derive(Clone, PartialEq)]
@@ -141,7 +141,7 @@ pub fn build_logo(
 
 impl AppView {
     /// `w` × `h` is the area under the title bar.
-    pub(super) fn welcome_screen(
+    pub(crate) fn welcome_screen(
         &self,
         w: f32,
         h: f32,

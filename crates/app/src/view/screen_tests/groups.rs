@@ -8,8 +8,8 @@ use open_productivity_core::{GroupId, Language};
 
 use super::tasks::{add, click, has_focus, key, mark, row};
 use super::*;
+use crate::screens::tasks::task_panel::{group_chevron_id, group_more_id, group_row_id};
 use crate::state::{Section, TaskList};
-use crate::view::task_panel::{group_chevron_id, group_more_id, group_row_id};
 
 /// A workspace with "Hogar", its subgroups "Cocina" and "Oficina", and "Universidad"; tasks
 /// in the inbox and in each but "Oficina", and one of "Cocina" completed.

@@ -9,8 +9,8 @@ use open_productivity_core::TaskId;
 use super::sync::{SECOND, Spy, launch};
 use super::*;
 use crate::design::scale::CHECK_ROW;
+use crate::screens::tasks::list::{box_id, row_id};
 use crate::state::{Section, TaskList};
-use crate::view::tasks::{box_id, row_id};
 
 /// A workspace open on its tasks.
 pub(super) fn on_tasks<'a>(

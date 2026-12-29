@@ -25,18 +25,18 @@ use gpui_kit::{
 
 use open_productivity_core::{Subtask, Task, TaskId};
 
-use super::AppView;
-use super::drag::{DragSource, Dragged, Mark};
-use super::motions::StepFace;
-use super::task_detail::{TaskDetail, one_line, redraw_on_new_width};
-use super::tasks::paste_in_one_line;
 use crate::components::controls::{CheckBox, Glyph, IconButton, Line, focus_line, focus_visible};
 use crate::components::parts::{breakable_name, label_text};
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::ticks::{Epoch, Ticker, check_square};
 use crate::design::transitions;
+use crate::screens::tasks::drag::{DragSource, Dragged, Mark};
+use crate::screens::tasks::list::paste_in_one_line;
+use crate::screens::tasks::motions::StepFace;
+use crate::screens::tasks::task_detail::{TaskDetail, one_line, redraw_on_new_width};
 use crate::text;
+use crate::view::AppView;
 
 /// What of the section has to be brought into view on the next frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ struct StepEdit {
 }
 
 /// The state of the section. It goes with the detail.
-pub(super) struct Steps {
+pub(crate) struct Steps {
     /// Where the next step is written.
     add: Entity<InputState>,
     add_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -185,7 +185,7 @@ fn step_id(part: &str, id: TaskId) -> gpui_kit::ElementId {
 }
 
 impl AppView {
-    pub(super) fn new_steps(
+    pub(crate) fn new_steps(
         &self,
         task: TaskId,
         window: &mut Window,
@@ -215,7 +215,7 @@ impl AppView {
     }
 
     /// Before drawing: every step of the task has its focus, and those gone do not.
-    pub(super) fn sync_steps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_steps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<TaskId> = self
             .open_task_of_detail()
             .map(|task| task.subtasks.iter().map(|step| step.id).collect())
@@ -251,7 +251,7 @@ impl AppView {
     }
 
     /// Before drawing: which steps arrive, leave or change place.
-    pub(super) fn sync_step_rows(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_step_rows(&mut self, cx: &mut Context<Self>) {
         let Some(task) = self.open_task_of_detail() else {
             return;
         };
@@ -281,7 +281,7 @@ impl AppView {
     }
 
     /// The focus on the text of the step.
-    pub(super) fn focus_step(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_step(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = self
             .detail
             .as_ref()
@@ -292,7 +292,7 @@ impl AppView {
     }
 
     /// Saves what is written in the section and not confirmed yet.
-    pub(super) fn flush_steps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn flush_steps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_step(cx);
         self.add_step(window, cx);
     }
@@ -443,7 +443,7 @@ impl AppView {
     }
 
     /// Moves the step to `index` among the others and says where it is now.
-    pub(super) fn move_step(&mut self, id: TaskId, index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn move_step(&mut self, id: TaskId, index: usize, cx: &mut Context<Self>) {
         let Some(steps) = self.open_task_of_detail().map(|task| &task.subtasks) else {
             return;
         };
@@ -531,7 +531,7 @@ impl AppView {
         items.iter().any(|item| item.look(now).moving)
     }
 
-    pub(super) fn steps_section(
+    pub(crate) fn steps_section(
         &self,
         detail: &TaskDetail,
         task: &Task,
@@ -915,14 +915,14 @@ impl AppView {
 
 #[cfg(test)]
 impl AppView {
-    pub(super) fn step_field(&self, cx: &App) -> String {
+    pub(crate) fn step_field(&self, cx: &App) -> String {
         self.detail.as_ref().map_or(String::new(), |detail| {
             detail.steps.add.read(cx).value().to_string()
         })
     }
 
     /// What the field of the step being edited has.
-    pub(super) fn step_edited(&self, cx: &App) -> String {
+    pub(crate) fn step_edited(&self, cx: &App) -> String {
         self.detail
             .as_ref()
             .and_then(|detail| detail.steps.edit.as_ref())
@@ -931,13 +931,13 @@ impl AppView {
             })
     }
 
-    pub(super) fn typing_step(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn typing_step(&self, window: &Window, cx: &App) -> bool {
         self.detail
             .as_ref()
             .is_some_and(|detail| detail.steps.add.focus_handle(cx).is_focused(window))
     }
 
-    pub(super) fn detail_offset(&self) -> Pixels {
+    pub(crate) fn detail_offset(&self) -> Pixels {
         self.detail
             .as_ref()
             .map_or(px(0.), |detail| detail.scroll.offset().y)

@@ -1,28 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod background;
-mod conflict;
-mod drag;
-mod drop_target;
-mod home;
-mod layout;
-mod motions;
-mod move_picker;
-mod notices;
-mod panel;
-mod quick_add;
-mod repeat;
-mod reschedule;
-mod rows;
-mod settings;
-mod sidebar;
-mod subtasks;
-mod task_controls;
-mod task_detail;
-mod task_panel;
-mod tasks;
+pub(crate) mod panel;
 mod title_bar;
-mod welcome;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -55,6 +35,10 @@ use crate::design::cells::Field;
 use crate::design::motion;
 use crate::design::theme::{self, color};
 use crate::design::{scale, ticks, transitions};
+use crate::screens::tasks::{
+    controls, drag, list, motions, move_picker, reschedule, task_detail, task_panel,
+};
+use crate::screens::{home, layout, notices, quick_add, settings, sidebar, welcome};
 use crate::state::{Notice, Screen, Section, Session, Started, TaskList, parse_typed_path};
 use crate::text;
 use crate::work::{Opened, PublishQueue, Resolved};
@@ -101,63 +85,63 @@ pub struct AppView {
     pub session: Session,
     /// Set once the picker failed: the typed-path field is shown and this is its action
     /// (`true` = create, `false` = open).
-    manual: Option<bool>,
-    path_input: Entity<InputState>,
+    pub(crate) manual: Option<bool>,
+    pub(crate) path_input: Entity<InputState>,
     focus_pending: bool,
     /// Where the focus goes the next time the welcome is drawn, after a workspace was taken
     /// off the list of recent ones: it had the focus and it is gone.
-    focus_after_forget: Cell<Option<ElementId>>,
+    pub(crate) focus_after_forget: Cell<Option<ElementId>>,
     /// The recent workspaces whose folder was found to be gone.
-    recent_missing: HashSet<PathBuf>,
+    pub(crate) recent_missing: HashSet<PathBuf>,
     /// The list that was last looked for on disk, while the welcome stays.
     recent_checked: Option<Vec<PathBuf>>,
     recent_checks: Vec<Task<()>>,
     /// The system dialog for choosing a folder is open: a second one must not open.
-    picking: bool,
+    pub(crate) picking: bool,
     /// The typed path was used and the workspace it named is open: the field is emptied
     /// on the next frame, which has the window.
     clear_path: bool,
     /// The field where a task is written.
-    task_input: Entity<InputState>,
+    pub(crate) task_input: Entity<InputState>,
     /// The box to write a task in one line, and the line while it is closed.
-    quick: quick_add::QuickState,
+    pub(crate) quick: quick_add::QuickState,
     /// Another workspace is open: what was typed for the one before is dropped.
     clear_task: bool,
     clear_quick: bool,
-    task_scroll: ScrollHandle,
+    pub(crate) task_scroll: ScrollHandle,
     /// The focus handle of each task's row, kept while the task is there.
-    task_focus: HashMap<TaskId, task_controls::RowFocus>,
+    pub(crate) task_focus: HashMap<TaskId, controls::RowFocus>,
     /// The place of a row just added, to be scrolled into view when it is drawn.
-    task_reveal: Option<usize>,
+    pub(crate) task_reveal: Option<usize>,
     /// Whether the completed tasks are shown, and the overdue ones of today. Not saved.
-    completed_open: bool,
-    overdue_open: bool,
+    pub(crate) completed_open: bool,
+    pub(crate) overdue_open: bool,
     /// The rows of the list as they were last drawn, to move the focus off one that left.
-    rows: Vec<(tasks::Part, TaskId)>,
+    pub(crate) rows: Vec<(list::Part, TaskId)>,
     /// What the field for a new task was last set up to ask.
-    field_for: SharedString,
-    reschedule: Entity<reschedule::Reschedule>,
-    panel: task_panel::PanelState,
-    picker: move_picker::PickerState,
+    pub(crate) field_for: SharedString,
+    pub(crate) reschedule: Entity<reschedule::Reschedule>,
+    pub(crate) panel: task_panel::PanelState,
+    pub(crate) picker: move_picker::PickerState,
     /// What is being dragged, and what was measured of the screen to drop it.
-    drag: Option<drag::DragState>,
-    marks: drag::Marks,
+    pub(crate) drag: Option<drag::DragState>,
+    pub(crate) marks: drag::Marks,
     /// What a screen reader is told of the last thing that was moved.
-    announcement: SharedString,
+    pub(crate) announcement: SharedString,
     /// What is arriving, leaving or unfolding on the screens of the tasks.
-    motions: motions::Motions,
+    pub(crate) motions: motions::Motions,
     /// The notices last drawn, to show them leaving.
     said: Vec<Notice>,
     /// The task whose detail is shown.
-    detail: Option<task_detail::TaskDetail>,
+    pub(crate) detail: Option<task_detail::TaskDetail>,
     work: Work,
     /// Where the list of versions of a conflict is scrolled to.
-    versions_scroll: ScrollHandle,
+    pub(crate) versions_scroll: ScrollHandle,
     /// Where the welcome is scrolled to: its list of recent workspaces may reach below the
     /// window.
-    welcome_scroll: ScrollHandle,
+    pub(crate) welcome_scroll: ScrollHandle,
     /// Where the list of recent workspaces is scrolled to, on its own.
-    recent_scroll: ScrollHandle,
+    pub(crate) recent_scroll: ScrollHandle,
     /// The opening in the background. Dropping it throws its result away.
     open_task: Option<Task<()>>,
     reveal_task: Option<Task<()>>,
@@ -168,14 +152,14 @@ pub struct AppView {
     closing: Option<Task<()>>,
     toggle_focus: FocusHandle,
     /// The time the clock shows. It changes when the minute does, and only then.
-    moment: Moment,
-    time: TimeSource,
+    pub(crate) moment: Moment,
+    pub(crate) time: TimeSource,
     /// The one field in motion of the window: Python on the welcome, the day on Home.
-    field: Entity<CellField>,
+    pub(crate) field: Entity<CellField>,
     sidebar: Entity<Panel<sidebar::SidebarProps>>,
-    clock: Entity<Panel<home::ClockProps>>,
-    axis: Entity<Panel<home::AxisProps>>,
-    logo: Entity<Panel<welcome::LogoProps>>,
+    pub(crate) clock: Entity<Panel<home::ClockProps>>,
+    pub(crate) axis: Entity<Panel<home::AxisProps>>,
+    pub(crate) logo: Entity<Panel<welcome::LogoProps>>,
     _subscription: Subscription,
     _task_entry: Subscription,
     _appearance: Subscription,
@@ -445,12 +429,12 @@ impl AppView {
         }
     }
 
-    fn workspace_open(&self) -> bool {
+    pub(crate) fn workspace_open(&self) -> bool {
         matches!(self.session.screen, Screen::Workspace(_))
     }
 
     /// Only with a workspace open: the welcome screen has no sidebar.
-    fn go_to(&mut self, section: Section, cx: &mut Context<Self>) {
+    pub(crate) fn go_to(&mut self, section: Section, cx: &mut Context<Self>) {
         if self.workspace_open() {
             // Another list starts at its top, with its groups closed.
             if section != self.session.section {
@@ -466,7 +450,7 @@ impl AppView {
         self.go_to(Section::Tasks(self.session.last_list), cx);
     }
 
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         if self.workspace_open() {
             let collapsed = !self.session.sidebar_collapsed();
             self.set_sidebar_collapsed(collapsed, cx);
@@ -474,14 +458,14 @@ impl AppView {
     }
 
     /// What changed is published first: the next workspace may be opened at once.
-    fn leave_workspace(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn leave_workspace(&mut self, cx: &mut Context<Self>) {
         self.publishing.retry_failed();
         self.publish_now(cx);
         self.session.leave();
         cx.notify();
     }
 
-    fn set_first_weekday(&mut self, day: Weekday, cx: &mut Context<Self>) {
+    pub(crate) fn set_first_weekday(&mut self, day: Weekday, cx: &mut Context<Self>) {
         self.session.set_first_weekday(day);
         self.changed(cx);
         cx.notify();
@@ -503,7 +487,12 @@ impl AppView {
         cx.notify();
     }
 
-    fn choose_folder(&mut self, create: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn choose_folder(
+        &mut self,
+        create: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.picking {
             return;
         }
@@ -728,7 +717,7 @@ impl AppView {
 
     /// Something of the workspace changed: the copy in the folder is updated once things
     /// are quiet for a moment.
-    fn changed(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
         if !self.session.is_dirty() {
             return;
         }
@@ -954,7 +943,7 @@ fn inner_size(window: &Window) -> (f32, f32) {
 }
 
 /// Where the screens are in the window.
-fn inner_bounds(window: &Window) -> Bounds<Pixels> {
+pub(crate) fn inner_bounds(window: &Window) -> Bounds<Pixels> {
     let viewport = window.viewport_size();
     let frame = window_paddings(window);
     let side = |padding: Pixels| {

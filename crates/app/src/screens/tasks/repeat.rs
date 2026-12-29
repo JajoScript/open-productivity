@@ -24,13 +24,13 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::recurrence::{self, MAX_INTERVAL};
 use open_productivity_core::{Every, Recurrence, Weekday};
 
-use super::task_controls::PlaceField;
 use crate::components::controls::{Glyph, MenuItem, Segment, segmented};
 use crate::components::date_picker::{DateSettings, field_box};
 use crate::components::parts::label_text;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions::{self, Transition};
+use crate::screens::tasks::controls::PlaceField;
 use crate::text::{self, Unit};
 
 type OnChange = Rc<dyn Fn(Option<Recurrence>, &mut Window, &mut App)>;
@@ -823,7 +823,7 @@ impl Render for RepeatField {
 #[cfg(test)]
 impl RepeatField {
     /// What the box of the number has written.
-    pub(super) fn typed_number(&self, cx: &App) -> String {
+    pub(crate) fn typed_number(&self, cx: &App) -> String {
         self.number.read(cx).value().to_string()
     }
 }

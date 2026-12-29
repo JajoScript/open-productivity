@@ -23,26 +23,26 @@ use gpui_kit::{
 use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Due, Language, Recurrence, Task, TaskChange, TaskId};
 
-use super::AppView;
-use super::drag::Mark;
-use super::move_picker;
-use super::repeat::{Props as RepeatProps, RepeatField};
-use super::subtasks::Steps;
-use super::task_controls::PlaceField;
-use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::components::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
 use crate::components::date_picker::{DateField, DateSettings, TimeField};
 use crate::components::parts::label_text;
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::transitions;
+use crate::screens::tasks::controls::PlaceField;
+use crate::screens::tasks::drag::Mark;
+use crate::screens::tasks::move_picker;
+use crate::screens::tasks::repeat::{Props as RepeatProps, RepeatField};
+use crate::screens::tasks::subtasks::Steps;
+use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::{Section, TaskList};
 use crate::text;
+use crate::view::AppView;
 
 /// The fields of the task that is open. A new one for each task, so nothing typed for one
 /// reaches another.
-pub(super) struct TaskDetail {
-    pub(super) id: TaskId,
+pub(crate) struct TaskDetail {
+    pub(crate) id: TaskId,
     /// The list it was opened in.
     list: TaskList,
     title: Entity<TextareaState>,
@@ -54,7 +54,7 @@ pub(super) struct TaskDetail {
     settings: DateSettings,
     /// On the panel itself, where the focus goes when it opens.
     focus: FocusHandle,
-    pub(super) scroll: ScrollHandle,
+    pub(crate) scroll: ScrollHandle,
     /// The question before deleting is shown.
     confirming: bool,
     delete: FocusHandle,
@@ -62,25 +62,25 @@ pub(super) struct TaskDetail {
     /// The widths the title and the note were last drawn at.
     title_width: Rc<Cell<Pixels>>,
     note_width: Rc<Cell<Pixels>>,
-    pub(super) steps: Steps,
+    pub(crate) steps: Steps,
     _subscriptions: [Subscription; 2],
 }
 
 impl AppView {
     /// The date of this computer, as the clock last read it.
-    pub(super) fn today(&self) -> Date {
+    pub(crate) fn today(&self) -> Date {
         self.moment.minute().0
     }
 
-    pub(super) fn detail_id(&self) -> Option<TaskId> {
+    pub(crate) fn detail_id(&self) -> Option<TaskId> {
         self.detail.as_ref().map(|detail| detail.id)
     }
 
-    pub(super) fn task(&self, id: TaskId) -> Option<&Task> {
+    pub(crate) fn task(&self, id: TaskId) -> Option<&Task> {
         self.session.tasks().iter().find(|task| task.id == id)
     }
 
-    pub(super) fn date_settings(&self) -> DateSettings {
+    pub(crate) fn date_settings(&self) -> DateSettings {
         DateSettings {
             today: self.today(),
             first_weekday: self.session.first_weekday(),
@@ -89,7 +89,7 @@ impl AppView {
     }
 
     /// Saves at once the number written in the box of the rule, if it changes it.
-    pub(super) fn commit_repeat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn commit_repeat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let (id, repeat) = (detail.id, detail.repeat.clone());
         let rule = repeat.update(cx, |repeat, cx| repeat.take_commit(window, cx));
@@ -108,7 +108,7 @@ impl AppView {
     }
 
     /// Shows the detail of the task, in the place of any other.
-    pub(super) fn open_detail(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_detail(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
         if self.detail_id() != Some(id) {
             self.flush_detail(window, cx);
             let Some(task) = self.task(id).cloned() else {
@@ -208,7 +208,7 @@ impl AppView {
     }
 
     /// Before drawing: the detail goes when the tasks are left, and follows the day.
-    pub(super) fn sync_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let (id, list) = (detail.id, detail.list);
         let on_tasks = self.workspace_open()
@@ -258,7 +258,7 @@ impl AppView {
 
     /// Saves what is written in the fields and not confirmed yet. It has to be called before
     /// the detail goes away: a field that is dropped with the focus does not say it was left.
-    pub(super) fn flush_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn flush_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let (id, date, time) = (detail.id, detail.date.clone(), detail.time.clone());
         self.commit_repeat(window, cx);
@@ -387,7 +387,7 @@ impl AppView {
     }
 
     /// Closes the detail and gives the focus back to the row of its task.
-    pub(super) fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_detail(window, cx);
         let Some(detail) = self.detail.take() else {
             return;
@@ -399,7 +399,7 @@ impl AppView {
     }
 
     /// Esc closes the panel over the list, or else the detail.
-    pub(super) fn escape_tasks(
+    pub(crate) fn escape_tasks(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -460,7 +460,7 @@ impl AppView {
     }
 
     /// `None` with no detail to show.
-    pub(super) fn detail_panel(
+    pub(crate) fn detail_panel(
         &mut self,
         beside: bool,
         arrived: f32,
@@ -863,7 +863,7 @@ fn text_box(id: &'static str, focused: bool, framed: bool, p: Palette) -> Statef
 /// the first one. The library counts the lines that fit while it paints, after the height is
 /// already set, and what it asks to redraw from there is dropped: without this the text stays
 /// at the height of the frame before, with lines cut off, until something else redraws.
-pub(super) fn redraw_on_new_width(drawn: Rc<Cell<Pixels>>) -> impl IntoElement {
+pub(crate) fn redraw_on_new_width(drawn: Rc<Cell<Pixels>>) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             if drawn.replace(bounds.size.width) != bounds.size.width {
@@ -895,7 +895,7 @@ fn show(field: &Entity<TextareaState>, text: String, window: &mut Window, cx: &m
 }
 
 /// A title is one line: what was pasted or typed with breaks is joined.
-pub(super) fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.split(['\n', '\r', '\t'])
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -905,13 +905,13 @@ pub(super) fn one_line(text: &str) -> String {
 #[cfg(test)]
 impl AppView {
     /// What the title field of the detail has.
-    pub(super) fn detail_title(&self, cx: &App) -> Option<String> {
+    pub(crate) fn detail_title(&self, cx: &App) -> Option<String> {
         let detail = self.detail.as_ref()?;
         Some(detail.title.read(cx).value().to_string())
     }
 
     /// What the box of the number of the rule has written.
-    pub(super) fn detail_repeat_number(&self, cx: &App) -> Option<String> {
+    pub(crate) fn detail_repeat_number(&self, cx: &App) -> Option<String> {
         let detail = self.detail.as_ref()?;
         Some(detail.repeat.read(cx).typed_number(cx))
     }
