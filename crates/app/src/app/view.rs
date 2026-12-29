@@ -36,8 +36,11 @@ use crate::screens::tasks::{
     controls, drag, list, motions, move_picker, reschedule, task_detail, task_panel,
 };
 use crate::screens::{home, layout, notices, quick_add, settings, sidebar, welcome};
+use crate::state::cause::parse_typed_path;
 use crate::state::clock::Moment;
-use crate::state::{Notice, Screen, Section, Session, Started, TaskList, parse_typed_path};
+use crate::state::notices::Notice;
+use crate::state::opening::Started;
+use crate::state::{Screen, Section, Session, TaskList};
 use crate::text;
 
 /// How long an opening takes before the window says what it is waiting for.
@@ -1187,7 +1190,8 @@ impl Render for AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Cause, Dirs};
+    use crate::state::Dirs;
+    use crate::state::cause::Cause;
     use gpui_kit::base::Root;
     use gpui_kit::component::{Theme, ThemeMode};
     use gpui_kit::test::TestWindowExt as _;

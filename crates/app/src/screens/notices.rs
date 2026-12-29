@@ -9,7 +9,7 @@ use open_productivity_core::Language;
 
 use crate::design::scale::*;
 use crate::design::theme::{Palette, color};
-use crate::state::{Notice, NoticeKind};
+use crate::state::notices::{Notice, NoticeKind};
 
 /// What the application says about something that went wrong, that it could not save or
 /// that happened: always an icon and text, never only a color. `index` is its place among

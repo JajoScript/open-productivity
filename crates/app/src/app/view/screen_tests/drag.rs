@@ -579,7 +579,7 @@ fn a_group_is_not_moved_next_to_one_of_its_name(cx: &mut TestAppContext) {
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(
             told[0],
-            text::cause(language, &crate::state::Cause::GroupNameTaken)
+            text::cause(language, &crate::state::cause::Cause::GroupNameTaken)
         );
     }
 }

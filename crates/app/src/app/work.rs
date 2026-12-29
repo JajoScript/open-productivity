@@ -12,7 +12,7 @@ use open_productivity_core::{
     Arrival, ArrivalStatus, CopyProblem, Database, DatabaseError, Device, Version, Workspace,
 };
 
-use crate::state::Cause;
+use crate::state::cause::Cause;
 
 /// How many times a check is repeated when the local data changes under it (another
 /// process of the application). After that the opening fails.

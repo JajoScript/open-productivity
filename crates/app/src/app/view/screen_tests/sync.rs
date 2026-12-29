@@ -13,7 +13,7 @@ use open_productivity_core::Weekday;
 use super::*;
 use crate::app::background::Work;
 use crate::app::work::{open_job, resolve_job};
-use crate::state::Cause;
+use crate::state::cause::Cause;
 use crate::testing::{Machine, publish, session_on};
 
 /// The slow parts, and what they were asked to do.

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The groups of the open workspace.
+
+use open_productivity_core::{Group, GroupError, GroupId};
+
+use super::Session;
+use super::cause::Cause;
+use super::notices::Notice;
+use crate::text;
+
+impl Session {
+    /// The groups that are not deleted, the top level first and each level in its order.
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub fn group(&self, id: GroupId) -> Option<&Group> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    /// Whether the subgroups of the group are shown. Kept on this computer.
+    pub fn is_expanded(&self, id: GroupId) -> bool {
+        let id = id.to_string();
+        self.prefs.expanded_groups.contains(&id)
+    }
+
+    pub fn set_expanded(&mut self, id: GroupId, expanded: bool) {
+        if self.is_expanded(id) == expanded {
+            return;
+        }
+        let id = id.to_string();
+        if expanded {
+            self.prefs.expanded_groups.push(id);
+        } else {
+            self.prefs.expanded_groups.retain(|other| *other != id);
+        }
+        self.save_prefs();
+    }
+
+    /// A refused name is for whoever asked to tell; a failure to save is told here.
+    pub fn add_group(
+        &mut self,
+        name: &str,
+        parent: Option<GroupId>,
+    ) -> Result<GroupId, GroupError> {
+        let db = self.database.as_mut().ok_or(GroupError::NotFound)?;
+        let added = db.add_group(name, parent).map(|group| group.id);
+        self.group_changed(added)
+    }
+
+    pub fn rename_group(&mut self, id: GroupId, name: &str) -> Result<(), GroupError> {
+        let before = self.group(id).map(|group| group.name.clone());
+        let db = self.database.as_mut().ok_or(GroupError::NotFound)?;
+        match db.rename_group(id, name) {
+            Ok(after) if Some(&after.name) == before.as_ref() => Ok(()),
+            result => self.group_changed(result.map(|_| ())),
+        }
+    }
+
+    /// `true` if the group is gone; its tasks are in the inbox then.
+    pub fn delete_group(&mut self, id: GroupId) -> bool {
+        let gone: Vec<GroupId> = self
+            .groups
+            .iter()
+            .filter(|group| group.id == id || group.parent == Some(id))
+            .map(|group| group.id)
+            .collect();
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        let deleted = db.delete_group(id);
+        let deleted = self.group_changed(deleted).is_ok();
+        if deleted {
+            // Only these: the others may be of another workspace.
+            for id in gone {
+                self.set_expanded(id, false);
+            }
+        }
+        deleted
+    }
+
+    fn group_changed<T>(&mut self, result: Result<T, GroupError>) -> Result<T, GroupError> {
+        match &result {
+            Ok(_) => self.task_saved(),
+            Err(GroupError::EmptyName | GroupError::DuplicateName) => {}
+            Err(e) => {
+                self.show(Notice::warning(Cause::GroupNotSaved(e.to_string())));
+                self.read_tasks();
+            }
+        }
+        result
+    }
+
+    /// "Hogar › Cocina" for a subgroup, the name for a group.
+    pub(super) fn group_path(&self, id: GroupId) -> String {
+        let Some(group) = self.group(id) else {
+            return String::new();
+        };
+        match group.parent.and_then(|parent| self.group(parent)) {
+            Some(parent) => text::group_path(&parent.name, &group.name),
+            None => group.name.clone(),
+        }
+    }
+
+    /// Moves the group under `parent` at `index` among its new siblings. `true` if it was
+    /// saved.
+    pub fn move_group(&mut self, id: GroupId, parent: Option<GroupId>, index: usize) -> bool {
+        let Some(db) = &mut self.database else {
+            return false;
+        };
+        let moved = db.move_group(id, parent, index);
+        // There is no field to say it beside: it is a notice.
+        if matches!(moved, Err(GroupError::DuplicateName)) {
+            self.show(Notice::warning(Cause::GroupNameTaken));
+        }
+        self.group_changed(moved).is_ok()
+    }
+}

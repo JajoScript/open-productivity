@@ -8,8 +8,8 @@ use open_productivity_core::recurrence;
 use open_productivity_core::{Due, Every, Language, Recurrence, Weekday};
 
 use crate::state::TaskList;
+use crate::state::cause::{Cause, ProblemKind};
 use crate::state::clock::Stamp;
-use crate::state::{Cause, ProblemKind};
 
 pub const APP_TITLE: &str = "Open Productivity";
 

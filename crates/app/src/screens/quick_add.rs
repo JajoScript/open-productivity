@@ -34,7 +34,8 @@ use crate::design::transitions;
 use crate::screens::notices::notice_box;
 use crate::screens::tasks::list::paste_in_one_line;
 use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
-use crate::state::{Cause, Section, TaskList};
+use crate::state::cause::Cause;
+use crate::state::{Section, TaskList};
 use crate::text::{self, Datum};
 
 /// The parts of a line that can be taken off, in the order they are shown.
