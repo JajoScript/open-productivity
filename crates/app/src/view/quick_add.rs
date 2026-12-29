@@ -543,6 +543,11 @@ impl AppView {
             |datum: Datum, id: &'static str, icon: Icon, label: String, cx: &mut Context<Self>| {
                 let handle = self.quick.handle(datum).clone();
                 let focused = focus_visible(&handle, window);
+                if focused {
+                    // The parts are the last of the body: under a long title they may be
+                    // out of sight.
+                    self.quick.body_scroll.scroll_to_bottom();
+                }
                 let named = text::quick_remove(l, datum, &label);
                 let keys = {
                     let app = app.clone();

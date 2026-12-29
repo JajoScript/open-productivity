@@ -936,6 +936,28 @@ fn the_body_scrolls_when_it_does_not_fit_and_the_button_stays(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_part_with_the_focus_is_brought_into_view(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = opened(cx, &tmp, "es", (720., 300.));
+    let long = "palabra ".repeat(80);
+    type_in(&mut app, &format!("{long}#hogar"));
+    let bounds =
+        |app: &mut Started, id: &'static str| app.cx.update(|window, _| window.find(id).bounds());
+    let body = bounds(&mut app, "quick-body");
+    assert!(bounds(&mut app, "quick-group").bottom() > body.bottom());
+    key(&mut app, "tab");
+    app.frame();
+    app.cx
+        .update(|window, _| assert_eq!(window.find("quick-group").focused(), Some(true)));
+    let part = bounds(&mut app, "quick-group");
+    assert!(
+        part.top() >= body.top() && part.bottom() <= body.bottom() + px(1.),
+        "{part:?} {body:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn opening_it_keeps_what_was_being_written_behind(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     seed(&tmp);
