@@ -7,10 +7,11 @@
 use jiff::ZonedDateTime as Zoned;
 use rusqlite::{Transaction, params};
 
+use crate::domain::task::{Raw, RawDue, RawRule, TaskId};
 use crate::storage::database::{now_millis, reopen};
 use crate::storage::group::{self, GroupId};
 use crate::storage::subtask;
-use crate::storage::task::{self, RawDue, RawRule, TaskId};
+use crate::storage::task;
 
 /// How to take back one action.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,8 +91,8 @@ impl Undo {
     /// task that reopening removed, if it did.
     pub(crate) fn reopened(
         id: TaskId,
-        before: &task::Raw,
-        after: &task::Raw,
+        before: &Raw,
+        after: &Raw,
         next_id: Option<TaskId>,
         next_was_there: bool,
         next: Option<Gone>,

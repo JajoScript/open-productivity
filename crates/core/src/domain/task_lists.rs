@@ -10,8 +10,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::domain::dates::Date;
+use crate::domain::task::{Task, TaskId};
 use crate::storage::group::{Group, GroupId};
-use crate::storage::task::{Task, TaskId};
 
 pub struct TodayList<'a> {
     /// Pending, from the oldest date to the newest.
@@ -140,7 +140,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::storage::task::Due;
+    use crate::domain::task::Due;
 
     const TODAY: Date = date(2026, 12, 30);
 

@@ -15,11 +15,12 @@ use uuid::Uuid;
 
 use crate::domain::dates::Date;
 use crate::domain::recurrence::{self, Recurrence};
+use crate::domain::task::{Due, Task, TaskChange, TaskError, TaskId, changed};
 use crate::domain::task_lists::day_of;
 use crate::storage::export::TasksExport;
 use crate::storage::group::{self, Group, GroupError, GroupId};
 use crate::storage::subtask::{self, Subtask};
-use crate::storage::task::{self, Due, Task, TaskChange, TaskError, TaskId};
+use crate::storage::task;
 use crate::storage::undo::{self, Undo, Undone};
 use crate::workspace::Device;
 use crate::workspace::Workspace;
@@ -288,7 +289,7 @@ impl Database {
             }
             let mut new = task::insert(tx, title, group)?;
             if due.is_some() {
-                new = task::changed(&new, TaskChange::Due(due));
+                new = changed(&new, TaskChange::Due(due));
                 task::write_detail(tx, &new)?;
             }
             if let Some(rule) = recurrence {
@@ -527,7 +528,7 @@ impl Database {
             let Some(current) = task::find(tx, id)? else {
                 return Ok(false);
             };
-            let new = task::changed(&current, change.clone());
+            let new = changed(&current, change.clone());
             let differs = new != current;
             if differs {
                 task::write_detail(tx, &new)?;
@@ -564,7 +565,7 @@ impl Database {
             let mut differs = false;
             for current in &mut tasks {
                 let time = current.due.and_then(|due| due.time);
-                let new = task::changed(current, TaskChange::Due(Some(Due { date, time })));
+                let new = changed(current, TaskChange::Due(Some(Due { date, time })));
                 if new != *current {
                     let before = task::raw(tx, &new.id)?.map(|raw| raw.due);
                     task::write_detail(tx, &new)?;

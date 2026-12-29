@@ -6,6 +6,7 @@ pub mod dates;
 mod language;
 pub mod quick_add;
 pub mod recurrence;
+pub(crate) mod task;
 pub mod task_lists;
 pub mod week;
 

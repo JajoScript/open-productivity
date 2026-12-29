@@ -13,8 +13,8 @@ use super::tests::{at, device, now};
 use super::*;
 use crate::domain::dates::Time;
 use crate::domain::recurrence::{self, Every, Recurrence};
+use crate::domain::task::{Due, TaskChange};
 use crate::domain::week::Weekday;
-use crate::storage::task::{Due, TaskChange};
 
 fn pc(tmp: &Path) -> Pc {
     Pc::new(tmp, "A", &tmp.join("ws"))

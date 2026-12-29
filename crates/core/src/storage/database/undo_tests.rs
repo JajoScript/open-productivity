@@ -8,7 +8,7 @@ use super::scenarios::{Pc, synced_pair};
 use super::tests::{at, now};
 use super::*;
 use crate::domain::recurrence::{self, Every, Recurrence};
-use crate::storage::task::{Due, TaskChange};
+use crate::domain::task::{Due, TaskChange};
 use crate::storage::undo::{Undo, Undone};
 
 const TODAY: Date = Date::constant(2027, 3, 10);
