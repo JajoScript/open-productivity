@@ -13,6 +13,8 @@ pub enum Glyph {
     Bolt,
     Flag,
     Trash,
+    /// An arrow that turns back: undo.
+    Undo,
     /// Two ticked lines: the steps of a task.
     Steps,
     /// Two arrows, one each way: a task that repeats.
@@ -43,6 +45,17 @@ impl Glyph {
                 &[(2.5, 4.), (13.5, 4.)],
                 &[(6., 4.), (6., 2.), (10., 2.), (10., 4.)],
                 &[(4., 4.), (4.8, 14.5), (11.2, 14.5), (12., 4.)],
+            ],
+            Glyph::Undo => &[
+                &[(5.5, 2.5), (2.5, 5.5), (5.5, 8.5)],
+                &[
+                    (2.5, 5.5),
+                    (9.5, 5.5),
+                    (13., 8.),
+                    (13., 11.5),
+                    (10., 13.5),
+                    (5., 13.5),
+                ],
             ],
             Glyph::Repeat => &[
                 &[(2., 5.), (14., 5.)],

@@ -21,7 +21,7 @@ use crate::components::parts;
 use crate::design::cells::Field;
 use crate::design::theme::{self, color};
 use crate::design::{scale, transitions};
-use crate::screens::{home, layout, notices, settings, sidebar, welcome};
+use crate::screens::{home, layout, settings, sidebar, welcome};
 use crate::state::clock::Moment;
 use crate::state::{Screen, Section, Session};
 
@@ -160,6 +160,8 @@ impl Render for AppView {
             self.clear_quick = false;
             self.quick_clear(window, cx);
         }
+        self.take_undo_request(window, cx);
+        self.drawn = true;
         self.sync_quick(window, cx);
         if !matches!(self.session.section, Section::Tasks(_)) {
             self.reset_panel();
@@ -278,7 +280,9 @@ impl Render for AppView {
                             settings::build(&props, &cx.weak_entity(), window, cx)
                         }
                     };
-                    let shown = !self.session.notices().is_empty();
+                    let count = self.session.notices().len();
+                    self.rescue_notice_focus(count, window, cx);
+                    let shown = count > 0;
                     let t = self
                         .motions
                         .notices
@@ -288,13 +292,13 @@ impl Render for AppView {
                     }
                     // The ones that are leaving are only painted.
                     let said = if shown {
-                        self.session.notices()
+                        self.session.notices().to_vec()
                     } else if t > 0. {
-                        self.said.as_slice()
+                        self.said.clone()
                     } else {
-                        &[]
+                        Vec::new()
                     };
-                    let notice = notices::notices(said, l, p, shown).map(|list| {
+                    let notice = self.top_notices(&said, shown, p, cx).map(|list| {
                         let list = transitions::arrive(list, t, 0., transitions::SHIFT_PANEL);
                         div()
                             .flex_none()
@@ -304,6 +308,7 @@ impl Render for AppView {
                             .border_color(color(p.rule))
                             .child(list)
                     });
+                    let toast = self.toast_layer(p, window, cx);
                     div()
                         .flex_1()
                         .min_h_0()
@@ -322,9 +327,11 @@ impl Render for AppView {
                                 .min_w_0()
                                 .min_h_0()
                                 .h_full()
+                                .relative()
                                 .v_flex()
                                 .children(notice)
-                                .child(parts::fill_space(content)),
+                                .child(parts::fill_space(content))
+                                .children(toast),
                         )
                         .into_any_element()
                 }
@@ -338,6 +345,9 @@ impl Render for AppView {
             .size_full()
             .relative()
             .v_flex()
+            // Ctrl+Z on its way to a field with no history of its own, and to one that has:
+            // with text it is the field's, with nothing the window's.
+            .capture_action(cx.listener(AppView::undo_from_field))
             // Before anything else takes the key: Esc only cancels the drag.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.drag.is_some() {

@@ -2,6 +2,7 @@
 
 use super::cause::{Cause, parse_typed_path};
 use super::notices::NoticeKind;
+use super::undo::UNDO_LIMIT;
 use super::*;
 use crate::app::work::Resolved;
 use crate::state::clock::Moment;
@@ -534,7 +535,7 @@ fn creating_a_task_from_a_line_keeps_it_whole_and_tells_it_only_if_asked() {
         session.groups(),
     );
     assert!(session.create_task(&read, today, false).is_some());
-    assert!(session.notices().is_empty());
+    assert!(session.toast().is_none());
     let task = session.tasks().last().unwrap().clone();
     assert_eq!(task.title, "Comprar pan");
     assert_eq!(task.group, Some(home));
@@ -543,10 +544,16 @@ fn creating_a_task_from_a_line_keeps_it_whole_and_tells_it_only_if_asked() {
     assert!(due.time.is_some());
     let (_, cause) = session.create_task(&read, today, true).unwrap();
     assert!(matches!(cause, Cause::Created { place: Some(ref place), .. } if place == "Hogar"));
-    assert_eq!(session.notices().len(), 1);
-    // Going to another list makes it obsolete, as with the one of a repeating task.
-    session.go_to(Section::Tasks(TaskList::Today));
+    // What was done is said at the bottom, not among the problems of the top.
     assert!(session.notices().is_empty());
+    assert!(matches!(
+        session.toast().map(|toast| &toast.notice.cause),
+        Some(Cause::Created { .. })
+    ));
+    assert!(!session.toast().unwrap().undo, "creating is not undone");
+    // Going to another list does not take it away: it goes by itself.
+    session.go_to(Section::Tasks(TaskList::Today));
+    assert!(session.toast().is_some());
     // Nothing but data is no task, and no error.
     let only_data = open_productivity_core::quick_add::parse(
         "mañana #hogar",
@@ -1265,4 +1272,87 @@ fn the_errors_of_the_core_have_a_text_a_person_understands() {
         Cause::DatabaseOtherWorkspace
     );
     assert_eq!(Cause::from(&E::DamagedCopy("x".into())), Cause::DamagedCopy);
+}
+
+// ---------------------------------------------------------------------------------------
+// What was done and what can be undone
+
+#[test]
+fn what_was_done_goes_to_the_notice_at_the_bottom_and_problems_to_the_top() {
+    let env = env();
+    let mut session = Session::start(env.dirs.clone(), None);
+    session.create(&env.ws_parent.join("A"));
+    let id = session.add_task_on("one", None).unwrap();
+    session.set_task_completed(&id, true, &jiff::ZonedDateTime::now());
+    assert!(session.notices().is_empty());
+    let toast = session.toast().unwrap().clone();
+    assert_eq!(
+        toast.notice.cause,
+        Cause::Completed {
+            title: "one".into()
+        }
+    );
+    assert!(toast.undo);
+    // A new one replaces it, and says so with a new number.
+    session.set_task_completed(&id, false, &jiff::ZonedDateTime::now());
+    let next = session.toast().unwrap();
+    assert!(next.seq > toast.seq);
+    assert_eq!(
+        next.notice.cause,
+        Cause::Reopened {
+            title: "one".into()
+        }
+    );
+    // A problem is not an event: it stays among the notices of the top.
+    session.picker_failed();
+    assert_eq!(session.notices().len(), 1);
+    assert!(session.toast().is_some());
+    session.dismiss_notice(0);
+    assert!(session.notices().is_empty());
+    assert!(session.toast().is_some(), "closing one leaves the other");
+}
+
+#[test]
+fn only_the_last_twenty_actions_are_kept_and_undone_from_the_last() {
+    let env = env();
+    let mut session = Session::start(env.dirs.clone(), None);
+    session.create(&env.ws_parent.join("A"));
+    let now = Moment::now();
+    let ids: Vec<_> = (0..UNDO_LIMIT + 3)
+        .map(|n| session.add_task_on(&format!("t{n}"), None).unwrap())
+        .collect();
+    for id in &ids {
+        session.set_task_completed(id, true, &now.zoned());
+    }
+    assert_eq!(session.undo_count(), UNDO_LIMIT);
+    for id in ids.iter().rev().take(UNDO_LIMIT) {
+        assert_eq!(session.undo_last(&now), vec![*id]);
+    }
+    assert!(!session.can_undo());
+    assert!(session.undo_last(&now).is_empty());
+    assert_eq!(
+        session
+            .tasks()
+            .iter()
+            .filter(|t| t.completed_at.is_some())
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn opening_another_workspace_forgets_what_could_be_undone() {
+    let env = env();
+    let mut session = Session::start(env.dirs.clone(), None);
+    let root = env.ws_parent.join("A");
+    session.create(&root);
+    let id = session.add_task_on("one", None).unwrap();
+    session.delete_task(&id);
+    assert!(session.can_undo() && session.toast().is_some());
+    session.leave();
+    assert!(!session.can_undo() && session.toast().is_none());
+    session.open(&root);
+    assert!(!session.can_undo(), "also when it is the same one");
+    assert!(session.undo_last(&Moment::now()).is_empty());
+    assert!(session.tasks().is_empty());
 }

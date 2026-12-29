@@ -8,6 +8,7 @@ use super::{
 };
 use crate::state::TaskList;
 use crate::state::cause::{Cause, ProblemKind};
+use crate::state::undo::Undoable;
 use open_productivity_core::dates::Date;
 use open_productivity_core::{Due, Language, Recurrence, Weekday};
 
@@ -257,10 +258,54 @@ pub fn cause(l: Language, c: &Cause) -> String {
             let title = shorten(title, TITLE_IN_NOTICE);
             let when = date_short(l, *next);
             match l {
-                Language::Es => format!("Completada. «{title}» vuelve el {when}."),
-                Language::En => format!("Completed. “{title}” comes back on {when}."),
+                Language::Es => format!("Completada: «{title}». Vuelve el {when}."),
+                Language::En => format!("Completed: “{title}”. Comes back on {when}."),
             }
         }
+        Cause::Completed { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!("Completada: «{title}»."),
+                Language::En => format!("Completed: “{title}”."),
+            }
+        }
+        Cause::Reopened { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!("Pendiente otra vez: «{title}»."),
+                Language::En => format!("Pending again: “{title}”."),
+            }
+        }
+        Cause::Deleted { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!("Eliminada: «{title}»."),
+                Language::En => format!("Deleted: “{title}”."),
+            }
+        }
+        Cause::StepDeleted { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!("Subtarea eliminada: «{title}»."),
+                Language::En => format!("Subtask deleted: “{title}”."),
+            }
+        }
+        Cause::Rescheduled { count, date } => {
+            let when = date_short(l, *date);
+            match (l, count) {
+                (Language::Es, 1) => format!("Reprogramada: 1 tarea para el {when}."),
+                (Language::Es, n) => format!("Reprogramadas: {n} tareas para el {when}."),
+                (Language::En, 1) => format!("Rescheduled: 1 task to {when}."),
+                (Language::En, n) => format!("Rescheduled: {n} tasks to {when}."),
+            }
+        }
+        Cause::Undone(what) => undone(l, what),
+        Cause::TooLate => pick(
+            l,
+            "Ya no se puede deshacer: la tarea cambió después.",
+            "It can no longer be undone: the task changed afterwards.",
+        )
+        .into(),
         Cause::LastWorkspaceFailed { path, reason } => {
             let path = path.display().to_string();
             let reason = cause(l, reason);
@@ -312,6 +357,54 @@ fn shorten(text: &str, max: usize) -> String {
     }
     let cut: String = text.chars().take(max.saturating_sub(1)).collect();
     format!("{}…", cut.trim_end())
+}
+
+pub fn undo(l: Language) -> &'static str {
+    pick(l, "Deshacer", "Undo")
+}
+
+/// The key of "Undo", the same in both languages.
+pub fn undo_hint() -> &'static str {
+    "Ctrl+Z"
+}
+
+pub fn close_notice(l: Language) -> &'static str {
+    pick(l, "Cerrar aviso", "Close notice")
+}
+
+/// What was brought back by undoing.
+fn undone(l: Language, what: &Undoable) -> String {
+    let quoted = |title: &str| shorten(title, TITLE_IN_NOTICE);
+    match (l, what) {
+        (Language::Es, Undoable::Completed(t) | Undoable::Deleted(t)) => {
+            format!("Deshecho: «{}» está de vuelta.", quoted(t))
+        }
+        (Language::En, Undoable::Completed(t) | Undoable::Deleted(t)) => {
+            format!("Undone: “{}” is back.", quoted(t))
+        }
+        (Language::Es, Undoable::Reopened(t)) => {
+            format!("Deshecho: «{}» vuelve a estar completada.", quoted(t))
+        }
+        (Language::En, Undoable::Reopened(t)) => {
+            format!("Undone: “{}” is completed again.", quoted(t))
+        }
+        (Language::Es, Undoable::StepDeleted(t)) => {
+            format!("Deshecho: la subtarea «{}» está de vuelta.", quoted(t))
+        }
+        (Language::En, Undoable::StepDeleted(t)) => {
+            format!("Undone: the subtask “{}” is back.", quoted(t))
+        }
+        (Language::Es, Undoable::Rescheduled(1)) => {
+            "Deshecho: la tarea recuperó su fecha.".to_string()
+        }
+        (Language::Es, Undoable::Rescheduled(n)) => {
+            format!("Deshecho: {n} tareas recuperaron su fecha.")
+        }
+        (Language::En, Undoable::Rescheduled(1)) => "Undone: the task has its date back.".into(),
+        (Language::En, Undoable::Rescheduled(n)) => {
+            format!("Undone: {n} tasks have their date back.")
+        }
+    }
 }
 
 /// "Creada: «Comprar pan» en Hogar › Cocina, para mañana a las 18:00."

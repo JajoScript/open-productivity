@@ -206,7 +206,3 @@ pub fn repeat_next(l: Language, from_done: bool, next: Date) -> String {
         (Language::En, true) => format!("If you complete it today, the next one will be {when}."),
     }
 }
-
-pub fn repeat_stops(l: Language) -> &'static str {
-    pick(l, "Dejará de repetirse.", "It will stop repeating.")
-}

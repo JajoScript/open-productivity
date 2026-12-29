@@ -24,7 +24,10 @@ use crate::state::opening::Started;
 use crate::state::{Screen, Section, TaskList};
 use crate::text;
 
-actions!(open_productivity, [ToggleSidebar, OpenSettings, NewTask]);
+actions!(
+    open_productivity,
+    [ToggleSidebar, OpenSettings, NewTask, UndoLast]
+);
 
 /// Ctrl and a number: on the welcome it opens the recent workspace at that row, and with one
 /// open, one of the lists of the tasks.
@@ -41,6 +44,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-n", NewTask, None),
+        // Wherever the focus is, even nowhere. In a field with text the action goes on to the
+        // field's own Ctrl+Z.
+        KeyBinding::new("ctrl-z", UndoLast, None),
     ]);
     cx.bind_keys(
         NUMBERED_SHORTCUTS

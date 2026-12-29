@@ -47,6 +47,8 @@ pub(crate) struct Motions {
     /// The group whose menu is open, or was until it began to leave.
     pub(crate) menu_of: Option<GroupId>,
     pub(crate) notices: Transition,
+    /// The notice at the bottom.
+    pub(crate) toast: Transition,
     folds: HashMap<FoldKey, Fold>,
     /// The rows of the list, the steps of the detail and the groups of the panel.
     pub(crate) tasks: Rows<Part, TaskId, Face>,

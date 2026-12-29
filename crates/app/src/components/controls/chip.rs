@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::base::Button as Pressable;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, FocusHandle, FontWeight, SharedString, Window, px};
+use gpui_kit::{App, ElementId, FocusHandle, FontWeight, SharedString, Window, div, px};
 
 use super::glyph::Glyph;
 use super::{Line, OnPress, focus_handle, focus_line, focus_visible, wire_press};
@@ -33,6 +33,9 @@ pub struct Chip {
     icon: Option<Icon>,
     focus: Option<FocusHandle>,
     expanded: Option<bool>,
+    /// The key that does the same, after the text.
+    hint: Option<SharedString>,
+    bold: bool,
     on_press: Option<OnPress>,
 }
 
@@ -46,8 +49,20 @@ impl Chip {
             icon: None,
             focus: None,
             expanded: None,
+            hint: None,
+            bold: false,
             on_press: None,
         }
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
+        self
     }
 
     pub fn look(mut self, look: ChipLook) -> Self {
@@ -129,7 +144,19 @@ impl RenderOnce for Chip {
                 this.child(icon.size(px(ICON_SMALL)))
             })
             .when_some(self.glyph, |this, glyph| this.child(glyph.draw(ink)))
-            .child(self.label)
+            .child(
+                div()
+                    .when(self.bold, |this| this.font_weight(FontWeight::BOLD))
+                    .child(self.label),
+            )
+            .when_some(self.hint, |this, hint| {
+                this.child(
+                    div()
+                        .text_size(px(TEXT_SECONDARY))
+                        .text_color(color(p.ink_soft))
+                        .child(hint),
+                )
+            })
             .when(self.expanded.is_some(), |this| {
                 this.child(Icon::new(IconName::ChevronDown).size(px(ICON_SMALL)))
             })

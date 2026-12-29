@@ -24,7 +24,7 @@ use crate::components::parts::{breakable_name, label_text};
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions;
-use crate::screens::notices::notice_box;
+use crate::screens::notices::painted;
 use crate::screens::tasks::list::paste_in_one_line;
 use crate::screens::tasks::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use crate::state::TaskList;
@@ -290,7 +290,7 @@ impl AppView {
             .iter()
             .find(|notice| matches!(notice.cause, Cause::TaskNotSaved(_)))
             .map(|notice| {
-                notice_box(notice, l, p)
+                painted(notice, l, p)
                     .id("quick-error")
                     .test_support()
                     .aria_label(SharedString::from(notice.text(l)))

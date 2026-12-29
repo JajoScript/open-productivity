@@ -14,6 +14,7 @@ pub(crate) mod opening;
 pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;
+pub(crate) mod undo;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use open_productivity_core::{
 };
 
 use self::cause::Cause;
-use self::notices::{Notice, Slot};
+use self::notices::Notice;
 use self::opening::{ConflictScreen, Opening};
 
 const APP_DIR: &str = "open-productivity";
@@ -125,6 +126,10 @@ pub struct Session {
     device: Result<Device, String>,
     pub screen: Screen,
     notices: Vec<Notice>,
+    /// What the person just did, floating at the bottom, and what can be undone.
+    toast: Option<undo::Toast>,
+    toast_count: u64,
+    undo_stack: Vec<undo::Entry>,
     pub section: Section,
     /// The list of tasks seen last in this session, where "Tasks" goes back to.
     pub last_list: TaskList,
@@ -226,9 +231,6 @@ impl Session {
     }
 
     pub fn go_to(&mut self, section: Section) {
-        if section != self.section {
-            self.clear(Slot::Completion);
-        }
         self.section = section;
         if let Section::Tasks(list) = section {
             self.last_list = list;

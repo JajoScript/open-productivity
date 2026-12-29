@@ -13,7 +13,6 @@ use super::task_detail::{NARROW, WIDE, date, open, stored, task, write};
 use super::tasks::{add_all, click, has_focus, key, mark, on_tasks, row, switch_windows, titles};
 use super::*;
 use crate::screens::tasks::list::{box_id, row_id};
-use crate::state::Section;
 
 /// The window of the smallest size the application is made for.
 const SMALL: (f32, f32) = (720., 480.);
@@ -93,9 +92,9 @@ fn notices(app: &mut Started) -> Vec<String> {
         let mut found = Vec::new();
         for index in 0..4usize {
             let id: ElementId = if index == 0 {
-                "notice".into()
+                "toast".into()
             } else {
-                ("notice", index).into()
+                ("toast", index).into()
             };
             if let Some(notice) = window.try_find(id) {
                 found.push(notice.label().unwrap().to_string());
@@ -594,7 +593,6 @@ fn the_rows_have_the_icon_and_say_the_rule_but_not_the_completed(cx: &mut TestAp
         click(&mut app, "detail-close");
         click(&mut app, row_id(next));
         click(&mut app, "detail-delete");
-        click(&mut app, "delete-confirm");
         assert_eq!(icons(&mut app), 0);
         assert!(rule_of(&mut app, "Uno").is_some());
     }
@@ -623,12 +621,12 @@ fn completing_one_that_repeats_says_when_it_comes_back_from_the_row_or_the_detai
         (
             "es",
             Language::Es,
-            "Completada. «Uno» vuelve el sáb 2026-12-19.",
+            "Completada: «Uno». Vuelve el sáb 2026-12-19.",
         ),
         (
             "en-US",
             Language::En,
-            "Completed. “Uno” comes back on Sat 2026-12-19.",
+            "Completed: “Uno”. Comes back on Sat 2026-12-19.",
         ),
     ] {
         let _ = language;
@@ -654,8 +652,8 @@ fn completing_one_that_repeats_says_when_it_comes_back_from_the_row_or_the_detai
             );
             assert_eq!(notices(&mut app), [said]);
             assert_eq!(
-                app.cx.update(|window, _| window.find("notice").role()),
-                Some(Role::Alert)
+                app.cx.update(|window, _| window.find("toast").role()),
+                Some(Role::Status)
             );
             // The next one is in the list, and the completed one in its part.
             assert_eq!(sorted(titles(&mut app, false)), ["Dos", "Uno"]);
@@ -668,11 +666,14 @@ fn completing_one_that_repeats_says_when_it_comes_back_from_the_row_or_the_detai
             app.pass(SECOND);
             assert_eq!(notices(&mut app), [said]);
 
-            // Taken back, the notice goes and so does the next one.
+            // Taken back, the next one goes and the notice says what happened.
             let completed = id_of(&mut app, false);
             click(&mut app, "tasks-completed-toggle");
             click(&mut app, box_id(completed));
-            assert!(notices(&mut app).is_empty());
+            assert_eq!(notices(&mut app).len(), 1);
+            assert!(
+                !notices(&mut app)[0].contains("vuelve") && !notices(&mut app)[0].contains("Comes")
+            );
             assert_eq!(sorted(titles(&mut app, false)), ["Dos", "Uno"]);
             assert!(titles(&mut app, true).is_empty());
             assert!(rule_of(&mut app, "Uno").is_some(), "it repeats again");
@@ -697,7 +698,7 @@ fn task_after(app: &mut Started) -> open_productivity_core::Task {
 }
 
 #[gpui_kit::test]
-fn the_notice_goes_with_any_other_change_and_with_leaving_the_list_or_the_section(
+fn the_notice_stays_through_other_changes_and_sections_and_the_next_replaces_it(
     cx: &mut TestAppContext,
 ) {
     let tmp = tempfile::tempdir().unwrap();
@@ -707,42 +708,24 @@ fn the_notice_goes_with_any_other_change_and_with_leaving_the_list_or_the_sectio
     choose(&mut app, "repeat-day");
     click(&mut app, "detail-close");
     let dos = id_of_title(&mut app, "Dos");
-    // Completes the one that is pending, which says when it comes back.
-    let repeat = |app: &mut Started| {
-        let uno = pending_uno(app);
-        click(app, box_id(uno));
-        assert_eq!(notices(app).len(), 1);
-    };
-    // Completing or reopening another one.
-    repeat(&mut app);
-    click(&mut app, box_id(dos));
-    assert!(notices(&mut app).is_empty());
-    repeat(&mut app);
-    click(&mut app, "tasks-completed-toggle");
-    click(&mut app, box_id(dos));
-    assert!(notices(&mut app).is_empty(), "also reopening");
-    // Changing any task.
-    repeat(&mut app);
+    let uno = pending_uno(&mut app);
+    click(&mut app, box_id(uno));
+    assert_eq!(notices(&mut app).len(), 1);
+    // Changing any task, or going to another list or section, does not take it away.
     open(&mut app, "Dos");
     click(&mut app, "detail-urgent");
-    assert!(notices(&mut app).is_empty());
     click(&mut app, "detail-close");
-    // Another list.
-    repeat(&mut app);
-    click(&mut app, "nav-scheduled");
-    assert!(notices(&mut app).is_empty());
-    click(&mut app, "nav-inbox");
-    assert!(notices(&mut app).is_empty());
-    // The same list again keeps it.
-    repeat(&mut app);
-    click(&mut app, "nav-inbox");
     assert_eq!(notices(&mut app).len(), 1);
-    // Another section.
+    click(&mut app, "nav-scheduled");
+    click(&mut app, "nav-inbox");
     app.open_settings();
-    assert!(notices(&mut app).is_empty());
-    app.view.read_with(app.cx, |v, _| {
-        assert_eq!(v.session.section, Section::Settings);
-    });
+    assert_eq!(notices(&mut app).len(), 1);
+    // Another thing done replaces it: there is never more than one.
+    app.press("ctrl-2");
+    app.frame();
+    click(&mut app, box_id(dos));
+    let said = notices(&mut app);
+    assert_eq!(said, ["Completada: «Dos»."]);
 }
 
 fn pending_uno(app: &mut Started) -> TaskId {
@@ -780,7 +763,7 @@ fn a_long_title_is_cut_in_the_notice(cx: &mut TestAppContext) {
     click(&mut app, uno);
     let said = notices(&mut app).remove(0);
     assert!(said.contains('…'), "{said}");
-    assert!(said.ends_with("vuelve el dom 2026-12-13."), "{said}");
+    assert!(said.ends_with("Vuelve el dom 2026-12-13."), "{said}");
     assert!(!said.contains("jueves"), "{said}");
     assert!(said.chars().count() < 90, "{said}");
 }
@@ -847,43 +830,19 @@ fn typing(app: &mut Started) -> bool {
 }
 
 #[gpui_kit::test]
-fn deleting_a_pending_one_that_repeats_says_it_stops_and_a_completed_one_does_not(
-    cx: &mut TestAppContext,
-) {
-    for (locale, stops) in [
-        ("es", "Dejará de repetirse."),
-        ("en-US", "It will stop repeating."),
-    ] {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut app = on_tasks(cx, &tmp, locale, WIDE);
-        add_all(&mut app, &["Uno", "Dos"]);
-        // One that does not repeat.
-        open(&mut app, "Dos");
-        click(&mut app, "detail-delete");
-        assert!(app.present("detail-confirm"));
-        assert!(!app.present("detail-stops"));
-        key(&mut app, "escape");
-        assert!(!app.present("detail-confirm"));
-
-        dated(&mut app, "Uno", "hoy");
-        choose(&mut app, "repeat-week");
-        click(&mut app, "detail-delete");
-        assert_eq!(app.label("detail-stops"), stops);
-        // The accessible name of the question says the same.
-        assert!(app.present("detail-confirm"));
-        click(&mut app, "delete-cancel");
-        assert!(!app.present("detail-stops"));
-
-        // Completed, its rule stays and deleting it leaves the next one as it is.
-        click(&mut app, "detail-completed");
-        click(&mut app, "detail-delete");
-        assert!(!app.present("detail-stops"));
-        click(&mut app, "delete-confirm");
-        assert_eq!(sorted(titles(&mut app, false)), ["Dos", "Uno"]);
-        assert!(titles(&mut app, true).is_empty());
-        let next = task_after(&mut app);
-        assert!(next.recurrence.is_some(), "the series goes on");
-    }
+fn deleting_a_completed_one_that_repeats_leaves_the_next_one_as_it_is(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = on_tasks(cx, &tmp, "es", WIDE);
+    add_all(&mut app, &["Uno", "Dos"]);
+    dated(&mut app, "Uno", "hoy");
+    choose(&mut app, "repeat-week");
+    // Completed, its rule stays and deleting it leaves the next one as it is.
+    click(&mut app, "detail-completed");
+    click(&mut app, "detail-delete");
+    assert_eq!(sorted(titles(&mut app, false)), ["Dos", "Uno"]);
+    assert!(titles(&mut app, true).is_empty());
+    let next = task_after(&mut app);
+    assert!(next.recurrence.is_some(), "the series goes on");
 }
 
 #[gpui_kit::test]
@@ -894,7 +853,6 @@ fn deleting_one_that_repeats_ends_the_series(cx: &mut TestAppContext) {
     dated(&mut app, "Uno", "hoy");
     choose(&mut app, "repeat-week");
     click(&mut app, "detail-delete");
-    click(&mut app, "delete-confirm");
     assert!(titles(&mut app, false).is_empty());
     assert!(titles(&mut app, true).is_empty());
 }

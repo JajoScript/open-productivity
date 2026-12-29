@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 
 use open_productivity_core::dates::{Date, Time};
-use open_productivity_core::{Due, Language, Recurrence, Task, TaskChange, TaskId};
+use open_productivity_core::{Due, Recurrence, Task, TaskChange, TaskId};
 
 use crate::app::view::AppView;
 use crate::components::controls::checkbox::CheckBox;
@@ -59,10 +59,7 @@ pub(crate) struct TaskDetail {
     /// On the panel itself, where the focus goes when it opens.
     focus: FocusHandle,
     pub(crate) scroll: ScrollHandle,
-    /// The question before deleting is shown.
-    confirming: bool,
     delete: FocusHandle,
-    cancel: FocusHandle,
     /// The widths the title and the note were last drawn at.
     title_width: Rc<Cell<Pixels>>,
     note_width: Rc<Cell<Pixels>>,
@@ -201,9 +198,7 @@ impl AppView {
             settings,
             focus: cx.focus_handle(),
             scroll,
-            confirming: false,
             delete: cx.focus_handle().tab_stop(true),
-            cancel: cx.focus_handle().tab_stop(true),
             title_width: Rc::default(),
             note_width: Rc::default(),
             steps: self.new_steps(id, window, cx),
@@ -416,33 +411,32 @@ impl AppView {
             cx.stop_propagation();
             return;
         }
-        let Some(detail) = &self.detail else { return };
+        if self.detail.is_none() {
+            return;
+        }
         cx.stop_propagation();
-        if detail.confirming {
-            self.cancel_delete(window, cx);
-        } else {
-            self.close_detail(window, cx);
-        }
+        self.close_detail(window, cx);
     }
 
-    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(detail) = &mut self.detail {
-            detail.confirming = true;
-            // On the answer that loses nothing.
-            detail.cancel.focus(window, cx);
-            cx.notify();
-        }
+    /// Whether the title or the note, if one has the focus, is empty.
+    pub(crate) fn detail_field_empty(&self, window: &Window, cx: &App) -> Option<bool> {
+        let detail = self.detail.as_ref()?;
+        [&detail.title, &detail.note]
+            .into_iter()
+            .find(|field| field.focus_handle(cx).is_focused(window))
+            .map(|field| field.read(cx).value().is_empty())
+            .or_else(|| detail.steps.add_field_empty(window, cx))
     }
 
-    fn cancel_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(detail) = &mut self.detail {
-            detail.confirming = false;
-            detail.delete.focus(window, cx);
-            cx.notify();
-        }
+    /// The calendar of the date of the open task is showing.
+    pub(crate) fn detail_calendar_open(&self, cx: &App) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|detail| detail.date.read(cx).is_open())
     }
 
-    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Deletes the task without asking: the notice has "Undo".
+    fn delete_open_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.detail_id() else { return };
         // The rows on screen, to find the one that takes its place.
         let rows: Vec<TaskId> = self.shown_rows().into_iter().map(|(_, id)| id).collect();
@@ -458,8 +452,6 @@ impl AppView {
         if deleted {
             self.detail = None;
             self.focus_row(next, window, cx);
-        } else {
-            self.cancel_delete(window, cx);
         }
     }
 
@@ -636,12 +628,7 @@ impl AppView {
                     .into_any_element(),
             ));
 
-        let footer = if detail.confirming {
-            // A completed one keeps its rule; deleting it leaves the next one as it is.
-            let stops = task.recurrence.is_some() && task.completed_at.is_none();
-            self.delete_question(detail, task.subtasks.len(), stops, l, p, cx)
-                .into_any_element()
-        } else {
+        let footer = {
             let app = app.clone();
             div()
                 .flex_none()
@@ -656,7 +643,8 @@ impl AppView {
                         .glyph(Glyph::Trash)
                         .focus(detail.delete.clone())
                         .on_press(move |window, cx| {
-                            app.update(cx, |this, cx| this.ask_delete(window, cx)).ok();
+                            app.update(cx, |this, cx| this.delete_open_task(window, cx))
+                                .ok();
                         }),
                 )
                 .into_any_element()
@@ -771,81 +759,6 @@ impl AppView {
                 |this, popup| this.content(popup),
             )
             .into_any_element()
-    }
-
-    fn delete_question(
-        &self,
-        detail: &TaskDetail,
-        steps: usize,
-        stops: bool,
-        l: Language,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let app = cx.weak_entity();
-        let cancel = app.clone();
-        div()
-            .id("detail-confirm")
-            .test_support()
-            .role(Role::AlertDialog)
-            .aria_label(if stops {
-                format!(
-                    "{} {}",
-                    text::delete_question(l, steps),
-                    text::repeat_stops(l)
-                )
-            } else {
-                text::delete_question(l, steps)
-            })
-            .flex_none()
-            .h_flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(ITEM_GAP))
-            .px(px(PANEL_PAD))
-            .py(px(ITEM_GAP))
-            .bg(color(p.paper))
-            .border_t_1()
-            .border_color(color(p.ink))
-            .child(
-                div()
-                    .v_flex()
-                    .text_size(px(TEXT))
-                    .child(div().font_bold().child(text::delete_question(l, steps)))
-                    .when(stops, |this| {
-                        this.child(
-                            div()
-                                .id("detail-stops")
-                                .test_support()
-                                .role(Role::Label)
-                                .aria_label(text::repeat_stops(l))
-                                .child(text::repeat_stops(l)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .gap(px(CONTROL_GAP))
-                    .child(
-                        Chip::new("delete-cancel", text::cancel(l))
-                            .focus(detail.cancel.clone())
-                            .on_press(move |window, cx| {
-                                cancel
-                                    .update(cx, |this, cx| this.cancel_delete(window, cx))
-                                    .ok();
-                            }),
-                    )
-                    .child(
-                        Chip::new("delete-confirm", text::delete(l))
-                            .look(ChipLook::Filled)
-                            .on_press(move |window, cx| {
-                                app.update(cx, |this, cx| this.confirm_delete(window, cx))
-                                    .ok();
-                            }),
-                    ),
-            )
     }
 }
 

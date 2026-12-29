@@ -218,6 +218,10 @@ impl AppView {
         true
     }
 
+    pub(crate) fn is_deleting(&self) -> bool {
+        self.panel.deleting.is_some()
+    }
+
     pub(crate) fn group_focus(&mut self, id: GroupId, cx: &mut Context<Self>) -> GroupFocus {
         self.panel
             .groups
