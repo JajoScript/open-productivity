@@ -119,3 +119,6 @@ pub const PARAGRAPH_WIDTH: f32 = 600.;
 /// The card that says what a list has to say, and the one of the wait.
 pub const CARD_WIDTH: f32 = 360.;
 pub const DIALOG_WIDTH: f32 = 440.;
+/// The box to write a task in one line, and how far from the top of the window it sits.
+pub const QUICK_WIDTH: f32 = 560.;
+pub const QUICK_TOP: f32 = 76.;

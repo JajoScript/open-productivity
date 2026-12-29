@@ -205,6 +205,8 @@ pub(super) struct Motions {
     pub(super) detail: Transition,
     pub(super) panel: Transition,
     pub(super) picker: Transition,
+    /// The box to write a task in one line.
+    pub(super) quick: Transition,
     pub(super) menu: Transition,
     /// The group whose menu is open, or was until it began to leave.
     pub(super) menu_of: Option<GroupId>,

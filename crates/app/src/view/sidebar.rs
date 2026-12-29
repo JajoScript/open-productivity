@@ -26,6 +26,8 @@ pub struct SidebarProps {
     /// The toggle moves in the tree when the sidebar resizes; this handle is what keeps the
     /// keyboard focus on it.
     pub toggle: FocusHandle,
+    /// The button of the new task: where the focus goes back to when nothing else can take it.
+    pub new_task: FocusHandle,
 }
 
 pub fn build(
@@ -156,6 +158,24 @@ pub fn build(
                 }),
         )
         .child(div().flex_1())
+        .child({
+            let app = app.clone();
+            div().border_t_1().border_color(rule).child(
+                NavItem::new(
+                    "nav-new-task",
+                    text::new_task(l),
+                    IconName::Plus,
+                    false,
+                    collapsed,
+                )
+                .action()
+                .focus(props.new_task.clone())
+                .hint(text::NEW_TASK_SHORTCUT)
+                .on_press(move |window, cx| {
+                    app.update(cx, |this, cx| this.open_quick(window, cx)).ok();
+                }),
+            )
+        })
         .child(
             div().border_t_1().border_color(rule).child(
                 NavItem::new(

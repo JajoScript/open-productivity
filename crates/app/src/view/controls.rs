@@ -31,7 +31,7 @@ use crate::theme::{self, Palette, color};
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The focus handle of a control. It lives as long as the control keeps its id.
-fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub(super) fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
         .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
         .read(cx)
@@ -41,7 +41,7 @@ fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandl
 /// Runs `on_press` for the pointer, the keyboard and a screen reader. The last one needs its
 /// own handler: without it the library clicks where the control is drawn, and nothing happens
 /// when that place is scrolled out of view.
-fn wire_press(control: Pressable, on_press: OnPress) -> Pressable {
+pub(super) fn wire_press(control: Pressable, on_press: OnPress) -> Pressable {
     let for_reader = on_press.clone();
     control
         .on_click(move |_, window, cx| on_press(window, cx))
@@ -104,6 +104,8 @@ pub struct Action {
     /// What a screen reader says when it is not what is drawn.
     name: Option<SharedString>,
     icon: Option<IconName>,
+    /// What key does the same, at the right.
+    hint: Option<SharedString>,
     width: Option<Pixels>,
     disabled: bool,
     /// Takes the focus when it is drawn, once: where it goes after something that had it
@@ -120,6 +122,7 @@ impl Action {
             label: label.into(),
             name: None,
             icon: None,
+            hint: None,
             width: None,
             disabled: false,
             autofocus: false,
@@ -141,6 +144,11 @@ impl Action {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -249,6 +257,15 @@ impl RenderOnce for Action {
                     .active(|style| style.bg(pressed))
             })
             .child(div().min_w_0().child(self.label))
+            .when_some(self.hint, |this, hint| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(TEXT_SECONDARY))
+                        .font_weight(FontWeight::NORMAL)
+                        .child(hint),
+                )
+            })
             .when_some(self.icon, |this, icon| {
                 this.child(Icon::new(icon).size(px(ICON)).flex_none())
             })
@@ -1341,6 +1358,10 @@ pub struct NavItem {
     on_press: Option<OnPress>,
     /// A drop now would go into it.
     target: bool,
+    /// The key that does the same, at the right.
+    hint: Option<SharedString>,
+    /// An action, not a place of the tree.
+    action: bool,
 }
 
 impl NavItem {
@@ -1362,7 +1383,20 @@ impl NavItem {
             focus: None,
             on_press: None,
             target: false,
+            hint: None,
+            action: false,
         }
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// It does something instead of going somewhere: it is a button, not a place of the tree.
+    pub fn action(mut self) -> Self {
+        self.action = true;
+        self
     }
 
     pub fn target(mut self, target: bool) -> Self {
@@ -1420,11 +1454,14 @@ impl RenderOnce for NavItem {
             p.rule_faint
         };
         let count = self.count.filter(|_| !collapsed);
+        let action = self.action;
+        let hint = self.hint.filter(|_| !collapsed);
 
         Pressable::new(self.id)
             .accessibility_label(name)
-            .role(Role::TreeItem)
-            .aria_selected(self.active)
+            .when(!action, |this| {
+                this.role(Role::TreeItem).aria_selected(self.active)
+            })
             .track_focus(&handle)
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
@@ -1467,6 +1504,18 @@ impl RenderOnce for NavItem {
                         .text_size(px(TEXT_SECONDARY))
                         .text_color(color(quiet))
                         .child(Ticker::new(counted, count, count.to_string())),
+                )
+            })
+            .when_some(hint, |this, hint| {
+                this.child(
+                    div()
+                        .flex_1()
+                        .h_flex()
+                        .justify_end()
+                        .text_size(px(TEXT_SECONDARY))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(color(quiet))
+                        .child(hint),
                 )
             })
             // Collapsed, the name appears next to the icon under the cursor.

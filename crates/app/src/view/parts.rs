@@ -218,7 +218,7 @@ pub fn notice(notice: &Notice, language: Language, p: Palette, index: usize) -> 
 }
 
 /// The notice as it is painted, which is all there is of one that is leaving.
-fn notice_box(notice: &Notice, language: Language, p: Palette) -> Div {
+pub(super) fn notice_box(notice: &Notice, language: Language, p: Palette) -> Div {
     let message: SharedString = notice.text(language).into();
     let (icon, tone) = match notice.kind {
         NoticeKind::Error => (IconName::CircleX, color(p.error)),

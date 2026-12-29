@@ -14,6 +14,7 @@ use open_productivity_core::{
 
 use open_productivity_core::Due;
 use open_productivity_core::dates::Date;
+use open_productivity_core::quick_add::QuickTask;
 
 use crate::clock::{Moment, Stamp};
 use crate::text;
@@ -135,6 +136,17 @@ pub enum Cause {
         count: usize,
     },
     PublishFailed,
+    /// A task was created from a line: where it is and, if it has them, when and how often.
+    Created {
+        title: String,
+        /// `None`: the inbox.
+        place: Option<String>,
+        due: Option<Due>,
+        /// The day it was created, which says "today" and "tomorrow".
+        today: Date,
+        recurrence: Option<Recurrence>,
+        first: Weekday,
+    },
     /// A task that repeats was completed: `title` comes back on `next`.
     Repeats {
         title: String,
@@ -159,8 +171,8 @@ enum Slot {
     Arrival,
     /// The last publication failed.
     Publish,
-    /// What completing a task that repeats said; any change to a task or going elsewhere
-    /// makes it obsolete.
+    /// What completing a task that repeats said, or creating one; any change to a task or
+    /// going elsewhere makes it obsolete.
     Completion,
 }
 
@@ -171,7 +183,7 @@ impl Cause {
                 Slot::Arrival
             }
             Cause::PublishFailed => Slot::Publish,
-            Cause::Repeats { .. } => Slot::Completion,
+            Cause::Repeats { .. } | Cause::Created { .. } => Slot::Completion,
             _ => Slot::General,
         }
     }
@@ -615,6 +627,54 @@ impl Session {
         };
         self.task_saved();
         Some(added)
+    }
+
+    /// Creates the task of a line with all its data in one change. `None` if there is no title
+    /// (nothing is told) or it could not be saved (a warning says so). The notice of what was
+    /// created is shown only with `announce`; the cause is given either way.
+    pub fn create_task(
+        &mut self,
+        quick: &QuickTask,
+        today: Date,
+        announce: bool,
+    ) -> Option<(TaskId, Cause)> {
+        let first = self.first_weekday();
+        let db = self.database.as_mut()?;
+        let due = quick.due(today);
+        let recurrence = quick.recurrence.as_ref().map(|found| found.value.clone());
+        let group = quick.group.as_ref().map(|found| found.value);
+        let created = match db.create_task(&quick.title, group, due, recurrence.clone(), today) {
+            Ok(task) => task,
+            Err(TaskError::EmptyTitle) => return None,
+            Err(e) => {
+                self.task_failed(&e);
+                return None;
+            }
+        };
+        self.task_saved();
+        let cause = Cause::Created {
+            title: created.title.clone(),
+            place: group.map(|id| self.group_path(id)),
+            due,
+            today,
+            recurrence,
+            first,
+        };
+        if announce {
+            self.show(Notice::info(cause.clone()));
+        }
+        Some((created.id, cause))
+    }
+
+    /// "Hogar › Cocina" for a subgroup, the name for a group.
+    fn group_path(&self, id: GroupId) -> String {
+        let Some(group) = self.group(id) else {
+            return String::new();
+        };
+        match group.parent.and_then(|parent| self.group(parent)) {
+            Some(parent) => text::group_path(&parent.name, &group.name),
+            None => group.name.clone(),
+        }
     }
 
     /// Moves these tasks to `date`, keeping their times. Where they already are is not a

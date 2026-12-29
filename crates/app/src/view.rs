@@ -12,6 +12,7 @@ mod layout;
 mod move_picker;
 mod panel;
 mod parts;
+mod quick_add;
 mod repeat;
 mod reschedule;
 mod rows;
@@ -67,7 +68,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 /// How often that wait looks at whether the publication has ended.
 const CLOSE_POLL: Duration = Duration::from_millis(50);
 
-actions!(open_productivity, [ToggleSidebar, OpenSettings]);
+actions!(open_productivity, [ToggleSidebar, OpenSettings, NewTask]);
 
 /// Ctrl and a number: on the welcome it opens the recent workspace at that row, and with one
 /// open, one of the lists of the tasks.
@@ -83,6 +84,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
+        KeyBinding::new("ctrl-n", NewTask, None),
     ]);
     cx.bind_keys(
         NUMBERED_SHORTCUTS
@@ -117,8 +119,11 @@ pub struct AppView {
     clear_path: bool,
     /// The field where a task is written.
     task_input: Entity<InputState>,
+    /// The box to write a task in one line, and the line while it is closed.
+    quick: quick_add::QuickState,
     /// Another workspace is open: what was typed for the one before is dropped.
     clear_task: bool,
+    clear_quick: bool,
     task_scroll: ScrollHandle,
     /// The focus handle of each task's row, kept while the task is there.
     task_focus: HashMap<TaskId, controls::RowFocus>,
@@ -219,6 +224,7 @@ impl AppView {
                 this.add_task(window, cx);
             }
         });
+        let quick = quick_add::QuickState::new(window, cx, text::quick_placeholder(language));
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.system_appearance_changed(window.appearance(), cx);
         });
@@ -229,21 +235,45 @@ impl AppView {
         App::on_action(cx, {
             let view = view.clone();
             move |_: &ToggleSidebar, cx| {
-                view.update(cx, |this, cx| this.toggle_sidebar(cx)).ok();
+                view.update(cx, |this, cx| {
+                    if !this.quick.open {
+                        this.toggle_sidebar(cx)
+                    }
+                })
+                .ok();
+            }
+        });
+        App::on_action(cx, {
+            let view = view.clone();
+            move |_: &NewTask, cx| {
+                // It opens on the next frame, which has the window.
+                view.update(cx, |this, cx| {
+                    this.quick.want_open = true;
+                    cx.notify();
+                })
+                .ok();
             }
         });
         App::on_action(cx, {
             let view = view.clone();
             move |action: &Numbered, cx| {
-                view.update(cx, |this, cx| this.numbered_shortcut(action.0, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    if !this.quick.open {
+                        this.numbered_shortcut(action.0, cx)
+                    }
+                })
+                .ok();
             }
         });
         App::on_action(cx, {
             let view = view.clone();
             move |_: &OpenSettings, cx| {
-                view.update(cx, |this, cx| this.go_to(Section::Settings, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    if !this.quick.open {
+                        this.go_to(Section::Settings, cx)
+                    }
+                })
+                .ok();
             }
         });
 
@@ -283,7 +313,7 @@ impl AppView {
         });
         let sidebar = cx.new(|_| {
             Panel::new(
-                sidebar_props(&session, "", &toggle_focus),
+                sidebar_props(&session, "", &toggle_focus, &quick.new_task),
                 view.clone(),
                 sidebar::build,
             )
@@ -353,7 +383,9 @@ impl AppView {
             picking: false,
             clear_path: false,
             task_input,
+            quick,
             clear_task: false,
+            clear_quick: false,
             task_scroll: ScrollHandle::default(),
             task_focus: HashMap::new(),
             task_reveal: None,
@@ -653,6 +685,7 @@ impl AppView {
                 self.clear_path = true;
             }
             self.clear_task = true;
+            self.clear_quick = true;
             self.detail = None;
             self.reset_list(cx);
             // Data that is in no copy yet goes out at once.
@@ -812,13 +845,19 @@ fn tones(cx: &App) -> Tones {
     }
 }
 
-fn sidebar_props(session: &Session, name: &str, toggle: &FocusHandle) -> sidebar::SidebarProps {
+fn sidebar_props(
+    session: &Session,
+    name: &str,
+    toggle: &FocusHandle,
+    new_task: &FocusHandle,
+) -> sidebar::SidebarProps {
     sidebar::SidebarProps {
         language: session.language(),
         name: name.to_string(),
         collapsed: session.sidebar_collapsed(),
         section: session.section,
         toggle: toggle.clone(),
+        new_task: new_task.clone(),
     }
 }
 
@@ -948,6 +987,11 @@ impl Render for AppView {
             self.task_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+        if self.clear_quick {
+            self.clear_quick = false;
+            self.quick_clear(window, cx);
+        }
+        self.sync_quick(window, cx);
         if !matches!(self.session.section, Section::Tasks(_)) {
             self.reset_panel();
         }
@@ -1015,7 +1059,12 @@ impl Render for AppView {
                     let (w, h) = layout::content(window_w, window_h, collapsed);
                     let moment = self.moment;
 
-                    let props = sidebar_props(&self.session, &name, &self.toggle_focus);
+                    let props = sidebar_props(
+                        &self.session,
+                        &name,
+                        &self.toggle_focus,
+                        &self.quick.new_task,
+                    );
                     self.sidebar
                         .update(cx, |sidebar, cx| sidebar.set(props, cx));
 
@@ -1106,6 +1155,7 @@ impl Render for AppView {
             }
         };
 
+        let quick = self.quick_box((window_w, window_h), window, cx);
         // The library clips with a rectangle, so what touches a window corner rounds it itself.
         let radii = window_corner_radii(window, cx);
         div()
@@ -1127,7 +1177,15 @@ impl Render for AppView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(parts::title_bar(cx, cx.weak_entity()))
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .v_flex()
+                    .child(body)
+                    .children(quick),
+            )
             // Said, not shown.
             .child(
                 LiveRegion::new("announcement", self.announcement.clone())
@@ -1878,6 +1936,9 @@ mod nav_tests {
             window.press("enter", cx);
             assert!(settings_open(window));
             assert_eq!(window.find_by_label("Configuración").selected(), Some(true));
+            // The button of the new task is between the sections and the settings.
+            window.press("shift-tab", cx);
+            assert_eq!(window.find("nav-new-task").focused(), Some(true));
             window.press("shift-tab", cx);
             window.press("enter", cx);
             assert!(window.try_find("tasks").is_some());

@@ -444,7 +444,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn close_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.panel.menu.take().is_some() {
             cx.notify();
         }
