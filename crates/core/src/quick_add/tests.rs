@@ -680,3 +680,21 @@ fn an_empty_line_and_one_with_only_data() {
     assert_eq!(q.title, "");
     assert!(q.date.is_some() && q.time.is_some() && q.group.is_some());
 }
+
+#[test]
+fn the_morning_is_not_tomorrow_nor_is_the_day_after_it() {
+    for line in [
+        "Correr por la mañana",
+        "Reunión a las 9 de la mañana",
+        "Llamar esta mañana",
+    ] {
+        nothing(line, Es, &[]);
+    }
+    nothing("Call the day after tomorrow", En, &[]);
+    // The day still is, after a phrase like that.
+    let q = read("Correr por la mañana mañana", Es, &[]);
+    assert_eq!(q.title, "Correr por la mañana");
+    assert_eq!(q.date.unwrap().value, date(2026, 12, 31));
+    let q = read("Comprar pan pasado mañana", Es, &[]);
+    assert_eq!(q.date.unwrap().value, date(2027, 1, 1));
+}

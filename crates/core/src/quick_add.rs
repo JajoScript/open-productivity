@@ -316,6 +316,9 @@ impl Reader<'_> {
             if is_weekday_abbreviation(&text, self.language) {
                 continue;
             }
+            if len == 1 && first > 0 && self.is_part_of_a_phrase(first) {
+                continue;
+            }
             found.push(Candidate {
                 first,
                 kind: Kind::Date(date),
@@ -333,6 +336,16 @@ impl Reader<'_> {
                     kind: Kind::Date(date),
                 });
             }
+        }
+    }
+
+    /// "la mañana" is the morning, and "the day after tomorrow" is not tomorrow.
+    fn is_part_of_a_phrase(&self, at: usize) -> bool {
+        match self.language {
+            Language::Es => {
+                self.is(at, &["manana"]) && self.is(at - 1, &["la", "una", "esta", "toda"])
+            }
+            Language::En => self.is(at, &["tomorrow"]) && self.is(at - 1, &["after"]),
         }
     }
 
