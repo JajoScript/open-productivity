@@ -7,6 +7,7 @@
 
 use open_productivity_core::Language;
 
+mod board;
 mod cause;
 mod conflict;
 mod dates;
@@ -21,6 +22,7 @@ mod tasks;
 mod tests;
 mod welcome;
 
+pub use self::board::*;
 pub use self::cause::*;
 pub use self::conflict::*;
 pub use self::dates::*;

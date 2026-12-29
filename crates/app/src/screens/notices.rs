@@ -55,6 +55,7 @@ fn mark(notice: &Notice) -> Mark {
         | Cause::Exported { .. } => Mark::Icon(IconName::Check),
         Cause::Deleted { .. } | Cause::StepDeleted { .. } => Mark::Glyph(Glyph::Trash),
         Cause::Rescheduled { .. } => Mark::Icon(IconName::Calendar),
+        Cause::Marked { .. } => Mark::Icon(IconName::Check),
         Cause::Undone(Undoable::Completed(_) | Undoable::Deleted(_)) | Cause::Reopened { .. } => {
             Mark::Glyph(Glyph::Undo)
         }

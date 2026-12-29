@@ -256,6 +256,26 @@ pub(crate) fn run(
             }
             Ok((!done.is_empty()).then_some(done))
         }
+        Action::Marked(marked) => {
+            let Some(current) = task::find(tx, &marked.id)? else {
+                return Ok(None);
+            };
+            // Each mark goes back only if the action changed it and it is still as left.
+            let back = |now: bool, before: bool, after: bool| {
+                if before != after && now == after {
+                    before
+                } else {
+                    now
+                }
+            };
+            let urgent = back(current.urgent, marked.before.0, marked.after.0);
+            let important = back(current.important, marked.before.1, marked.after.1);
+            if (urgent, important) == (current.urgent, current.important) {
+                return Ok(None);
+            }
+            task::write_marks(tx, &marked.id, urgent, important)?;
+            Ok(Some(vec![marked.id]))
+        }
         Action::StepDeleted(gone) => Ok(restore_step(tx, gone)?.then(|| vec![gone.parent])),
     }
 }

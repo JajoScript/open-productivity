@@ -152,6 +152,21 @@ pub(crate) fn write_detail(tx: &Transaction, task: &Task) -> rusqlite::Result<()
     Ok(())
 }
 
+/// Saves only the two marks, so a date or a rule that cannot be read stays untouched.
+pub(crate) fn write_marks(
+    tx: &Transaction,
+    id: &TaskId,
+    urgent: bool,
+    important: bool,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET urgent = ?2, important = ?3, updated_at = ?4
+         WHERE id = ?1 AND parent_id IS NULL",
+        params![id.to_string(), urgent, important, now_millis()],
+    )?;
+    Ok(())
+}
+
 /// Marks the task and its steps as deleted, at the same moment; `false` if there was no
 /// task to mark. Steps deleted before keep their own moment.
 pub(crate) fn mark_deleted(tx: &Transaction, id: &TaskId) -> rusqlite::Result<bool> {

@@ -100,6 +100,35 @@ impl Session {
         Some((created.id, cause))
     }
 
+    /// Sets urgent and important together, as moving to a quadrant does. `true` if it
+    /// changed; where the task already is, nothing is saved or said. The notice can undo it.
+    pub fn mark_task(&mut self, id: &TaskId, urgent: bool, important: bool) -> bool {
+        let Some(db) = self.database.as_mut() else {
+            return false;
+        };
+        match db.set_task_marks(id, urgent, important) {
+            Ok((task, Some(undo))) => {
+                self.task_saved();
+                let title = task.title;
+                self.remember(
+                    undo,
+                    Undoable::Marked(title.clone()),
+                    Cause::Marked {
+                        title,
+                        urgent,
+                        important,
+                    },
+                );
+                true
+            }
+            Ok((_, None)) => false,
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
+        }
+    }
+
     /// Moves these tasks to `date`, keeping their times. Where they already are is not a
     /// change.
     pub fn reschedule(&mut self, ids: &[TaskId], date: Date) {

@@ -118,6 +118,12 @@ pub enum Cause {
         count: usize,
         date: Date,
     },
+    /// A task was moved to another quadrant: these are its marks now.
+    Marked {
+        title: String,
+        urgent: bool,
+        important: bool,
+    },
     /// What undoing brought back.
     Undone(Undoable),
     /// The thing to undo was changed afterwards.
@@ -156,6 +162,7 @@ impl Cause {
                 | Cause::Deleted { .. }
                 | Cause::StepDeleted { .. }
                 | Cause::Rescheduled { .. }
+                | Cause::Marked { .. }
                 | Cause::Undone(_)
                 | Cause::TooLate
         )

@@ -7,6 +7,7 @@ pub mod dates;
 pub(crate) mod export;
 pub(crate) mod group;
 mod language;
+pub mod quadrant;
 pub mod quick_add;
 pub mod recurrence;
 pub(crate) mod subtask;

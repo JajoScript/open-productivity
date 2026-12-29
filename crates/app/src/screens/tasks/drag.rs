@@ -19,7 +19,7 @@ use gpui_kit::{
     relative, size,
 };
 
-use open_productivity_core::{GroupId, TaskId};
+use open_productivity_core::{GroupId, TaskId, TaskView};
 
 use crate::app::view::AppView;
 use crate::app::view::draw::inner_bounds;
@@ -31,7 +31,7 @@ use crate::screens::tasks::drop_target::{
     task_place,
 };
 use crate::screens::tasks::list::Part;
-use crate::state::TaskList;
+use crate::state::{Section as Screen, TaskList};
 
 /// Longest time one scroll step accounts for, so a stalled frame does not cause a jump.
 const MAX_STEP: Duration = Duration::from_millis(50);
@@ -67,6 +67,9 @@ pub(crate) enum Mark {
     DetailView,
     Steps,
     Step(TaskId),
+    /// A zone of the board, whole, and what is seen of its list of tasks.
+    Zone(usize),
+    ZoneRows(usize),
 }
 
 type Measure = (Mark, Bounds<Pixels>);
@@ -92,7 +95,7 @@ impl Marks {
             .map(|(_, bounds)| *bounds)
     }
 
-    fn all(&self) -> Vec<Measure> {
+    pub(crate) fn all(&self) -> Vec<Measure> {
         self.0.borrow().clone()
     }
 
@@ -194,6 +197,8 @@ pub(crate) enum Target {
     Tree(GroupPlace),
     /// The final place of a step among its siblings.
     Step(usize),
+    /// A zone of the board.
+    Zone(usize),
 }
 
 pub(crate) struct DragState {
@@ -293,6 +298,16 @@ impl AppView {
         if let Some(view) = self.marks.get(Mark::PanelView) {
             scrolled |= scroll_near_edge(&self.panel.scroll, view, pointer, elapsed);
         }
+        if matches!(item, Dragged::Task(_)) && self.board_shown() {
+            for zone in 0..4 {
+                if let (Some(view), Some(scroll)) = (
+                    self.marks.get(Mark::ZoneRows(zone)),
+                    self.board.scroll_of(zone),
+                ) {
+                    scrolled |= scroll_near_edge(scroll, view, pointer, elapsed);
+                }
+            }
+        }
         if matches!(item, Dragged::Task(_))
             && self.ordered_list()
             && let Some(view) = self.marks.get(Mark::ListView)
@@ -347,7 +362,13 @@ impl AppView {
 
     /// Whether the tasks of the list on screen are ordered by hand.
     fn ordered_list(&self) -> bool {
-        matches!(self.list(), TaskList::Inbox | TaskList::Group(_))
+        matches!(self.list(), TaskList::Inbox | TaskList::Group(_)) && !self.board_shown()
+    }
+
+    /// Whether the list on screen is drawn on a board.
+    pub(crate) fn board_shown(&self) -> bool {
+        matches!(self.session.section, Screen::Tasks(list)
+            if self.session.task_view(list) != TaskView::List)
     }
 
     fn group_under(&self, pointer: Point<Pixels>) -> Option<GroupId> {
@@ -442,6 +463,11 @@ impl AppView {
                         .map(|_| None)?,
                 };
                 (task.group != group).then_some((Target::Into(group), None))
+            }
+            (Dragged::Task(id), None) if self.board_shown() => {
+                // Where it already is, nothing would change.
+                let zone = self.zone_under(pointer)?;
+                (self.board.zone_of(id) != Some(zone)).then_some((Target::Zone(zone), None))
             }
             (Dragged::Task(id), None) => {
                 let view = self
@@ -585,6 +611,7 @@ impl AppView {
                 self.drop_task(id, place.group, Some(place.index), window, cx)
             }
             (Dragged::Task(id), Target::Into(group)) => self.drop_task(id, group, None, window, cx),
+            (Dragged::Task(id), Target::Zone(zone)) => self.move_to_zone(id, zone, window, cx),
             (Dragged::Group(id), Target::Tree(place)) => self.drop_group(id, place, window, cx),
             (Dragged::Step(id), Target::Step(index)) => {
                 self.move_step(id, index, cx);

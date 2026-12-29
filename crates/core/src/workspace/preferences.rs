@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,19 @@ impl MotionPreference {
     pub const ALL: [MotionPreference; 2] = [MotionPreference::System, MotionPreference::Still];
 }
 
+/// How a list of tasks is shown. The next views (week, board) are one more variant each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskView {
+    #[default]
+    List,
+    Eisenhower,
+}
+
+impl TaskView {
+    pub const ALL: [TaskView; 2] = [TaskView::List, TaskView::Eisenhower];
+}
+
 /// How many workspaces the list of recent ones keeps.
 pub const MAX_RECENT_WORKSPACES: usize = 5;
 
@@ -66,6 +80,9 @@ pub struct Preferences {
     /// The ids of the groups whose subgroups are shown. They are unique, so those of every
     /// workspace share the list.
     pub expanded_groups: Vec<String>,
+    /// The view each list remembers, by its key: `today`, `inbox`, `scheduled`, `all` or the id
+    /// of a group. A list that is not here is shown as a list.
+    task_views: BTreeMap<String, TaskView>,
     // Keys written by a newer version are kept so saving does not erase them.
     unknown: Map<String, Value>,
 }
@@ -106,7 +123,45 @@ fn read_expanded(value: Option<Value>) -> Vec<String> {
     list
 }
 
+/// The views that can be read, by list. One that is not recognized (a newer version's) is
+/// dropped, and its list is a list again, without touching the others.
+fn read_views(value: Option<Value>) -> BTreeMap<String, TaskView> {
+    let Some(Value::Object(items)) = value else {
+        return BTreeMap::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?)))
+        .filter(|(_, view)| *view != TaskView::List)
+        .collect()
+}
+
 impl Preferences {
+    /// The view of the list `key`, as a list if none was chosen.
+    pub fn task_view(&self, key: &str) -> TaskView {
+        self.task_views.get(key).copied().unwrap_or_default()
+    }
+
+    /// `true` if it changed. Choosing the list view forgets the entry.
+    pub fn set_task_view(&mut self, key: &str, view: TaskView) -> bool {
+        if view == self.task_view(key) {
+            return false;
+        }
+        if view == TaskView::List {
+            self.task_views.remove(key);
+        } else {
+            self.task_views.insert(key.to_owned(), view);
+        }
+        true
+    }
+
+    /// Forgets the views of the groups that `keep` does not know any more.
+    pub fn retain_task_views(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        let before = self.task_views.len();
+        self.task_views.retain(|key, _| keep(key));
+        self.task_views.len() != before
+    }
+
     pub fn recent_workspaces(&self) -> &[RecentWorkspace] {
         &self.recent_workspaces
     }
@@ -155,6 +210,7 @@ impl Preferences {
             sidebar_collapsed: take(&mut map, "sidebar_collapsed").unwrap_or_default(),
             motion: take(&mut map, "motion").unwrap_or_default(),
             expanded_groups: read_expanded(map.remove("expanded_groups")),
+            task_views: read_views(map.remove("task_views")),
             unknown: map,
         }
     }
@@ -181,6 +237,7 @@ impl Preferences {
             "expanded_groups",
             serde_json::to_value(&self.expanded_groups)?,
         );
+        put("task_views", serde_json::to_value(&self.task_views)?);
         let json = serde_json::to_vec_pretty(&map)?;
         write_atomic(&config_dir.join(FILE_NAME), &json)
     }
@@ -263,6 +320,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn views_round_trip_and_the_list_view_is_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::default();
+        assert!(prefs.set_task_view("all", TaskView::Eisenhower));
+        assert!(!prefs.set_task_view("all", TaskView::Eisenhower));
+        assert!(prefs.set_task_view("today", TaskView::Eisenhower));
+        assert!(prefs.set_task_view("today", TaskView::List));
+        prefs.save(dir.path()).unwrap();
+        let loaded = Preferences::load(dir.path());
+        assert_eq!(loaded, prefs);
+        assert_eq!(loaded.task_view("all"), TaskView::Eisenhower);
+        assert_eq!(loaded.task_view("today"), TaskView::List);
+        assert_eq!(loaded.task_view("never"), TaskView::List);
+    }
+
+    #[test]
+    fn an_unknown_view_is_a_list_and_the_rest_of_the_file_stays() {
+        let prefs = load_str(
+            r#"{"last_workspace": "/a", "theme": "dark", "task_views": {"all": "kanban", "inbox": "eisenhower", "today": 3}}"#,
+        );
+        assert_eq!(prefs.task_view("all"), TaskView::List);
+        assert_eq!(prefs.task_view("today"), TaskView::List);
+        assert_eq!(prefs.task_view("inbox"), TaskView::Eisenhower);
+        assert_eq!(prefs.last_workspace, Some(PathBuf::from("/a")));
+        assert_eq!(prefs.theme, ThemePreference::Dark);
+        assert_eq!(
+            load_str(r#"{"task_views": "oops", "theme": "dark"}"#).theme,
+            ThemePreference::Dark
+        );
+    }
+
+    #[test]
+    fn views_of_groups_that_are_gone_can_be_forgotten() {
+        let mut prefs = Preferences::default();
+        prefs.set_task_view("all", TaskView::Eisenhower);
+        prefs.set_task_view("gone", TaskView::Eisenhower);
+        assert!(prefs.retain_task_views(|key| key != "gone"));
+        assert_eq!(prefs.task_view("gone"), TaskView::List);
+        assert_eq!(prefs.task_view("all"), TaskView::Eisenhower);
+        assert!(!prefs.retain_task_views(|_| true));
     }
 
     #[test]

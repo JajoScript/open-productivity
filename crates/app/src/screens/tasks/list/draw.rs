@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use open_productivity_core::{GroupId, Language, Task, TaskId};
+use open_productivity_core::{GroupId, Language, Task, TaskId, TaskView};
 
 use super::{Face, Part, box_id, parts, paste_in_one_line, pending_in, row_id};
 use crate::app::view::AppView;
@@ -77,11 +77,12 @@ impl AppView {
         let detail = self.detail_panel(beside, arrived, window, cx);
         let shown_beside = beside && detail.is_some();
         let list_w = w - if fixed { PANEL_WIDTH } else { 0. };
-        let lay = layout::tasks(if shown_beside {
+        let area_w = if shown_beside {
             list_w - DETAIL_WIDTH
         } else {
             list_w
-        });
+        };
+        let lay = layout::tasks(area_w);
         let panel = (fixed || self.panel.overlay).then(|| self.task_panel(!fixed, window, cx));
         let today = self.today();
         let pending = pending_in(self.session.tasks(), self.session.groups(), list, today);
@@ -107,11 +108,13 @@ impl AppView {
                 })
         });
         let unknown = self.session.tasks_unknown();
+        let on_board = !unknown && self.session.task_view(list) != TaskView::List;
         let settings = self.date_settings();
         self.reschedule
             .update(cx, |menu, cx| menu.set(settings, window, cx));
 
         let lists_button = (!fixed).then(|| self.lists_button(cx));
+        let switch = (!unknown).then(|| self.view_switch(list, lay.hint, window, cx));
         let header = div()
             .id("tasks-header")
             .test_support()
@@ -143,30 +146,52 @@ impl AppView {
                             .max_w_full()
                             .child(breakable_name(&title)),
                     )
-                    .children((!matches!(list, TaskList::Group(_))).then(|| {
-                        let note = text::list_note(l, list, today);
-                        div()
-                            .id("tasks-note")
-                            .test_support()
-                            .role(Role::Label)
-                            .aria_label(note.clone())
-                            .text_size(px(TEXT))
-                            .line_height(relative(1.4))
-                            .text_color(color(p.ink_soft))
-                            .child(note)
-                    })),
+                    // Where the views are a button beside the count, there is no room for it.
+                    .children(
+                        (!matches!(list, TaskList::Group(_)) && (lay.hint || unknown)).then(|| {
+                            let note = text::list_note(l, list, today);
+                            div()
+                                .id("tasks-note")
+                                .test_support()
+                                .role(Role::Label)
+                                .aria_label(note.clone())
+                                .text_size(px(TEXT))
+                                .line_height(relative(1.4))
+                                .text_color(color(p.ink_soft))
+                                .child(note)
+                        }),
+                    ),
             )
             .when(!unknown, |this| {
                 let said = text::pending_with_shortcut(l, pending, list);
-                this.child(
-                    label_text(p)
-                        .id("tasks-count")
-                        .test_support()
-                        .role(Role::Label)
-                        .aria_label(said.clone())
-                        .flex_none()
-                        .child(said),
-                )
+                // With the button of views beside it there is no room to write the shortcut.
+                let shown = if lay.hint {
+                    said.clone()
+                } else {
+                    text::pending_count(l, pending)
+                };
+                let count = label_text(p)
+                    .id("tasks-count")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(said.clone())
+                    .flex_none()
+                    .child(shown);
+                // Room for the views in a row: they go over the count; else a button
+                // beside it.
+                if lay.hint {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .v_flex()
+                            .items_end()
+                            .gap(px(INLINE_GAP))
+                            .children(switch)
+                            .child(count),
+                    )
+                } else {
+                    this.child(count).children(switch)
+                }
             });
 
         let field =
@@ -174,21 +199,37 @@ impl AppView {
 
         // With the detail in its place, what changes in the list is not seen.
         let hidden = detail.is_some() && !beside;
-        let body = if unknown {
-            self.motions.tasks = Default::default();
-            unknown_tasks(l, p, &lay)
-        } else {
-            self.task_lists(list, &lay, hidden, window, cx)
-        };
-        let scroll = self.task_scroll.clone();
+        if !on_board {
+            self.board.forget();
+        }
         let rows = div()
             .id("tasks-list")
             .test_support()
             .flex_1()
             .min_h_0()
             .relative()
-            .child(self.marks.measure(Mark::ListView))
-            .child(
+            .child(self.marks.measure(Mark::ListView));
+        let rows = if on_board {
+            // Its zones scroll each on its own: no scroll for the whole.
+            self.motions.tasks = Default::default();
+            // An absolute box gives the zones a height to share, which a percentage does not.
+            rows.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(self.eisenhower(list, area_w, window, cx)),
+            )
+        } else {
+            let body = if unknown {
+                self.motions.tasks = Default::default();
+                unknown_tasks(l, p, &lay)
+            } else {
+                self.task_lists(list, &lay, hidden, window, cx)
+            };
+            let scroll = self.task_scroll.clone();
+            rows.child(
                 div()
                     .id("tasks-scroll")
                     .size_full()
@@ -203,7 +244,8 @@ impl AppView {
                         .axis(ScrollbarAxis::Vertical)
                         .viewport_from_layout(),
                 ),
-            );
+            )
+        };
 
         let screen = div()
             .id("tasks")
@@ -653,6 +695,7 @@ impl AppView {
                     );
                     Some(("tasks-overdue", text::overdue_tasks(l).to_string()))
                 }
+                Part::Zone(_) => None,
                 Part::Pending => Some(("tasks-pending", text::pending_tasks(l).to_string())),
                 Part::Today if list == TaskList::Today => {
                     if apart {
@@ -685,7 +728,7 @@ impl AppView {
                             text::list_title(l, TaskList::Inbox).to_string(),
                             count.to_string(),
                         ),
-                        Part::Pending | Part::Completed => Default::default(),
+                        Part::Pending | Part::Completed | Part::Zone(_) => Default::default(),
                     };
                     let name = if aside.is_empty() {
                         said.clone()
