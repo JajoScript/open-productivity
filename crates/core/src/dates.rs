@@ -54,9 +54,7 @@ pub fn parse_date(text: &str, today: Date, language: Language) -> Option<Date> {
         ),
     };
     let in_days = in_days.or_else(|| {
-        let day = days
-            .iter()
-            .position(|names| names.contains(&text.as_str()))?;
+        let day = day_offset(days, &text)?;
         let today = today.weekday().to_monday_zero_offset() as usize;
         Some((day + 7 - today) % 7)
     });
@@ -64,6 +62,32 @@ pub fn parse_date(text: &str, today: Date, language: Language) -> Option<Date> {
         Some(n) => today.checked_add((n as i64).days()).ok(),
         None => numeric_date(&text),
     }
+}
+
+fn day_offset(days: &[[&str; 2]; 7], folded: &str) -> Option<usize> {
+    days.iter().position(|names| names.contains(&folded))
+}
+
+fn day_names(language: Language) -> &'static [[&'static str; 2]; 7] {
+    match language {
+        Language::Es => &SPANISH_DAYS,
+        Language::En => &ENGLISH_DAYS,
+    }
+}
+
+/// The day of the week a full name stands for, Monday as 0: neither the abbreviations nor
+/// the other words `parse_date` accepts.
+pub(crate) fn weekday_offset(text: &str, language: Language) -> Option<usize> {
+    let text = fold(text);
+    day_names(language)
+        .iter()
+        .position(|names| names[0] == text)
+}
+
+/// Whether `text` is the abbreviation of a day of the week ("lun", "sun").
+pub(crate) fn is_weekday_abbreviation(text: &str, language: Language) -> bool {
+    let text = fold(text);
+    day_names(language).iter().any(|names| names[1] == text)
 }
 
 /// "9", "9:30", "930", "21:30"; in English also "9pm", "9:30 am".
@@ -102,19 +126,19 @@ pub fn parse_time(text: &str, language: Language) -> Option<Time> {
 }
 
 /// Lowercase, without accents (typed as one character or two), single spaces and none around.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     words
         .join(" ")
         .to_lowercase()
         .chars()
-        .filter(|c| !matches!(c, '\u{301}' | '\u{303}'))
+        .filter(|c| !matches!(c, '\u{301}' | '\u{303}' | '\u{308}'))
         .map(|c| match c {
             'á' => 'a',
             'é' => 'e',
             'í' => 'i',
             'ó' => 'o',
-            'ú' => 'u',
+            'ú' | 'ü' => 'u',
             'ñ' => 'n',
             c => c,
         })
@@ -238,6 +262,28 @@ mod tests {
                 ("day after tomorrow", None),
             ],
         );
+    }
+
+    #[test]
+    fn fold_takes_the_diaeresis_in_one_piece_or_two() {
+        assert_eq!(fold("  PingÜino\tpingu\u{308}ino "), "pinguino pinguino");
+    }
+
+    #[test]
+    fn weekday_names_are_only_the_days() {
+        assert_eq!(weekday_offset("Miércoles", Es), Some(2));
+        assert_eq!(weekday_offset("sun", En), None);
+        assert!(is_weekday_abbreviation("SUN", En));
+        assert!(is_weekday_abbreviation("mié", Es));
+        assert!(!is_weekday_abbreviation("miércoles", Es));
+        for (text, language) in [
+            ("hoy", Es),
+            ("mañana", Es),
+            ("2027-01-12", Es),
+            ("lunes", En),
+        ] {
+            assert_eq!(weekday_offset(text, language), None, "{text:?}");
+        }
     }
 
     #[test]
