@@ -484,7 +484,7 @@ fn moving_to_a_day_keeps_the_time_and_the_rule_and_moving_to_no_date_drops_date_
 
     let (moved, undo_day) = a.db.move_task_to_day(&id, Some(day(9))).unwrap();
     assert_eq!(moved.due.unwrap().date, day(9));
-    assert_eq!(moved.due.unwrap().time, timed.unwrap().time);
+    assert_eq!(moved.due.unwrap().time, timed.and_then(|due| due.time));
     let (_, undo_none) = a.db.move_task_to_day(&id, None).unwrap();
     assert_eq!(get(&a, id).unwrap().due, None);
     assert_eq!(undo(&mut a, &undo_none.unwrap()), done(&[id]));
