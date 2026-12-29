@@ -30,6 +30,8 @@ struct Reopened {
     id: TaskId,
     completed_at: i64,
     next_id: Option<TaskId>,
+    /// Whether `next_id` pointed at a task that was there.
+    next_was_there: bool,
     /// What the task had before, and what it has right after.
     rule: (RawRule, RawRule),
     due: RawDue,
@@ -56,6 +58,8 @@ pub(crate) struct Gone {
     after: Option<TaskId>,
     /// The steps that were deleted along with it, not the ones deleted earlier.
     steps: Vec<TaskId>,
+    /// Whether the task it pointed at as its next one was there.
+    next_was_there: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,12 +93,14 @@ impl Undo {
         before: &task::Raw,
         after: &task::Raw,
         next_id: Option<TaskId>,
+        next_was_there: bool,
         next: Option<Gone>,
     ) -> Option<Undo> {
         Some(Undo(Action::Reopened(Reopened {
             id,
             completed_at: before.completed_at?,
             next_id,
+            next_was_there,
             rule: (before.rule.clone(), after.rule.clone()),
             due: after.due.clone(),
             next,
@@ -134,6 +140,7 @@ pub(crate) fn delete_recorded(tx: &Transaction, id: &TaskId) -> rusqlite::Result
         .collect();
     let (before, after) = neighbours(&order, id);
     let steps = current.subtasks.iter().map(|step| step.id).collect();
+    let next_was_there = next_is_there(tx, id)?;
     task::mark_deleted(tx, id)?;
     Ok(Some(Gone {
         id: *id,
@@ -143,6 +150,7 @@ pub(crate) fn delete_recorded(tx: &Transaction, id: &TaskId) -> rusqlite::Result
         before,
         after,
         steps,
+        next_was_there,
     }))
 }
 
@@ -223,7 +231,7 @@ fn restore(tx: &Transaction, gone: &Gone) -> rusqlite::Result<bool> {
             params![step.to_string(), gone.id.to_string(), gone.deleted_at, now],
         )?;
     }
-    clear_dangling_next(tx, &gone.id)?;
+    clear_dangling_next(tx, &gone.id, gone.next_was_there)?;
 
     let group_is_there = match gone.group {
         Some(wanted) => group::list(tx)?.iter().any(|g| g.id == wanted),
@@ -265,11 +273,18 @@ fn restore(tx: &Transaction, gone: &Gone) -> rusqlite::Result<bool> {
     Ok(true)
 }
 
-/// A live task must not point at a next one that is gone.
-fn clear_dangling_next(tx: &Transaction, id: &TaskId) -> rusqlite::Result<()> {
-    if let Some(next) = task::next_of(tx, id)?
-        && task::find(tx, &next)?.is_none()
-    {
+/// Whether the task that `id` points at as its next one is there.
+pub(crate) fn next_is_there(tx: &Transaction, id: &TaskId) -> rusqlite::Result<bool> {
+    match task::next_of(tx, id)? {
+        Some(next) => Ok(task::find(tx, &next)?.is_some()),
+        None => Ok(false),
+    }
+}
+
+/// Putting a task back must not leave it pointing at a next one that went away since: if it
+/// was already gone before the action, it stays as it was.
+fn clear_dangling_next(tx: &Transaction, id: &TaskId, was_there: bool) -> rusqlite::Result<()> {
+    if was_there && task::next_of(tx, id)?.is_some() && !next_is_there(tx, id)? {
         task::write_next(tx, id, None)?;
     }
     Ok(())
@@ -346,7 +361,7 @@ pub(crate) fn run(
                 task::write_raw_rule(tx, &r.id, &r.rule.0)?;
             }
             task::write_next(tx, &r.id, r.next_id.as_ref())?;
-            clear_dangling_next(tx, &r.id)?;
+            clear_dangling_next(tx, &r.id, r.next_was_there)?;
             Ok(Some(done))
         }
         Action::Deleted(gone) => Ok(restore(tx, gone)?.then(|| vec![gone.id])),

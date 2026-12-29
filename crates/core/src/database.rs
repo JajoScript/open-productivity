@@ -41,6 +41,8 @@ mod scenarios;
 mod subtasks_tests;
 #[cfg(test)]
 mod tasks_tests;
+#[cfg(test)]
+mod undo_tests;
 
 pub use arrival::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version};
 pub use publish::publish;
@@ -471,9 +473,10 @@ impl Database {
             }
             let before = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
             let next_id = task::next_of(tx, id)?;
+            let next_was_there = undo::next_is_there(tx, id)?;
             let removed = reopen(tx, &current, now)?;
             let after = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
-            let undo = Undo::reopened(*id, &before, &after, next_id, removed);
+            let undo = Undo::reopened(*id, &before, &after, next_id, next_was_there, removed);
             Ok(((None, undo), true))
         })
     }
