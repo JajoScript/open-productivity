@@ -21,7 +21,8 @@ use gpui_kit::{
 
 use open_productivity_core::{GroupId, TaskId};
 
-use crate::app::view::{AppView, inner_bounds};
+use crate::app::view::AppView;
+use crate::app::view::draw::inner_bounds;
 use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};

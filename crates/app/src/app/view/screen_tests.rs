@@ -16,9 +16,16 @@ use gpui_kit::{
 };
 use open_productivity_core::{Language, MotionPreference, ThemePreference};
 
+use super::actions::bind_keys;
+use super::publish::PUBLISH_DELAY;
 use super::*;
+use crate::app::title_bar;
 use crate::design::cells::{Field, day_axis_x};
+use crate::design::theme::color;
 use crate::state::Dirs;
+use crate::state::Screen;
+use gpui_kit::component::StyledExt as _;
+use open_productivity_core::Weekday;
 
 fn at(hour: i8, minute: i8, second: i8) -> Moment {
     Moment::new(2026, 12, 12, hour, minute, second).unwrap()
