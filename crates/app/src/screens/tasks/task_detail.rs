@@ -54,6 +54,8 @@ pub(crate) struct TaskDetail {
     note: Entity<TextareaState>,
     date: Entity<DateField>,
     time: Entity<TimeField>,
+    /// The date and the time those two show as stored.
+    shown_due: Option<Due>,
     repeat: Entity<RepeatField>,
     /// What the date field was last given; it changes at midnight.
     settings: DateSettings,
@@ -195,6 +197,7 @@ impl AppView {
             note,
             date,
             time,
+            shown_due: task.due,
             repeat,
             settings,
             focus: cx.focus_handle(),
@@ -244,6 +247,14 @@ impl AppView {
                     .date
                     .update(cx, |date, cx| date.set(settings, value, window, cx));
             }
+        }
+        // The date changed outside the detail: on a board, from the list or taken back. Fields
+        // left with the old one would write it again when the detail closes.
+        if let Some(detail) = &self.detail
+            && let Some(task) = self.task(detail.id)
+            && task.due != detail.shown_due
+        {
+            self.show_due(id, window, cx);
         }
         if let Some(detail) = &self.detail
             && let Some(task) = self.task(detail.id)
@@ -373,9 +384,10 @@ impl AppView {
     /// The two fields show what is stored, also when a change could not be saved.
     fn show_due(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let due = self.task(id).and_then(|task| task.due);
-        let Some(detail) = self.detail.as_ref().filter(|detail| detail.id == id) else {
+        let Some(detail) = self.detail.as_mut().filter(|detail| detail.id == id) else {
             return;
         };
+        detail.shown_due = due;
         let settings = detail.settings;
         detail.date.update(cx, |field, cx| {
             field.set(settings, due.map(|due| due.date), window, cx)

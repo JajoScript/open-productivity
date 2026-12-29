@@ -669,3 +669,65 @@ fn the_week_draws_in_the_dark_and_with_motion_still(cx: &mut TestAppContext) {
     drag(&mut app, from, to);
     assert_eq!(due_of(&mut app, "Sin").unwrap().date, day(13));
 }
+
+#[gpui_kit::test]
+fn a_date_changed_outside_the_open_detail_stays_when_the_detail_closes(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(&tmp);
+    let mut app = open(cx, &tmp, "es", BIG);
+    let close = |app: &mut Started| {
+        app.cx
+            .update(|window, cx| app.view.update(cx, |v, cx| v.close_detail(window, cx)));
+        app.frame();
+    };
+    let open_task = |app: &mut Started, title: &str| {
+        let id = id_of(app, title);
+        app.cx
+            .update(|window, cx| app.view.update(cx, |v, cx| v.open_detail(id, window, cx)));
+        app.frame();
+        id
+    };
+    let to = |app: &mut Started, id: TaskId, zone: usize| {
+        app.cx.update(|window, cx| {
+            app.view
+                .update(cx, |v, cx| v.move_to_zone(id, zone, window, cx))
+        });
+        app.frame();
+    };
+    // To another day, with its time.
+    let id = open_task(&mut app, "Con hora");
+    let before = due_of(&mut app, "Con hora").unwrap();
+    to(&mut app, id, 3);
+    let moved = Due {
+        date: day(13),
+        ..before
+    };
+    assert_eq!(due_of(&mut app, "Con hora"), Some(moved));
+    close(&mut app);
+    assert_eq!(due_of(&mut app, "Con hora"), Some(moved));
+    // To no date, and taken back with the detail open.
+    let id = open_task(&mut app, "Con hora");
+    to(&mut app, id, 1);
+    assert_eq!(due_of(&mut app, "Con hora"), None);
+    app.cx
+        .update(|window, cx| app.view.update(cx, |v, cx| v.undo_last(true, window, cx)));
+    app.frame();
+    assert_eq!(due_of(&mut app, "Con hora"), Some(moved));
+    close(&mut app);
+    assert_eq!(due_of(&mut app, "Con hora"), Some(moved));
+    let id = open_task(&mut app, "Con hora");
+    to(&mut app, id, 1);
+    close(&mut app);
+    assert_eq!(due_of(&mut app, "Con hora"), None);
+    // From the menu of dates of the list.
+    let id = open_task(&mut app, "Hoy");
+    app.cx.update(|_, cx| {
+        app.view.update(cx, |v, cx| {
+            v.session.reschedule(&[id], day(20));
+            cx.notify();
+        })
+    });
+    app.frame();
+    close(&mut app);
+    assert_eq!(due_of(&mut app, "Hoy").unwrap().date, day(20));
+}

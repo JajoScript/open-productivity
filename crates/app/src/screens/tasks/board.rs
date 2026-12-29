@@ -568,6 +568,8 @@ impl AppView {
         if !self.board.accepts(zone) {
             return;
         }
+        // What is written in the detail is saved before, not over what the move changes.
+        self.flush_detail(window, cx);
         on_drop(self, id, zone, window, cx);
         self.changed(cx);
         cx.notify();
