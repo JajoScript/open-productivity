@@ -133,6 +133,64 @@ pub fn all(tasks: &[Task]) -> Vec<&Task> {
     tasks.iter().filter(|t| t.completed_at.is_none()).collect()
 }
 
+/// How many pending tasks there are and how they are spread over the days: what Home shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// Every pending task; the same number as the list "All".
+    pub pending: usize,
+    /// Due today and on each of the six days after it.
+    pub next_days: [usize; 7],
+    /// Due after those seven days.
+    pub later: usize,
+    pub undated: usize,
+    pub overdue: Overdue,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Overdue {
+    pub total: usize,
+    /// The date of the oldest overdue task.
+    pub oldest: Option<Date>,
+    /// Due yesterday.
+    pub since_yesterday: usize,
+    /// Due from 2 to 7 days ago.
+    pub week: usize,
+    /// Due more than 7 days ago.
+    pub older: usize,
+}
+
+/// The pending tasks counted by when they are due. `pending` is the sum of `next_days`,
+/// `later`, `undated` and `overdue.total`.
+pub fn summary(tasks: &[Task], today: Date) -> Summary {
+    let mut found = Summary::default();
+    for task in all(tasks) {
+        found.pending += 1;
+        let Some(due) = task.due else {
+            found.undated += 1;
+            continue;
+        };
+        // Whole days from today; a date at the end of the calendar still fits.
+        let ahead = today
+            .until((jiff::Unit::Day, due.date))
+            .map_or(0, |span| i64::from(span.get_days()));
+        match ahead {
+            0..=6 => found.next_days[ahead as usize] += 1,
+            1.. => found.later += 1,
+            _ => {
+                let overdue = &mut found.overdue;
+                overdue.total += 1;
+                overdue.oldest = Some(overdue.oldest.map_or(due.date, |d| d.min(due.date)));
+                match -ahead {
+                    1 => overdue.since_yesterday += 1,
+                    2..=7 => overdue.week += 1,
+                    _ => overdue.older += 1,
+                }
+            }
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::civil::{date, time};
@@ -382,5 +440,84 @@ mod tests {
         tasks[0].position = 5;
         assert_eq!(titles(&today_list(&tasks, TODAY).today), ["newer", "older"]);
         assert_eq!(titles(&scheduled(&tasks, TODAY)[0].1), ["newer", "older"]);
+    }
+
+    fn due_on(n: i64, date: Date) -> Task {
+        task(&format!("t{n}"), n, Some((date, None)))
+    }
+
+    #[test]
+    fn summary_of_no_tasks_is_all_zeros() {
+        assert_eq!(summary(&[], TODAY), Summary::default());
+    }
+
+    #[test]
+    fn summary_sums_to_the_pending_of_all() {
+        let tasks = sample();
+        let found = summary(&tasks, TODAY);
+        assert_eq!(found.pending, all(&tasks).len());
+        assert_eq!(found.pending, 10);
+        let spread: usize = found.next_days.iter().sum::<usize>()
+            + found.later
+            + found.undated
+            + found.overdue.total;
+        assert_eq!(spread, found.pending);
+        assert_eq!(found.next_days, [5, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(found.undated, 1);
+        assert_eq!(found.later, 0);
+        assert_eq!(found.overdue.total, 3);
+        assert_eq!(found.overdue.oldest, Some(date(2026, 12, 1)));
+        assert_eq!(found.overdue.since_yesterday, 2);
+        assert_eq!(found.overdue.week, 0);
+        assert_eq!(found.overdue.older, 1);
+    }
+
+    #[test]
+    fn summary_ignores_the_completed() {
+        let mut tasks = vec![due_on(1, TODAY), due_on(2, date(2026, 12, 1))];
+        tasks[0].completed_at = Some(5);
+        tasks[1].completed_at = Some(5);
+        assert_eq!(summary(&tasks, TODAY), Summary::default());
+    }
+
+    #[test]
+    fn summary_day_limits_fall_in_the_right_bucket() {
+        let day = |offset: i64| TODAY.checked_add(jiff::Span::new().days(offset)).unwrap();
+        let tasks: Vec<Task> = [-9, -8, -7, -2, -1, 0, 6, 7, 8]
+            .iter()
+            .enumerate()
+            .map(|(n, offset)| due_on(n as i64 + 1, day(*offset)))
+            .collect();
+        let found = summary(&tasks, TODAY);
+        assert_eq!(found.overdue.older, 2, "9 and 8 days ago");
+        assert_eq!(found.overdue.week, 2, "7 and 2 days ago");
+        assert_eq!(found.overdue.since_yesterday, 1);
+        assert_eq!(found.next_days, [1, 0, 0, 0, 0, 0, 1], "today and +6");
+        assert_eq!(found.later, 2, "+7 and +8");
+        assert_eq!(found.overdue.oldest, Some(day(-9)));
+    }
+
+    #[test]
+    fn summary_the_week_changes_with_the_day() {
+        let tasks = vec![due_on(1, date(2026, 12, 31))];
+        assert_eq!(summary(&tasks, date(2026, 12, 30)).next_days[1], 1);
+        assert_eq!(summary(&tasks, date(2026, 12, 31)).next_days[0], 1);
+        assert_eq!(summary(&tasks, date(2027, 1, 1)).overdue.since_yesterday, 1);
+    }
+
+    #[test]
+    fn summary_survives_dates_at_the_ends_of_the_calendar() {
+        let tasks = vec![
+            due_on(1, date(9999, 12, 31)),
+            due_on(2, date(-9999, 1, 1)),
+            due_on(3, date(1, 1, 1)),
+        ];
+        let found = summary(&tasks, TODAY);
+        assert_eq!(found.later, 1);
+        assert_eq!(found.overdue.older, 2);
+        assert_eq!(found.overdue.oldest, Some(date(-9999, 1, 1)));
+        let far = summary(&tasks, date(9999, 12, 31));
+        assert_eq!(far.next_days[0], 1);
+        assert_eq!(far.pending, 3);
     }
 }
