@@ -23,7 +23,7 @@ fn seed_search(tmp: &tempfile::TempDir) {
         .add_task_in(
             "Estudiar para la prueba de cálculo",
             Some(university),
-            Some(jiff::civil::date(2026, 12, 31).into()),
+            Some(jiff::civil::date(2026, 12, 31)),
         )
         .unwrap();
     let light = session
