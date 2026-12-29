@@ -1,30 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Small pieces of the design that several screens share: the empty-cell grid, the type
-//! styles, the notice and the title bar.
+//! styles and the paths.
 
-use gpui_kit::component::{
-    Icon, IconName, StyledExt as _, TitleBar, scroll::ScrollableElement as _,
-};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Bounds, Div, FocusHandle, FontWeight, Pixels, Role, ScrollHandle, SharedString,
-    Subscription, TestSupportExt as _, Window, canvas, div, fill, point, px, relative, size, svg,
+    App, Bounds, Div, FocusHandle, FontWeight, Pixels, ScrollHandle, SharedString, Subscription,
+    TestSupportExt as _, Window, canvas, div, fill, point, px, relative, size,
 };
 
-use open_productivity_core::Language;
-
-use gpui_kit::{ElementId, WeakEntity};
-
-use super::AppView;
 use super::scale::*;
-use crate::logo;
-use crate::state::{Notice, NoticeKind};
-use crate::theme::{self, Palette, color};
-use crate::{fonts, text};
+use crate::fonts;
+use crate::theme::{Palette, color};
 
 /// Where a thin line of the grid goes, one every this many pixels.
 const GRID: f32 = 24.;
@@ -201,65 +192,6 @@ pub fn label_text(p: Palette) -> Div {
         .text_color(color(p.ink_soft))
 }
 
-/// What the application says about something that went wrong, that it could not save or
-/// that happened: always an icon and text, never only a color. `index` is its place among
-/// those on screen; the first keeps the plain name `notice`.
-pub fn notice(notice: &Notice, language: Language, p: Palette, index: usize) -> impl IntoElement {
-    let id: ElementId = if index == 0 {
-        "notice".into()
-    } else {
-        ("notice", index).into()
-    };
-    notice_box(notice, language, p)
-        .id(id)
-        .test_support()
-        .role(Role::Alert)
-        .aria_label(SharedString::from(notice.text(language)))
-}
-
-/// The notice as it is painted, which is all there is of one that is leaving.
-pub(super) fn notice_box(notice: &Notice, language: Language, p: Palette) -> Div {
-    let message: SharedString = notice.text(language).into();
-    let (icon, tone) = match notice.kind {
-        NoticeKind::Error => (IconName::CircleX, color(p.error)),
-        NoticeKind::Warning => (IconName::TriangleAlert, color(p.ink)),
-        NoticeKind::Info => (IconName::Info, color(p.ink)),
-    };
-    div()
-        .h_flex()
-        .items_start()
-        .gap(px(CONTROL_GAP))
-        .px(px(ITEM_GAP))
-        .py(px(CONTROL_GAP))
-        .bg(color(p.sheet))
-        .border_1()
-        .border_color(tone)
-        .text_color(tone)
-        .text_size(px(TEXT))
-        .child(Icon::new(icon).size(px(ICON)).flex_none())
-        .child(div().flex_1().min_w_0().child(message))
-}
-
-/// Every notice, one over the other. Empty if there are none.
-pub fn notices(list: &[Notice], language: Language, p: Palette, live: bool) -> Option<Div> {
-    if list.is_empty() {
-        return None;
-    }
-    Some(
-        div()
-            .v_flex()
-            .gap(px(CONTROL_GAP))
-            .children(list.iter().enumerate().map(|(index, n)| {
-                match live {
-                    true => notice(n, language, p, index).into_any_element(),
-                    false => notice_box(n, language, p)
-                        .debug_selector(|| "notice-leaving".into())
-                        .into_any_element(),
-                }
-            })),
-    )
-}
-
 /// A name with the places where it may be broken, for one with no spaces and too long for
 /// the line: after every `STRETCH` letters of a word longer than that.
 pub fn breakable_name(name: &str) -> String {
@@ -279,42 +211,6 @@ pub fn breakable_name(name: &str) -> String {
         out.push(c);
     }
     out
-}
-
-/// The logo the title bar shows with the theme that is on.
-pub(super) fn bar_logo(cx: &App) -> &'static str {
-    logo::bar_path(theme::is_dark(cx))
-}
-
-/// The title bar: the logo and the name, and the controls of the window at the right. The
-/// close button asks the application first, as closing in any other way does: there may be
-/// something to publish.
-pub fn title_bar(cx: &App, app: WeakEntity<AppView>) -> impl IntoElement {
-    TitleBar::new()
-        .on_close_window(move |_, window, cx| {
-            let close = app
-                .update(cx, |this, cx| this.request_close(window, cx))
-                .unwrap_or(true);
-            if close {
-                window.remove_window();
-            }
-        })
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(CONTROL_GAP))
-                .text_size(px(TEXT_TITLE_BAR))
-                .child(
-                    // Decorative: the name next to it already says what it is.
-                    svg()
-                        .path(bar_logo(cx))
-                        .text_color(color(theme::palette(cx).ink))
-                        .size(px(logo::BAR_LOGICAL))
-                        .flex_none(),
-                )
-                .child(text::APP_TITLE),
-        )
 }
 
 #[cfg(test)]

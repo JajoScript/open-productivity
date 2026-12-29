@@ -25,7 +25,8 @@ use open_productivity_core::quick_add::{QuickTask, group_tag, matching_groups, p
 use super::AppView;
 use super::controls::framed_field_focus;
 use super::controls::{Action, IconButton, Kind, Line, focus_line, focus_visible, wire_press};
-use super::parts::{breakable_name, label_text, notice_box};
+use super::notices::notice_box;
+use super::parts::{breakable_name, label_text};
 use super::scale::*;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use super::tasks::paste_in_one_line;

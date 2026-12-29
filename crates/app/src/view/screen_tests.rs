@@ -498,7 +498,7 @@ fn the_title_bar_logo_is_outlined_on_light_filled_on_dark_and_follows_the_theme(
 ) {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = start(cx, &tmp, "es", None, window_size_of(BIG));
-    let shown = |app: &mut Started| app.cx.update(|_, cx| parts::bar_logo(cx));
+    let shown = |app: &mut Started| app.cx.update(|_, cx| title_bar::bar_logo(cx));
     for (preference, path) in [
         (ThemePreference::Light, "logos/logo-outlined.svg"),
         (ThemePreference::Dark, "logos/logo-filled.svg"),

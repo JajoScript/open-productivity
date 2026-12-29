@@ -18,7 +18,8 @@ use gpui_kit::{
 use super::AppView;
 use super::controls::{Action, Kind};
 use super::layout;
-use super::parts::{breakable_name, display, follow, grid_cell, notices};
+use super::notices::notices;
+use super::parts::{breakable_name, display, follow, grid_cell};
 use super::scale::*;
 use crate::clock::Stamp;
 use crate::state::Screen;

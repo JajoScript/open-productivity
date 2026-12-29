@@ -11,6 +11,7 @@ mod home;
 mod layout;
 mod motions;
 mod move_picker;
+mod notices;
 mod panel;
 mod parts;
 mod quick_add;
@@ -26,6 +27,7 @@ mod task_detail;
 mod task_panel;
 mod tasks;
 mod ticks;
+mod title_bar;
 mod transitions;
 mod welcome;
 
@@ -1120,7 +1122,7 @@ impl Render for AppView {
                     } else {
                         &[]
                     };
-                    let notice = parts::notices(said, l, p, shown).map(|list| {
+                    let notice = notices::notices(said, l, p, shown).map(|list| {
                         let list = transitions::arrive(list, t, 0., transitions::SHIFT_PANEL);
                         div()
                             .flex_none()
@@ -1178,7 +1180,7 @@ impl Render for AppView {
             .rounded_br(radii.bottom_right)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(parts::title_bar(cx, cx.weak_entity()))
+            .child(title_bar::title_bar(cx, cx.weak_entity()))
             .child(
                 div()
                     .flex_1()
