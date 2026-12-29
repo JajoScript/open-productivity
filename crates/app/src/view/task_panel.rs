@@ -26,13 +26,11 @@ use gpui_kit::{
 use open_productivity_core::{Group, GroupError, GroupId};
 
 use super::AppView;
-use super::controls::{
-    Chip, ChipLook, GroupRow, IconButton, MenuItem, NavItem, OnKey, OnPress, framed_field_focus,
-    leaving_subgroup,
-};
+use super::controls::{Chip, ChipLook, IconButton, MenuItem, NavItem, OnPress, framed_field_focus};
 use super::drag::{DragSource, Dragged, Mark};
 use super::parts::{follow, label_text};
 use super::scale::*;
+use super::task_controls::{GroupRow, OnKey, leaving_subgroup};
 use super::tasks::pending_in;
 use super::ticks::Epoch;
 use super::transitions::{self, FoldKey};

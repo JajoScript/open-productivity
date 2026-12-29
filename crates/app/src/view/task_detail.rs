@@ -24,7 +24,7 @@ use open_productivity_core::dates::{Date, Time};
 use open_productivity_core::{Due, Language, Recurrence, Task, TaskChange, TaskId};
 
 use super::AppView;
-use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, PlaceField, Toggle};
+use super::controls::{CheckBox, Chip, ChipLook, Glyph, IconButton, Toggle};
 use super::date_picker::{DateField, DateSettings, TimeField};
 use super::drag::Mark;
 use super::move_picker;
@@ -32,6 +32,7 @@ use super::parts::label_text;
 use super::repeat::{Props as RepeatProps, RepeatField};
 use super::scale::*;
 use super::subtasks::Steps;
+use super::task_controls::PlaceField;
 use super::task_panel::{GROUP_ICON, INBOX_ICON, SUBGROUP_ICON};
 use super::transitions;
 use crate::state::{Section, TaskList};

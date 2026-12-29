@@ -20,6 +20,7 @@ pub(crate) mod scale;
 mod settings;
 mod sidebar;
 mod subtasks;
+mod task_controls;
 mod task_detail;
 mod task_panel;
 mod tasks;
@@ -126,7 +127,7 @@ pub struct AppView {
     clear_quick: bool,
     task_scroll: ScrollHandle,
     /// The focus handle of each task's row, kept while the task is there.
-    task_focus: HashMap<TaskId, controls::RowFocus>,
+    task_focus: HashMap<TaskId, task_controls::RowFocus>,
     /// The place of a row just added, to be scrolled into view when it is drawn.
     task_reveal: Option<usize>,
     /// Whether the completed tasks are shown, and the overdue ones of today. Not saved.
