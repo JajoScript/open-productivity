@@ -21,6 +21,8 @@ pub enum Undoable {
     Deleted(String),
     StepDeleted(String),
     Rescheduled(usize),
+    Marked(String),
+    Progressed(String),
 }
 
 pub(super) struct Entry {
@@ -46,7 +48,6 @@ impl Session {
         self.toast = None;
     }
 
-    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }

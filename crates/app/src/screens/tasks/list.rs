@@ -4,6 +4,9 @@
 //! there is one, the field to write a new task stay; the list scrolls under them.
 
 mod draw;
+mod empty;
+
+pub(crate) use empty::EmptyState;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
@@ -12,7 +15,7 @@ use gpui_kit::{
 };
 
 use open_productivity_core::dates::Date;
-use open_productivity_core::{Group, GroupId, Task, TaskId, task_lists};
+use open_productivity_core::{Group, GroupId, Task, TaskId, TaskView, task_lists};
 
 use crate::app::view::AppView;
 use crate::screens::tasks::controls::row::{RowDetail, RowFocus};
@@ -50,6 +53,23 @@ pub(crate) enum Part {
     /// Those of the inbox (`None`) or of a group, in All.
     Section(Option<GroupId>),
     Completed,
+    /// A zone of the board of another view, in the order the board has them.
+    Zone(u8),
+}
+
+/// The pending tasks of a list, which every view of it shows: the parts of the list but
+/// the completed ones, one after the other.
+pub(crate) fn board_tasks<'a>(
+    tasks: &'a [Task],
+    groups: &'a [Group],
+    list: TaskList,
+    today: Date,
+) -> Vec<&'a Task> {
+    parts(tasks, groups, list, today)
+        .into_iter()
+        .filter(|(part, _)| *part != Part::Completed)
+        .flat_map(|(_, tasks)| tasks)
+        .collect()
 }
 
 /// The tasks of a list, part by part, in the order they are shown. Empty parts are left out,
@@ -182,6 +202,8 @@ impl AppView {
         self.panel.overlay = false;
         self.picker.open = None;
         self.motions.reset();
+        self.board.forget();
+        self.view_menu.open = false;
         self.reschedule.update(cx, |menu, _| menu.forget_motion());
         self.announcement = SharedString::default();
     }
@@ -191,16 +213,25 @@ impl AppView {
         match part {
             Part::Completed => self.completed_open,
             Part::Overdue => self.list() != TaskList::Today || self.overdue_open,
-            Part::Today | Part::Day(_) | Part::Pending | Part::Subgroup(_) | Part::Section(_) => {
-                true
-            }
+            Part::Today
+            | Part::Day(_)
+            | Part::Pending
+            | Part::Subgroup(_)
+            | Part::Section(_)
+            | Part::Zone(_) => true,
         }
     }
 
     /// The rows on screen, in order. The tasks of a part that is closed are not among them.
     pub(crate) fn shown_rows(&self) -> Vec<(Part, TaskId)> {
-        if !matches!(self.session.section, Section::Tasks(_)) {
+        let Section::Tasks(list) = self.session.section else {
             return Vec::new();
+        };
+        match self.session.task_view(list) {
+            TaskView::Eisenhower => return self.quadrant_rows(list),
+            TaskView::Week => return self.week_rows(list),
+            TaskView::Kanban => return self.column_rows(list),
+            TaskView::List => {}
         }
         parts(
             self.session.tasks(),
@@ -212,6 +243,19 @@ impl AppView {
         .filter(|(part, _)| self.part_open(*part))
         .flat_map(|(part, tasks)| tasks.into_iter().map(move |task| (part, task.id)))
         .collect()
+    }
+
+    /// The part of `list` that has the task, whether it is shown or closed.
+    pub(crate) fn list_has(&self, list: TaskList, id: TaskId) -> Option<Part> {
+        parts(
+            self.session.tasks(),
+            self.session.groups(),
+            list,
+            self.today(),
+        )
+        .into_iter()
+        .find(|(_, tasks)| tasks.iter().any(|task| task.id == id))
+        .map(|(part, _)| part)
     }
 
     pub(crate) fn row_focus(&mut self, id: TaskId, cx: &mut Context<Self>) -> RowFocus {
@@ -247,8 +291,12 @@ impl AppView {
         let same_part = around
             .clone()
             .find(|(part, other)| *part == group && shown.contains(&(group, *other)));
-        let next = same_part
-            .map(|(_, other)| *other)
+        // Moved to another zone of the board, it is the task that keeps the focus.
+        let moved_on = matches!(group, Part::Zone(_))
+            .then(|| shown.iter().any(|(_, other)| *other == id).then_some(id))
+            .flatten();
+        let next = moved_on
+            .or_else(|| same_part.map(|(_, other)| *other))
             .or_else(|| shown.iter().any(|(_, other)| *other == id).then_some(id))
             .or_else(|| {
                 around

@@ -53,7 +53,6 @@ pub(crate) struct QuickState {
     held: bool,
     /// What had the focus before the box opened.
     came_from: Option<FocusHandle>,
-    pub new_task: FocusHandle,
     trap: FocusHandle,
     parts: [FocusHandle; 4],
     placeholder: SharedString,
@@ -88,7 +87,6 @@ impl QuickState {
             created_count: 0,
             held: false,
             came_from: None,
-            new_task: cx.focus_handle().tab_stop(true),
             trap: cx.focus_handle(),
             parts: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             placeholder: placeholder.to_string().into(),
@@ -271,6 +269,10 @@ impl AppView {
         if !self.quick_possible() {
             return;
         }
+        // Another box that is open keeps its place: nothing opens over it.
+        if self.search.open {
+            return;
+        }
         if self.quick.open {
             self.focus_quick_line(window, cx);
             return;
@@ -320,10 +322,7 @@ impl AppView {
             .filter(|handle| handle.is_rendered(window))
         {
             Some(handle) => handle.focus(window, cx),
-            None => match self.session.section {
-                Section::Tasks(_) => self.focus_row(None, window, cx),
-                _ => self.quick.new_task.focus(window, cx),
-            },
+            None => self.focus_somewhere_alive(window, cx),
         }
         cx.notify();
     }
@@ -471,7 +470,8 @@ impl AppView {
 
     /// Before the screen is drawn: what Ctrl+N asked, and what the box keeps up with.
     pub(crate) fn sync_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.quick.want_open) {
+        // With the palette open, Ctrl+N does not open another box over it.
+        if std::mem::take(&mut self.quick.want_open) && !self.palette.open {
             self.open_quick(window, cx);
         }
         // A workspace that is gone, or in conflict, takes the box with it.

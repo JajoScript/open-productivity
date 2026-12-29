@@ -9,7 +9,7 @@ use crate::domain::dates::Date;
 use crate::domain::export::TasksExport;
 use crate::domain::group::GroupId;
 use crate::domain::recurrence::{self, Recurrence};
-use crate::domain::task::{Due, Task, TaskChange, TaskError, TaskId, changed};
+use crate::domain::task::{Column, Due, Progress, Task, TaskChange, TaskError, TaskId, changed};
 use crate::domain::task_lists::day_of;
 use crate::domain::undo::{Gone, Undo, Undone};
 use crate::storage::database::DatabaseError;
@@ -169,6 +169,59 @@ impl Database {
         })
     }
 
+    /// Puts a task in a column of the board, in one change. Into `Todo` or `Doing` it sets
+    /// the progress, and a completed task is reopened first, as `set_task_completed` does and
+    /// keeping its steps as they are. Into `Done` it completes, as `set_task_completed` does
+    /// (so one that repeats gets its next one, which is returned). Putting it where it
+    /// already is is not a change. Reopening from the checkbox leaves the progress the task
+    /// had when it was completed.
+    ///
+    /// Also how to take it back, if anything changed.
+    pub fn move_task_to(
+        &mut self,
+        id: &TaskId,
+        column: Column,
+        now: &Zoned,
+    ) -> Result<(Option<Task>, Option<Undo>), TaskError> {
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            let done = current.completed_at.is_some();
+            let wanted = match column {
+                Column::Done => None,
+                Column::Todo => Some(Progress::Todo),
+                Column::Doing => Some(Progress::Doing),
+            };
+            let Some(wanted) = wanted else {
+                if done {
+                    return Ok(((None, None), false));
+                }
+                let next = complete(tx, &current, now)?;
+                let at = now.timestamp().as_millisecond();
+                return Ok(((next, Some(Undo::completed(*id, at))), true));
+            };
+            let before = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            // An unknown saved value reads as `Todo`, and moving to `Todo` leaves it alone.
+            let same = current.progress == wanted;
+            if !done && same {
+                return Ok(((None, None), false));
+            }
+            if !done {
+                task::write_progress(tx, id, wanted.as_str())?;
+                let undo = Undo::progressed(*id, before.progress, wanted.as_str().into());
+                return Ok(((None, Some(undo)), true));
+            }
+            let next_id = task::next_of(tx, id)?;
+            let next_was_there = undo::next_is_there(tx, id)?;
+            let removed = reopen(tx, &current, now)?;
+            if !same {
+                task::write_progress(tx, id, wanted.as_str())?;
+            }
+            let after = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            let undo = Undo::reopened(*id, &before, &after, next_id, next_was_there, removed);
+            Ok(((None, undo), true))
+        })
+    }
+
     /// Makes the task repeat, or stop with `None`. A task without a date gets the first one
     /// of the series from `today` in the same change; one with a date keeps it. Saving the
     /// rule it already has is not a change. A rule that cannot be saved and read back is
@@ -232,6 +285,31 @@ impl Database {
         saved.ok_or(TaskError::NotFound)
     }
 
+    /// Sets urgent and important together, in one change, and gives how to take it back. The
+    /// same marks are not a change and give no undo.
+    pub fn set_task_marks(
+        &mut self,
+        id: &TaskId,
+        urgent: bool,
+        important: bool,
+    ) -> Result<(Task, Option<Undo>), TaskError> {
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            let before = (current.urgent, current.important);
+            if before == (urgent, important) {
+                return Ok(((current, None), false));
+            }
+            task::write_marks(tx, id, urgent, important)?;
+            let new = Task {
+                urgent,
+                important,
+                ..current
+            };
+            let undo = Undo::marked(*id, before, (urgent, important));
+            Ok(((new, undo), true))
+        })
+    }
+
     /// Moves the due date of these tasks to `date`, keeping each one's time, and returns them
     /// as they are now. One change for all; the same date is not a change. Also how to take
     /// it back, if any task moved.
@@ -271,6 +349,39 @@ impl Database {
         })?;
         let tasks = saved.ok_or(TaskError::NotFound)?;
         Ok((tasks, Undo::rescheduled(moved)))
+    }
+
+    /// Takes the task to a day, keeping its time and its rule, or to no date at all: that
+    /// drops the time too, and a task that repeats refuses (`RepeatsNeedADate`). One change,
+    /// and how to take it back unless the task was already there.
+    pub fn move_task_to_day(
+        &mut self,
+        id: &TaskId,
+        day: Option<Date>,
+    ) -> Result<(Task, Option<Undo>), TaskError> {
+        if let Some(day) = day {
+            let (mut tasks, undo) = self.reschedule(&[*id], day)?;
+            return tasks
+                .pop()
+                .map(|task| (task, undo))
+                .ok_or(TaskError::NotFound);
+        }
+        self.try_apply(|tx| {
+            let current = task::find(tx, id)?.ok_or(TaskError::NotFound)?;
+            let before = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            // A rule that cannot be read is still a rule.
+            if current.recurrence.is_some() || before.rule.0.is_some() {
+                return Err(TaskError::RepeatsNeedADate);
+            }
+            if current.due.is_none() {
+                return Ok(((current, None), false));
+            }
+            let new = changed(&current, TaskChange::Due(None));
+            task::write_detail(tx, &new)?;
+            let after = task::raw(tx, id)?.ok_or(TaskError::NotFound)?;
+            let undo = Undo::rescheduled(vec![(*id, before.due, after.due)]);
+            Ok(((new, undo), true))
+        })
     }
 
     /// Sets `deleted_at` on the task and its steps; none of them appears in `tasks` again.

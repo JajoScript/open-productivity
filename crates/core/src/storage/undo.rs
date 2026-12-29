@@ -207,7 +207,11 @@ pub(crate) fn run(
             let Some(raw) = task::raw(tx, &r.id)? else {
                 return Ok(None);
             };
-            if raw.completed_at.is_some() || raw.due != r.due || raw.rule != r.rule.1 {
+            if raw.completed_at.is_some()
+                || raw.due != r.due
+                || raw.rule != r.rule.1
+                || (r.progress.0 != r.progress.1 && raw.progress != r.progress.1)
+            {
                 return Ok(None);
             }
             let mut done = vec![r.id];
@@ -221,9 +225,22 @@ pub(crate) fn run(
             if r.rule.0 != r.rule.1 {
                 task::write_raw_rule(tx, &r.id, &r.rule.0)?;
             }
+            if r.progress.0 != r.progress.1 {
+                task::write_progress(tx, &r.id, &r.progress.0)?;
+            }
             task::write_next(tx, &r.id, r.next_id.as_ref())?;
             clear_dangling_next(tx, &r.id, r.next_was_there)?;
             Ok(Some(done))
+        }
+        Action::Progress { id, before, after } => {
+            let Some(raw) = task::raw(tx, id)? else {
+                return Ok(None);
+            };
+            if raw.completed_at.is_some() || raw.progress != *after {
+                return Ok(None);
+            }
+            task::write_progress(tx, id, before)?;
+            Ok(Some(vec![*id]))
         }
         Action::Deleted(gone) => Ok(restore(tx, gone)?.then(|| vec![gone.id])),
         Action::Rescheduled(moves) => {
@@ -238,6 +255,26 @@ pub(crate) fn run(
                 }
             }
             Ok((!done.is_empty()).then_some(done))
+        }
+        Action::Marked(marked) => {
+            let Some(current) = task::find(tx, &marked.id)? else {
+                return Ok(None);
+            };
+            // Each mark goes back only if the action changed it and it is still as left.
+            let back = |now: bool, before: bool, after: bool| {
+                if before != after && now == after {
+                    before
+                } else {
+                    now
+                }
+            };
+            let urgent = back(current.urgent, marked.before.0, marked.after.0);
+            let important = back(current.important, marked.before.1, marked.after.1);
+            if (urgent, important) == (current.urgent, current.important) {
+                return Ok(None);
+            }
+            task::write_marks(tx, &marked.id, urgent, important)?;
+            Ok(Some(vec![marked.id]))
         }
         Action::StepDeleted(gone) => Ok(restore_step(tx, gone)?.then(|| vec![gone.parent])),
     }

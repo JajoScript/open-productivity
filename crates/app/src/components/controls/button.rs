@@ -36,6 +36,8 @@ pub struct Action {
     /// What key does the same, at the right.
     hint: Option<SharedString>,
     width: Option<Pixels>,
+    /// The color of what it sits on, which the cut corner is painted with; the sheet if not said.
+    over: Option<Hsla>,
     disabled: bool,
     /// Takes the focus when it is drawn, once: where it goes after something that had it
     /// is gone.
@@ -53,6 +55,7 @@ impl Action {
             icon: None,
             hint: None,
             width: None,
+            over: None,
             disabled: false,
             autofocus: false,
             on_press: None,
@@ -83,6 +86,12 @@ impl Action {
 
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// It sits on something other than a sheet: the cut corner takes that color.
+    pub fn over(mut self, over: Hsla) -> Self {
+        self.over = Some(over);
         self
     }
 
@@ -145,7 +154,7 @@ impl RenderOnce for Action {
         let focused = focus_visible(&handle, window);
         let cut = self.kind == Kind::Primary && !self.disabled;
         // The corner is hidden with the color of the cell the action sits in.
-        let cover = color(p.sheet);
+        let cover = self.over.unwrap_or_else(|| color(p.sheet));
         // The primary action has no border: one in the color of the fill would outline
         // the corner that is cut away.
         let border = if self.kind != Kind::Primary || self.disabled {

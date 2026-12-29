@@ -5,6 +5,7 @@
 //! publishing.
 
 pub(crate) mod actions;
+pub(crate) mod commands;
 pub(crate) mod draw;
 mod export;
 #[cfg(test)]
@@ -32,7 +33,9 @@ use gpui_kit::{
 use open_productivity_core::task_lists::Summary;
 use open_productivity_core::{TaskId, ThemePreference};
 
-use self::actions::{NewTask, Numbered, OpenSettings, ToggleSidebar, UndoLast};
+use self::actions::{
+    NewTask, Numbered, OpenCommands, OpenSearch, OpenSettings, ToggleSidebar, UndoLast,
+};
 use self::draw::{clock_props, locale, sidebar_props, tones};
 use crate::app::background::Work;
 use crate::app::panel::Panel;
@@ -44,9 +47,9 @@ use crate::design::motion;
 use crate::design::theme::{self};
 use crate::screens::tasks::controls::row::RowFocus;
 use crate::screens::tasks::{
-    drag, list, motions, move_picker, reschedule, task_detail, task_panel,
+    board, drag, list, motions, move_picker, reschedule, task_detail, task_panel, view_switch,
 };
-use crate::screens::{home, layout, quick_add, sidebar, welcome};
+use crate::screens::{home, layout, palette, quick_add, search, sidebar, welcome};
 use crate::state::clock::Moment;
 use crate::state::export::Exporting;
 use crate::state::notices::Notice;
@@ -89,6 +92,10 @@ pub struct AppView {
     pub(crate) task_input: Entity<InputState>,
     /// The box to write a task in one line, and the line while it is closed.
     pub(crate) quick: quick_add::QuickState,
+    /// The palette of commands.
+    pub(crate) palette: palette::PaletteState,
+    /// The box to search the tasks.
+    pub(crate) search: search::SearchState,
     /// Another workspace is open: what was typed for the one before is dropped.
     clear_task: bool,
     clear_quick: bool,
@@ -110,8 +117,17 @@ pub struct AppView {
     /// What is being dragged, and what was measured of the screen to drop it.
     pub(crate) drag: Option<drag::DragState>,
     pub(crate) marks: drag::Marks,
+    /// What the zones of the board of a view keep between frames.
+    pub(crate) board: board::BoardState,
+    /// Days the range of the week view starts after today, and how many it showed last.
+    pub(crate) week_offset: i64,
+    pub(crate) week_days: usize,
+    /// The menu of views of the list, where there is no room for them in a row.
+    pub(crate) view_menu: view_switch::ViewMenu,
     /// What a screen reader is told of the last thing that was moved.
     pub(crate) announcement: SharedString,
+    /// The illustration of a list with nothing pending, and what it keeps between frames.
+    pub(crate) empty: list::EmptyState,
     /// What is arriving, leaving or unfolding on the screens of the tasks.
     pub(crate) motions: motions::Motions,
     /// The notices last drawn, to show them leaving.
@@ -218,6 +234,8 @@ impl AppView {
             }
         });
         let quick = quick_add::QuickState::new(window, cx, text::quick_placeholder(language));
+        let palette = palette::PaletteState::new(window, cx, text::commands_placeholder(language));
+        let search = search::SearchState::new(window, cx, text::search_placeholder(language));
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.system_appearance_changed(window.appearance(), cx);
         });
@@ -232,7 +250,7 @@ impl AppView {
             let view = view.clone();
             move |_: &ToggleSidebar, cx| {
                 view.update(cx, |this, cx| {
-                    if !this.quick.open {
+                    if !this.quick.open && !this.palette.open && !this.search.open {
                         this.toggle_sidebar(cx)
                     }
                 })
@@ -252,9 +270,31 @@ impl AppView {
         });
         App::on_action(cx, {
             let view = view.clone();
+            move |_: &OpenCommands, cx| {
+                // It opens on the next frame, which has the window.
+                view.update(cx, |this, cx| {
+                    this.palette.want_open = true;
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+        App::on_action(cx, {
+            let view = view.clone();
+            move |_: &OpenSearch, cx| {
+                // It opens on the next frame, which has the window.
+                view.update(cx, |this, cx| {
+                    this.search.want_open = true;
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+        App::on_action(cx, {
+            let view = view.clone();
             move |action: &Numbered, cx| {
                 view.update(cx, |this, cx| {
-                    if !this.quick.open {
+                    if !this.quick.open && !this.palette.open && !this.search.open {
                         this.numbered_shortcut(action.0, cx)
                     }
                 })
@@ -283,7 +323,7 @@ impl AppView {
             let view = view.clone();
             move |_: &OpenSettings, cx| {
                 view.update(cx, |this, cx| {
-                    if !this.quick.open {
+                    if !this.quick.open && !this.palette.open && !this.search.open {
                         this.go_to(Section::Settings, cx)
                     }
                 })
@@ -294,6 +334,7 @@ impl AppView {
         let moment = time();
         let panel = task_panel::PanelState::new(window, cx);
         let picker = move_picker::PickerState::new(window, cx);
+        let view_menu = view_switch::ViewMenu::new(window, cx);
         let toggle_focus = cx.focus_handle();
         let reschedule = cx.new(|cx| {
             let app = view.clone();
@@ -327,7 +368,7 @@ impl AppView {
         });
         let sidebar = cx.new(|_| {
             Panel::new(
-                sidebar_props(&session, "", &toggle_focus, &quick.new_task),
+                sidebar_props(&session, "", &toggle_focus, &palette.button),
                 view.clone(),
                 sidebar::build,
             )
@@ -426,6 +467,8 @@ impl AppView {
             clear_path: false,
             task_input,
             quick,
+            palette,
+            search,
             clear_task: false,
             clear_quick: false,
             task_scroll: ScrollHandle::default(),
@@ -440,7 +483,12 @@ impl AppView {
             picker,
             drag: None,
             marks: drag::Marks::default(),
+            board: board::BoardState::default(),
+            week_offset: 0,
+            week_days: 1,
+            view_menu,
             announcement: SharedString::default(),
+            empty: list::EmptyState::default(),
             motions: motions::Motions::default(),
             said: Vec::new(),
             toasts: toast::ToastState::new(cx),

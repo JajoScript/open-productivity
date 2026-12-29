@@ -14,7 +14,7 @@ use super::{Database, DatabaseError, MAX_COUNTER, State, read_state, record_chan
 use crate::workspace::{Device, Workspace};
 
 /// Migration N is at index N-1 and sets `user_version` to N.
-pub(super) const MIGRATIONS: [&str; 7] = [
+pub(super) const MIGRATIONS: [&str; 8] = [
     include_str!("../../../migrations/0001_setting.sql"),
     include_str!("../../../migrations/0002_sync.sql"),
     include_str!("../../../migrations/0003_task.sql"),
@@ -22,6 +22,7 @@ pub(super) const MIGRATIONS: [&str; 7] = [
     include_str!("../../../migrations/0005_task_group.sql"),
     include_str!("../../../migrations/0006_subtask.sql"),
     include_str!("../../../migrations/0007_recurrence.sql"),
+    include_str!("../../../migrations/0008_progress.sql"),
 ];
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;

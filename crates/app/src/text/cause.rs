@@ -3,14 +3,14 @@
 //! What a notice says, by cause.
 
 use super::{
-    create_workspace, date_short, list_title, lower_first, pick, repeat_summary, stamp,
-    time_of_day, today, tomorrow,
+    create_workspace, date_short, list_title, lower_first, pick, quadrant_name, repeat_summary,
+    stamp, time_of_day, today, tomorrow,
 };
 use crate::state::TaskList;
 use crate::state::cause::{Cause, ProblemKind};
 use crate::state::undo::Undoable;
 use open_productivity_core::dates::Date;
-use open_productivity_core::{Due, Language, Recurrence, Weekday};
+use open_productivity_core::{Due, Language, Quadrant, Recurrence, Weekday};
 
 /// The message for a notice. Rendered when drawn, so it follows the language.
 pub fn cause(l: Language, c: &Cause) -> String {
@@ -299,6 +299,44 @@ pub fn cause(l: Language, c: &Cause) -> String {
                 (Language::En, n) => format!("Rescheduled: {n} tasks to {when}."),
             }
         }
+        Cause::Unscheduled { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!("Sin fecha: «{title}»."),
+                Language::En => format!("No date: “{title}”."),
+            }
+        }
+        Cause::KeepsItsDate { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!(
+                    "«{title}» se repite y necesita una fecha: no puede quedar sin fecha."
+                ),
+                Language::En => format!(
+                    "“{title}” repeats and needs a date: it cannot be left without one."
+                ),
+            }
+        }
+        Cause::Marked {
+            title,
+            urgent,
+            important,
+        } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            let to = quadrant_name(l, Quadrant::of(*urgent, *important));
+            match l {
+                Language::Es => format!("Movida a {to}: «{title}»."),
+                Language::En => format!("Moved to {to}: “{title}”."),
+            }
+        }
+        Cause::Progressed { title, column } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            let to = super::progress_column(l, *column);
+            match l {
+                Language::Es => format!("Movida a {to}: «{title}»."),
+                Language::En => format!("Moved to {to}: “{title}”."),
+            }
+        }
         Cause::Undone(what) => undone(l, what),
         Cause::TooLate => pick(
             l,
@@ -399,6 +437,18 @@ fn undone(l: Language, what: &Undoable) -> String {
         }
         (Language::Es, Undoable::Rescheduled(n)) => {
             format!("Deshecho: {n} tareas recuperaron su fecha.")
+        }
+        (Language::Es, Undoable::Marked(t)) => {
+            format!("Deshecho: «{}» volvió a su cuadrante.", quoted(t))
+        }
+        (Language::En, Undoable::Marked(t)) => {
+            format!("Undone: “{}” is back in its quadrant.", quoted(t))
+        }
+        (Language::Es, Undoable::Progressed(t)) => {
+            format!("Deshecho: «{}» volvió a su columna.", quoted(t))
+        }
+        (Language::En, Undoable::Progressed(t)) => {
+            format!("Undone: “{}” is back in its column.", quoted(t))
         }
         (Language::En, Undoable::Rescheduled(1)) => "Undone: the task has its date back.".into(),
         (Language::En, Undoable::Rescheduled(n)) => {

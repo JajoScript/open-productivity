@@ -43,6 +43,10 @@ pub(crate) struct Motions {
     pub(crate) picker: Transition,
     /// The box to write a task in one line.
     pub(crate) quick: Transition,
+    /// The palette of commands.
+    pub(crate) palette: Transition,
+    /// The box to search the tasks.
+    pub(crate) search: Transition,
     pub(crate) menu: Transition,
     /// The group whose menu is open, or was until it began to leave.
     pub(crate) menu_of: Option<GroupId>,

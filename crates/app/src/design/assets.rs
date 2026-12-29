@@ -9,7 +9,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 use crate::design::logo;
 
-icon_assets!(Extra, [House]);
+icon_assets!(Extra, [Columns3, Grid2x2, House, List, SquareKanban]);
 
 pub struct AppAssets;
 

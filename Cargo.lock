@@ -5146,6 +5146,7 @@ dependencies = [
  "open-productivity-core",
  "sys-locale",
  "tempfile",
+ "tiny-skia",
 ]
 
 [[package]]

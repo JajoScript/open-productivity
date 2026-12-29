@@ -74,7 +74,7 @@ pub fn scheduled(tasks: &[Task], _today: Date) -> Vec<(Date, Vec<&Task>)> {
 }
 
 /// The manual order. Positions repeat between groups, and then the older task goes first.
-fn manual(task: &Task) -> (i64, i64, TaskId) {
+pub(crate) fn manual(task: &Task) -> (i64, i64, TaskId) {
     (task.position, task.created_at, task.id)
 }
 
@@ -198,7 +198,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::domain::task::Due;
+    use crate::domain::task::{Due, Progress};
 
     const TODAY: Date = date(2026, 12, 30);
 
@@ -208,6 +208,7 @@ mod tests {
             title: title.into(),
             created_at,
             completed_at: None,
+            progress: Progress::Todo,
             note: String::new(),
             due: due.map(|(date, hour)| Due {
                 date,

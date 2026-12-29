@@ -960,7 +960,7 @@ fn write_schema_6(file: &Path, ws: &Workspace, author: &Device) -> Vec<Vec<Value
 }
 
 fn assert_migrated(db: &Database, before: &[Vec<Value>]) {
-    assert_eq!(user_version(&db.conn).unwrap(), 7);
+    assert_eq!(user_version(&db.conn).unwrap(), 8);
     // Not one value of what was there changed, and nothing repeats.
     assert_eq!(rows(&db.conn, SCHEMA_6_COLUMNS), before);
     let new = rows(&db.conn, "repeat_rule, repeat_from, next_id");

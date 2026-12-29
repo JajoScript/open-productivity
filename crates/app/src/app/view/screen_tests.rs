@@ -1293,14 +1293,20 @@ fn the_window_corners_are_round_unless_they_touch_a_docked_edge(cx: &mut TestApp
 mod choose;
 mod date_picker;
 mod drag;
+#[cfg(test)]
+mod eisenhower;
+mod empty_lists;
 mod export;
 #[cfg(test)]
 mod focus;
 mod groups;
 mod home_widgets;
+mod kanban;
 mod lists;
 mod motion;
 mod motion_rows;
+#[cfg(test)]
+mod palette;
 #[cfg(test)]
 mod quick_add;
 #[cfg(test)]
@@ -1308,9 +1314,12 @@ mod recent;
 #[cfg(test)]
 mod repeat;
 #[cfg(test)]
+mod search;
+#[cfg(test)]
 mod subtasks;
 mod sync;
 #[cfg(test)]
 mod task_detail;
 mod tasks;
 mod undo;
+mod week;

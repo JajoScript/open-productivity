@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::domain::dates::Date;
 use crate::domain::group::GroupId;
 use crate::domain::recurrence::Recurrence;
-use crate::domain::task::{Due, Raw, RawDue, RawRule, Task, TaskId};
+use crate::domain::task::{Due, Progress, Raw, RawDue, RawRule, Task, TaskId};
 use crate::storage::database::{now_millis, uuid_column};
 use crate::storage::subtask;
 
@@ -33,6 +33,7 @@ pub(crate) fn insert(
         title: title.to_string(),
         created_at: now_millis(),
         completed_at: None,
+        progress: Progress::Todo,
         note: String::new(),
         due: None,
         urgent: false,
@@ -57,7 +58,7 @@ pub(crate) fn insert(
 }
 
 const COLUMNS: &str = "id, title, created_at, completed_at, note, due_date, due_time, urgent, \
-     important, group_id, position, repeat_rule, repeat_from";
+     important, group_id, position, repeat_rule, repeat_from, progress";
 
 pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     let mut stmt = conn.prepare(&format!(
@@ -102,6 +103,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Task> {
         title: r.get(1)?,
         created_at: r.get(2)?,
         completed_at: r.get(3)?,
+        progress: Progress::from_text(&r.get::<_, String>(13)?),
         note: r.get(4)?,
         due: date.map(|date| Due { date, time }),
         urgent: r.get(7)?,
@@ -150,6 +152,21 @@ pub(crate) fn write_detail(tx: &Transaction, task: &Task) -> rusqlite::Result<()
     Ok(())
 }
 
+/// Saves only the two marks, so a date or a rule that cannot be read stays untouched.
+pub(crate) fn write_marks(
+    tx: &Transaction,
+    id: &TaskId,
+    urgent: bool,
+    important: bool,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET urgent = ?2, important = ?3, updated_at = ?4
+         WHERE id = ?1 AND parent_id IS NULL",
+        params![id.to_string(), urgent, important, now_millis()],
+    )?;
+    Ok(())
+}
+
 /// Marks the task and its steps as deleted, at the same moment; `false` if there was no
 /// task to mark. Steps deleted before keep their own moment.
 pub(crate) fn mark_deleted(tx: &Transaction, id: &TaskId) -> rusqlite::Result<bool> {
@@ -190,6 +207,19 @@ pub(crate) fn write_completed(
     tx.execute(
         "UPDATE task SET completed_at = ?2, updated_at = ?3 WHERE id = ?1 AND parent_id IS NULL",
         params![id.to_string(), at, now_millis()],
+    )?;
+    Ok(())
+}
+
+/// `progress` as saved, known or not.
+pub(crate) fn write_progress(
+    tx: &Transaction,
+    id: &TaskId,
+    progress: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE task SET progress = ?2, updated_at = ?3 WHERE id = ?1 AND parent_id IS NULL",
+        params![id.to_string(), progress, now_millis()],
     )?;
     Ok(())
 }
@@ -238,12 +268,13 @@ pub(crate) fn write_next(
 /// `None` if the task does not exist or was deleted.
 pub(crate) fn raw(conn: &Connection, id: &TaskId) -> rusqlite::Result<Option<Raw>> {
     conn.query_row(
-        "SELECT completed_at, due_date, due_time, repeat_rule, repeat_from FROM task
+        "SELECT completed_at, due_date, due_time, repeat_rule, repeat_from, progress FROM task
          WHERE id = ?1 AND parent_id IS NULL AND deleted_at IS NULL",
         [id.to_string()],
         |r| {
             Ok(Raw {
                 completed_at: r.get(0)?,
+                progress: r.get(5)?,
                 due: (r.get(1)?, r.get(2)?),
                 rule: (r.get(3)?, r.get(4)?),
             })

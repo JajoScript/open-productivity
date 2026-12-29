@@ -99,6 +99,8 @@ pub const PANEL_WIDTH: f32 = 200.;
 pub const PANEL_OVERLAY_WIDTH: f32 = 240.;
 /// The least a list of tasks takes with something beside it.
 pub const LIST_MIN_WIDTH: f32 = 440.;
+/// The least a column of a day takes in the week view.
+pub const WEEK_DAY_MIN_WIDTH: f32 = 150.;
 /// The detail of a task when it sits beside the list.
 pub const DETAIL_WIDTH: f32 = 360.;
 pub const TIME_WIDTH: f32 = 100.;
@@ -109,6 +111,10 @@ pub const REPEAT_MENU_HEIGHT: f32 = 240.;
 pub const CALENDAR_WIDTH: f32 = 280.;
 /// One option of a segmented control.
 pub const SEGMENT_WIDTH: f32 = 96.;
+/// A segment of the views of a list, with its icon: "Eisenhower" fits in it.
+pub const VIEW_SEGMENT_WIDTH: f32 = 114.;
+/// Room the title of a list keeps beside its views: "Programadas" whole.
+pub const VIEW_TITLE_WIDTH: f32 = 264.;
 /// An action of the welcome, and the narrowest it gets beside the other one.
 pub const ACTION_WIDTH: f32 = 216.;
 pub const ACTION_WIDTH_MIN: f32 = 168.;
@@ -128,6 +134,15 @@ pub const DIALOG_WIDTH: f32 = 440.;
 /// The box to write a task in one line, and how far from the top of the window it sits.
 pub const QUICK_WIDTH: f32 = 560.;
 pub const QUICK_TOP: f32 = 76.;
+/// The results of a search: a row with the task only, one with where it matched, and the
+/// heading of pending and of completed.
+pub const SEARCH_ROW: f32 = 36.;
+pub const SEARCH_ROW_TALL: f32 = 56.;
+pub const SEARCH_HEADING: f32 = 28.;
+/// The most the results take before they scroll.
+pub const SEARCH_LIST_HEIGHT: f32 = 320.;
+/// The line under a search that says what Enter does.
+pub const SEARCH_FOOTER: f32 = 40.;
 
 // Widgets of Home.
 /// The big number of a widget, and where the window leaves less room for it.

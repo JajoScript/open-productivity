@@ -26,7 +26,14 @@ use crate::text;
 
 actions!(
     open_productivity,
-    [ToggleSidebar, OpenSettings, NewTask, UndoLast]
+    [
+        ToggleSidebar,
+        OpenSettings,
+        NewTask,
+        UndoLast,
+        OpenCommands,
+        OpenSearch
+    ]
 );
 
 /// Ctrl and a number: on the welcome it opens the recent workspace at that row, and with one
@@ -44,6 +51,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-n", NewTask, None),
+        KeyBinding::new("ctrl-shift-p", OpenCommands, None),
+        KeyBinding::new("ctrl-f", OpenSearch, None),
         // Wherever the focus is, even nowhere. In a field with text the action goes on to the
         // field's own Ctrl+Z.
         KeyBinding::new("ctrl-z", UndoLast, None),
@@ -303,6 +312,7 @@ impl AppView {
             }
             self.clear_task = true;
             self.clear_quick = true;
+            self.search.forget();
             self.detail = None;
             self.reset_list(cx);
             // Data that is in no copy yet goes out at once.

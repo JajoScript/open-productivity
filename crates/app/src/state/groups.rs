@@ -2,11 +2,12 @@
 
 //! The groups of the open workspace.
 
-use open_productivity_core::{Group, GroupError, GroupId};
+use open_productivity_core::{Group, GroupError, GroupId, TaskView};
 
 use super::Session;
 use super::cause::Cause;
 use super::notices::Notice;
+use crate::state::TaskList;
 use crate::text;
 
 impl Session {
@@ -36,6 +37,51 @@ impl Session {
             self.prefs.expanded_groups.retain(|other| *other != id);
         }
         self.save_prefs();
+    }
+
+    /// How the list is shown, as it was left: a list if none was chosen, or if it is a group
+    /// that is not there any more.
+    pub fn task_view(&self, list: TaskList) -> TaskView {
+        let Some(key) = self.view_key(list) else {
+            return TaskView::List;
+        };
+        let view = self.prefs.task_view(&key);
+        // A week saved for Today (by hand or by another version) is read as a list.
+        if list == TaskList::Today && !view.fits_today() {
+            return TaskView::List;
+        }
+        view
+    }
+
+    /// The views the list offers.
+    pub fn task_views(&self, list: TaskList) -> Vec<TaskView> {
+        TaskView::ALL
+            .into_iter()
+            .filter(|view| list != TaskList::Today || view.fits_today())
+            .collect()
+    }
+
+    pub fn set_task_view(&mut self, list: TaskList, view: TaskView) {
+        let Some(key) = self.view_key(list) else {
+            return;
+        };
+        if self.prefs.set_task_view(&key, view) {
+            self.save_prefs();
+        }
+    }
+
+    /// What the view of a list is remembered by; none for a group that is gone.
+    fn view_key(&self, list: TaskList) -> Option<String> {
+        Some(match list {
+            TaskList::Today => "today".into(),
+            TaskList::Inbox => "inbox".into(),
+            TaskList::Scheduled => "scheduled".into(),
+            TaskList::All => "all".into(),
+            TaskList::Group(id) => {
+                self.group(id)?;
+                id.to_string()
+            }
+        })
     }
 
     /// A refused name is for whoever asked to tell; a failure to save is told here.
@@ -73,8 +119,13 @@ impl Session {
         let deleted = self.group_changed(deleted).is_ok();
         if deleted {
             // Only these: the others may be of another workspace.
+            let mut views = false;
             for id in gone {
                 self.set_expanded(id, false);
+                views |= self.prefs.set_task_view(&id.to_string(), TaskView::List);
+            }
+            if views {
+                self.save_prefs();
             }
         }
         deleted
