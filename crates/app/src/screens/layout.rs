@@ -6,6 +6,7 @@
 //! The rule is the same everywhere: the lettering, the clock and the fields shrink first,
 //! then cells stack, and what still does not fit scrolls. The screens never clip.
 
+use crate::components::squares;
 use crate::design::cells::{PYTHON_COLUMNS, PYTHON_ROWS};
 use crate::design::lettering::{self, CLOCK, LOGO, WORDMARK};
 use crate::design::scale::*;
@@ -381,14 +382,11 @@ pub struct Home {
     pub top_h: f32,
     pub field_w: f32,
     pub field_h: f32,
-    /// Width of the workspace cell, or `None` when it takes the whole row.
-    pub info_w: Option<f32>,
 }
 
 /// `w` × `h` is the area right of the sidebar.
 pub fn home(w: f32, h: f32) -> Home {
     let stacked = w < 480.;
-    let info_w = (w >= 700.).then_some(540.);
     if stacked {
         let clock_h = ((w - 2. * CLOCK_PAD_X - 1.) / clock_ratio())
             .clamp(28., 64.)
@@ -402,7 +400,6 @@ pub fn home(w: f32, h: f32) -> Home {
             top_h: CLOCK_PAD_TOP + clock_h + CLOCK_PAD_BOTTOM + 1. + field_h + AXIS_HEIGHT + 2.,
             field_w: w,
             field_h,
-            info_w,
         };
     }
     let clock_w = (w * 0.301).clamp(216., 300.).round();
@@ -423,7 +420,87 @@ pub fn home(w: f32, h: f32) -> Home {
         top_h,
         field_w: (w - clock_w - 1.).max(0.),
         field_h: top_h - AXIS_HEIGHT - 1.,
-        info_w,
+    }
+}
+
+/// The strip with the workspace, at the foot of Home, when its name and its button fit side
+/// by side.
+pub const HOME_FOOTER: f32 = 63.;
+/// The grid left between the widgets and the strip, in a tall window: room for a notice
+/// over the screen without pushing the strip out of sight.
+const HOME_GRID: f32 = 56.;
+/// The least height of a widget: under it the screen scrolls.
+pub const WIDGET_MIN_H: f32 = 360.;
+const WIDGET_MAX_H: f32 = 400.;
+/// A line of the text under a number.
+const TEXT_LINE_HEIGHT: f32 = 23.;
+/// What a widget has besides its chart: its head, the number and the link, the gaps
+/// between them and the space over and under.
+const WIDGET_FIXED: f32 = 2. * PANEL_PAD + 20. + 32. + 3. * ITEM_GAP;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Widgets {
+    /// One over the other instead of side by side.
+    pub stacked: bool,
+    pub pending_w: f32,
+    pub overdue_w: f32,
+    pub h: f32,
+    /// Space at the sides of each.
+    pub pad: f32,
+    pub number_px: f32,
+    /// The text of the pending widget goes under its number, in up to this many lines.
+    pub text_below: bool,
+    /// Squares a column of the days may have.
+    pub columns: usize,
+    /// Pixels a line of the rows has for its squares, and their "+n".
+    pub row_room: f32,
+    /// The date of the oldest overdue goes short, to stay beside the number.
+    pub short: bool,
+    /// The workspace and its button, one over the other.
+    pub footer_stacked: bool,
+}
+
+/// `w` × `h` is the area right of the sidebar; `top_h` the height of the clock and the field.
+pub fn widgets(w: f32, h: f32, top_h: f32) -> Widgets {
+    let stacked = w < 500.;
+    let (pending_w, overdue_w) = if stacked {
+        (w, w)
+    } else {
+        let pending = if w >= 900. { w * 0.59 } else { w * 0.5 }.round();
+        (pending, w - pending)
+    };
+    let narrow = pending_w.min(overdue_w) < 340.;
+    let pad = if narrow { MARGIN_NARROW } else { MARGIN };
+    let number_px = if narrow {
+        TEXT_WIDGET_NUMBER_NARROW
+    } else {
+        TEXT_WIDGET_NUMBER
+    };
+    let h = if stacked {
+        WIDGET_MIN_H
+    } else {
+        (h - top_h - HOME_FOOTER - HOME_GRID).clamp(WIDGET_MIN_H, WIDGET_MAX_H)
+    };
+    let text_below = pending_w - 2. * pad < 400.;
+    // Three lines of text: the two it has and one more where a count is long.
+    let text_h = if text_below {
+        LABEL_GAP + 3. * TEXT_LINE_HEIGHT
+    } else {
+        0.
+    };
+    let room = h - WIDGET_FIXED - number_px - text_h - squares::COLUMNS_FIXED;
+    Widgets {
+        stacked,
+        pending_w,
+        overdue_w,
+        h,
+        pad,
+        number_px,
+        text_below,
+        columns: squares::fit(room),
+        row_room: overdue_w - 2. * pad - CHART_LABEL_WIDTH - CHART_COUNT_WIDTH - 2. * CONTROL_GAP,
+        short: overdue_w < 340.,
+        footer_stacked: w < 560.,
     }
 }
 
@@ -543,7 +620,6 @@ mod tests {
         assert_eq!(h.clock_h, ((300. - 49.) / clock_ratio()).floor());
         assert!((h.field_w - 715.).abs() <= 1., "{}", h.field_w);
         assert_eq!(h.field_h, 221.);
-        assert_eq!(h.info_w, Some(540.));
 
         let s = settings(1016.);
         assert!(!s.stacked_groups && !s.stacked_rows);
@@ -667,8 +743,6 @@ mod tests {
         assert!(stacked.stacked);
         assert_eq!(stacked.clock_w, 479.);
         assert!(stacked.top_h > stacked.field_h);
-        assert_eq!(home(699., 600.).info_w, None);
-        assert_eq!(home(700., 600.).info_w, Some(540.));
     }
 
     #[test]
@@ -704,5 +778,45 @@ mod tests {
         // window has.
         let narrowest = areas().iter().map(|(w, _)| *w).fold(f32::MAX, f32::min);
         assert!(narrowest - 2. * MARGIN >= 3. * SEGMENT_WIDTH, "{narrowest}");
+    }
+
+    #[test]
+    fn widgets_sit_side_by_side_from_500_and_stack_below() {
+        let wide = widgets(1016., 726., home(1016., 726.).top_h);
+        assert!(!wide.stacked && !wide.text_below);
+        assert_eq!(wide.pending_w + wide.overdue_w, 1016.);
+        assert_eq!(wide.h, 361.);
+        assert!(wide.columns >= 6, "{}", wide.columns);
+        let small = widgets(536., 446., home(536., 446.).top_h);
+        assert!(!small.stacked && small.text_below && small.short);
+        assert_eq!(small.h, WIDGET_MIN_H, "what does not fit scrolls");
+        assert!(small.columns >= 2, "{}", small.columns);
+        assert!(small.row_room >= 30., "{}", small.row_room);
+        let narrow = widgets(499., 600., home(499., 600.).top_h);
+        assert!(narrow.stacked);
+        assert_eq!((narrow.pending_w, narrow.overdue_w), (499., 499.));
+    }
+
+    #[test]
+    fn the_widgets_never_need_more_than_the_height_they_are_given() {
+        for w in (480..1400).step_by(20) {
+            for h in (400..900).step_by(50) {
+                let (w, h) = (w as f32, h as f32);
+                let lay = widgets(w, h, home(w, h).top_h);
+                assert!((WIDGET_MIN_H..=WIDGET_MAX_H).contains(&lay.h), "{w}x{h}");
+                // The chart of columns, the text and the rest add up to the height.
+                let text = if lay.text_below {
+                    LABEL_GAP + 3. * TEXT_LINE_HEIGHT
+                } else {
+                    0.
+                };
+                let used = WIDGET_FIXED
+                    + lay.number_px
+                    + text
+                    + squares::COLUMNS_FIXED
+                    + squares::fit(1000.).min(lay.columns) as f32 * 16.;
+                assert!(used <= lay.h + 4., "{w}x{h}: {used} > {}", lay.h);
+            }
+        }
     }
 }

@@ -28,6 +28,7 @@ use gpui_kit::{
     Window, WindowAppearance,
 };
 
+use open_productivity_core::task_lists::Summary;
 use open_productivity_core::{TaskId, ThemePreference};
 
 use self::actions::{NewTask, Numbered, OpenSettings, ToggleSidebar};
@@ -141,6 +142,10 @@ pub struct AppView {
     sidebar: Entity<Panel<sidebar::SidebarProps>>,
     pub(crate) clock: Entity<Panel<home::ClockProps>>,
     pub(crate) axis: Entity<Panel<home::AxisProps>>,
+    pub(crate) pending: Entity<Panel<home::PendingProps>>,
+    pub(crate) overdue: Entity<Panel<home::OverdueProps>>,
+    /// The counts of Home, with the reading of the tasks and the day they were made for.
+    pub(crate) summary: Option<((u64, open_productivity_core::dates::Date), Summary)>,
     pub(crate) logo: Entity<Panel<welcome::LogoProps>>,
     _subscription: Subscription,
     _export_subscription: Subscription,
@@ -311,6 +316,30 @@ impl AppView {
                 home::build_axis,
             )
         });
+        let widgets = layout::widgets(0., 0., 0.);
+        let pending = cx.new(|_| {
+            Panel::new(
+                home::PendingProps {
+                    language,
+                    today: moment.minute().0,
+                    summary: None,
+                    lay: widgets,
+                },
+                view.clone(),
+                home::build_pending,
+            )
+        });
+        let overdue = cx.new(|_| {
+            Panel::new(
+                home::OverdueProps {
+                    language,
+                    summary: None,
+                    lay: widgets,
+                },
+                view.clone(),
+                home::build_overdue,
+            )
+        });
         let logo = cx.new(|_| {
             Panel::new(
                 welcome::LogoProps {
@@ -401,6 +430,9 @@ impl AppView {
             sidebar,
             clock,
             axis,
+            pending,
+            overdue,
+            summary: None,
             logo,
             _subscription: subscription,
             _export_subscription: export_subscription,

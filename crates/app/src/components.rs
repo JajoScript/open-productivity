@@ -7,3 +7,5 @@ pub(crate) mod cell_field;
 pub(crate) mod controls;
 pub(crate) mod date_picker;
 pub(crate) mod parts;
+pub(crate) mod squares;
+pub(crate) mod widget;
