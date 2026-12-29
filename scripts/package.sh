@@ -28,7 +28,7 @@ OUT=$3
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-VERSION=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)" *$/\1/p}' "$ROOT/Cargo.toml")
+VERSION=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' "$ROOT/Cargo.toml")
 [[ -n "$VERSION" ]] || fail "no se pudo leer la versión de Cargo.toml."
 
 case "$PLATFORM" in
@@ -53,7 +53,7 @@ if [[ "$PLATFORM" == "windows" ]]; then
 Open Productivity $VERSION para Windows
 
 Uso: descomprime la carpeta donde quieras y abre open-productivity.exe.
-No necesita instalación.
+No necesita instalación. Funciona en Windows 10 (versión 1903) o posterior.
 
 Windows puede mostrar "Windows protegió su PC" porque el ejecutable no está firmado.
 Pulsa "Más información" y luego "Ejecutar de todas formas".

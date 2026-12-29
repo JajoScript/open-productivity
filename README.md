@@ -10,7 +10,7 @@ Versión 0.2, en desarrollo. Tiene workspaces (una carpeta elegida por ti, que p
 
 Los ejecutables salen de la página de [publicaciones](https://github.com/JajoScript/open-productivity/releases) del repositorio. No necesitan instalación ni compilar. Cada publicación trae `SHA256SUMS.txt` para comprobar la descarga (`sha256sum --check SHA256SUMS.txt` en Linux, `Get-FileHash` en PowerShell).
 
-**Windows (64 bits)**
+**Windows 10 (versión 1903) o posterior, de 64 bits**
 
 1. Descarga `open-productivity-<versión>-windows-x64.zip` y descomprímelo donde quieras.
 2. Abre `open-productivity.exe`.
