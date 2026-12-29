@@ -9,6 +9,7 @@ mod drag;
 mod drop_target;
 mod home;
 mod layout;
+mod motions;
 mod move_picker;
 mod panel;
 mod parts;
@@ -146,7 +147,7 @@ pub struct AppView {
     /// What a screen reader is told of the last thing that was moved.
     announcement: SharedString,
     /// What is arriving, leaving or unfolding on the screens of the tasks.
-    motions: transitions::Motions,
+    motions: motions::Motions,
     /// The notices last drawn, to show them leaving.
     said: Vec<Notice>,
     /// The task whose detail is shown.
@@ -400,7 +401,7 @@ impl AppView {
             drag: None,
             marks: drag::Marks::default(),
             announcement: SharedString::default(),
-            motions: transitions::Motions::default(),
+            motions: motions::Motions::default(),
             said: Vec::new(),
             detail: None,
             work,

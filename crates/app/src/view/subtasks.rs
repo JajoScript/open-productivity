@@ -28,12 +28,13 @@ use open_productivity_core::{Subtask, Task, TaskId};
 use super::AppView;
 use super::controls::{CheckBox, Glyph, IconButton, Line, focus_line, focus_visible};
 use super::drag::{DragSource, Dragged, Mark};
+use super::motions::StepFace;
 use super::parts::{breakable_name, label_text};
 use super::scale::*;
 use super::task_detail::{TaskDetail, one_line, redraw_on_new_width};
 use super::tasks::paste_in_one_line;
 use super::ticks::{Epoch, Ticker, check_square};
-use super::transitions::{self, StepFace};
+use super::transitions;
 use crate::text;
 use crate::theme::{self, Palette, color};
 

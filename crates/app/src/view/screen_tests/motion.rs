@@ -10,8 +10,9 @@ use super::groups::{group, open as open_groups, seed};
 use super::tasks::{add, block_saving, click, has_focus, key, on_tasks, row};
 use super::*;
 use crate::state::{Section, TaskList};
+use crate::view::motions::FoldKey;
 use crate::view::task_panel::{group_chevron_id, group_row_id};
-use crate::view::transitions::{FoldKey, MovingInTests};
+use crate::view::transitions::MovingInTests;
 
 const HALF: Duration = Duration::from_millis(60);
 const DONE: Duration = Duration::from_millis(400);
