@@ -913,7 +913,8 @@ impl AppView {
                 .v_flex()
                 .items_center()
                 .pt(px(top))
-                .bg(color(p.ink).opacity(0.5 * arrived))
+                // It dims what is behind in both themes: the dark ink of the light one.
+                .bg(color(theme::LIGHT.ink).opacity(0.5 * arrived))
                 .occlude()
                 .child(dialog)
                 .children(said.map(|said| {
