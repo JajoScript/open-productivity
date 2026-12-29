@@ -2,7 +2,7 @@
 
 //! How a task repeats.
 
-use super::{date_short, pick, weekday_short};
+use super::{date_short, month_name, pick, weekday_name, weekday_short};
 use open_productivity_core::dates::Date;
 use open_productivity_core::recurrence;
 use open_productivity_core::{Every, Language, Recurrence, Weekday};
@@ -56,20 +56,31 @@ pub fn repeat_every_day(l: Language) -> &'static str {
     pick(l, "Cada día", "Every day")
 }
 
-pub fn repeat_every_week(l: Language) -> &'static str {
-    pick(l, "Cada semana", "Every week")
+/// The options of the menu, each whole: "Cada semana, el martes", "Every week, on Tuesday".
+pub fn repeat_option_week(l: Language, day: Weekday) -> String {
+    let name = weekday_name(l, day).to_lowercase();
+    match l {
+        Language::Es => format!("Cada semana, el {name}"),
+        Language::En => format!("Every week, on {}", weekday_name(l, day)),
+    }
 }
 
-pub fn repeat_every_month(l: Language) -> &'static str {
-    pick(l, "Cada mes", "Every month")
+pub fn repeat_option_month(l: Language, day: u8) -> String {
+    match l {
+        Language::Es => format!("Cada mes, el día {day}"),
+        Language::En => format!("Every month, on the {}", ordinal(day)),
+    }
 }
 
-pub fn repeat_every_year(l: Language) -> &'static str {
-    pick(l, "Cada año", "Every year")
+pub fn repeat_option_year(l: Language, month: u8, day: u8) -> String {
+    match l {
+        Language::Es => format!("Cada año, el {day} de {}", month_name(l, month)),
+        Language::En => format!("Every year, on {} {day}", month_name(l, month)),
+    }
 }
 
-pub fn repeat_customize(l: Language) -> &'static str {
-    pick(l, "Personalizar…", "Customize…")
+pub fn repeat_other(l: Language) -> &'static str {
+    pick(l, "Otra frecuencia…", "Other frequency…")
 }
 
 pub fn repeat_marked(l: Language) -> &'static str {
@@ -84,16 +95,124 @@ pub fn repeat_days(l: Language) -> &'static str {
     pick(l, "Días", "Days")
 }
 
-pub fn repeat_count_from(l: Language) -> &'static str {
-    pick(l, "Contar desde", "Count from")
+pub fn repeat_less(l: Language) -> &'static str {
+    pick(l, "Disminuir", "Decrease")
 }
 
-pub fn repeat_from_due(l: Language) -> &'static str {
-    pick(l, "La fecha prevista", "The due date")
+pub fn repeat_more(l: Language) -> &'static str {
+    pick(l, "Aumentar", "Increase")
 }
 
-pub fn repeat_from_done(l: Language) -> &'static str {
-    pick(l, "El día en que se completa", "The day it is completed")
+/// The question over the two ways of counting.
+pub fn repeat_when_done(l: Language) -> &'static str {
+    pick(
+        l,
+        "Si la completas antes o después",
+        "If you complete it early or late",
+    )
+}
+
+pub fn repeat_keep_dates(l: Language) -> &'static str {
+    pick(l, "Mantener las fechas", "Keep the dates")
+}
+
+pub fn repeat_count_from_done(l: Language) -> &'static str {
+    pick(
+        l,
+        "Contar desde que la completo",
+        "Count from when I complete it",
+    )
+}
+
+pub fn repeat_upcoming(l: Language) -> &'static str {
+    pick(l, "Próximas fechas", "Upcoming dates")
+}
+
+pub fn repeat_if_today(l: Language) -> &'static str {
+    pick(
+        l,
+        "Si la completas hoy, la siguiente será",
+        "If you complete it today, the next one will be",
+    )
+}
+
+/// Why a date is not the day of the rule: "porque febrero no tiene 29".
+pub fn repeat_adjusted(l: Language, month: u8, wanted: u8) -> String {
+    match l {
+        Language::Es => format!("porque {} no tiene {wanted}", month_name(l, month)),
+        Language::En => format!(
+            "because {} has no {}",
+            month_name(l, month),
+            ordinal(wanted)
+        ),
+    }
+}
+
+/// What "Keep the dates" does with this rule, on the dates the rule says.
+pub fn repeat_keep_explained(
+    l: Language,
+    rule: &Recurrence,
+    first: Weekday,
+    due: Option<Date>,
+) -> String {
+    match (&rule.every, l) {
+        (Every::Days, Language::Es) => match due {
+            Some(due) => format!("La siguiente se cuenta desde el {}.", date_short(l, due)),
+            None => "La siguiente se cuenta desde la fecha prevista.".into(),
+        },
+        (Every::Days, Language::En) => match due {
+            Some(due) => format!("The next one is counted from {}.", date_short(l, due)),
+            None => "The next one is counted from the due date.".into(),
+        },
+        (Every::Weeks(days), _) => {
+            let days = in_week_order(days, first);
+            let names: Vec<String> = days
+                .iter()
+                .map(|day| match l {
+                    Language::Es => weekday_name(l, *day).to_lowercase(),
+                    Language::En => weekday_name(l, *day).to_string(),
+                })
+                .collect();
+            let or = pick(l, "o", "or");
+            let list = match names.as_slice() {
+                [] => String::new(),
+                [one] => one.clone(),
+                [rest @ .., last] => format!("{} {or} {last}", rest.join(", ")),
+            };
+            match l {
+                Language::Es => format!("La siguiente sigue siendo {list}."),
+                Language::En => format!("The next one is still {list}."),
+            }
+        }
+        (Every::Months { day }, Language::Es) => format!("La siguiente sigue siendo el día {day}."),
+        (Every::Months { day }, Language::En) => {
+            format!("The next one is still the {}.", ordinal(*day))
+        }
+        (Every::Years { month, day }, Language::Es) => format!(
+            "La siguiente sigue siendo el {day} de {}.",
+            month_name(l, *month)
+        ),
+        (Every::Years { month, day }, Language::En) => {
+            format!("The next one is still {} {day}.", month_name(l, *month))
+        }
+    }
+}
+
+/// What "Count from when I complete it" does: "un mes después de ese día".
+pub fn repeat_done_explained(l: Language, rule: &Recurrence) -> String {
+    let n = rule.interval;
+    let unit = Unit::of(&rule.every);
+    let name = repeat_unit(l, unit, n);
+    let how_many = match (l, n, unit) {
+        (Language::Es, 1, Unit::Week) => "una".to_string(),
+        (Language::Es, 1, _) => "un".to_string(),
+        (Language::En, 1, _) => "a".to_string(),
+        _ => n.to_string(),
+    };
+    match l {
+        Language::Es => format!("La siguiente será {how_many} {name} después de ese día."),
+        Language::En => format!("The next one will be {how_many} {name} after that day."),
+    }
 }
 
 pub fn repeat_unit_label(l: Language) -> &'static str {
@@ -194,17 +313,6 @@ pub fn in_week_order(days: &[Weekday], first: Weekday) -> Vec<Weekday> {
         .into_iter()
         .filter(|day| days.contains(day))
         .collect()
-}
-
-/// The line under the options of a rule that says when the next one comes.
-pub fn repeat_next(l: Language, from_done: bool, next: Date) -> String {
-    let when = date_short(l, next);
-    match (l, from_done) {
-        (Language::Es, false) => format!("La siguiente será el {when}."),
-        (Language::En, false) => format!("The next one will be {when}."),
-        (Language::Es, true) => format!("Si la completas hoy, la siguiente será el {when}."),
-        (Language::En, true) => format!("If you complete it today, the next one will be {when}."),
-    }
 }
 
 pub fn repeat_stops(l: Language) -> &'static str {

@@ -150,29 +150,17 @@ fn the_field_says_the_rule_and_the_menu_chooses_the_usual_ones(cx: &mut TestAppC
         assert_eq!(app.label("repeat-day"), text::repeat_every_day(language));
         assert_eq!(
             app.label("repeat-week"),
-            format!(
-                "{}, {}",
-                text::repeat_every_week(language),
-                text::weekday_short(language, Weekday::Saturday)
-            )
+            text::repeat_option_week(language, Weekday::Saturday)
         );
         assert_eq!(
             app.label("repeat-month"),
-            format!(
-                "{}, {}",
-                text::repeat_every_month(language),
-                text::repeat_month_day(language, 12)
-            )
+            text::repeat_option_month(language, 12)
         );
         assert_eq!(
             app.label("repeat-year"),
-            format!(
-                "{}, {}",
-                text::repeat_every_year(language),
-                text::repeat_year_day(language, 12, 12)
-            )
+            text::repeat_option_year(language, 12, 12)
         );
-        assert_eq!(app.label("repeat-custom"), text::repeat_customize(language));
+        assert_eq!(app.label("repeat-custom"), text::repeat_other(language));
         // A click on the field closes it, and the focus stays on the field.
         tap(&mut app, "repeat-field");
         assert!(!app.present("repeat-menu"));
@@ -402,18 +390,25 @@ fn customize_starts_weekly_on_the_day_of_the_date_and_every_change_is_saved(
             assert_eq!(rule.from, recurrence::From::Done);
             assert_eq!(rule.every, Every::Weeks(vec![]));
             assert!(!app.present("repeat-days"));
-            let next = text::repeat_next(language, true, rule.next(date(12, 28), date(12, 12)));
-            assert_eq!(app.label("repeat-next"), next);
+            let next = rule.next(date(12, 28), date(12, 12));
+            assert_eq!(
+                app.label("repeat-next"),
+                format!(
+                    "{}: {}",
+                    text::repeat_if_today(language),
+                    text::date_short(language, next)
+                )
+            );
             tap(&mut app, "repeat-from-due");
             let rule = rule_of(&mut app, "Uno").unwrap();
             assert_eq!(rule.from, recurrence::From::Due);
             assert_eq!(rule.every, Every::Weeks(vec![Weekday::Monday]));
-            let next = text::repeat_next(language, false, rule.next(date(12, 28), date(12, 12)));
-            assert_eq!(app.label("repeat-next"), next);
+            // Every two weeks from the 28th, after the 12th: each from the one before.
+            let dates = [(2027, 1, 11), (2027, 1, 25), (2027, 2, 8)]
+                .map(|(y, m, d)| text::date_short(language, Date::constant(y, m, d)));
             assert_eq!(
                 app.label("repeat-next"),
-                text::repeat_next(language, false, Date::constant(2027, 1, 11)),
-                "every two weeks from the 28th, after the 12th"
+                format!("{}: {}", text::repeat_upcoming(language), dates.join("; "))
             );
         }
         let rule = stored(&tmp, "Uno").recurrence.expect("kept");
@@ -438,7 +433,7 @@ fn a_rule_from_the_day_it_is_completed_says_when_it_would_come(cx: &mut TestAppC
     );
     assert_eq!(
         app.label("repeat-next"),
-        "Si la completas hoy, la siguiente será el mar 2026-12-22."
+        "Si la completas hoy, la siguiente será: mar 2026-12-22"
     );
     // It is not one of the usual ones: "Customize" is the marked.
     click(&mut app, "repeat-field");
@@ -1138,6 +1133,8 @@ fn a_number_half_written_keeps_both_edits_with_a_unit_a_day_or_a_count_from(
     tap(&mut app, "repeat-from-due");
     type_number(&mut app, "8");
     key(&mut app, "tab");
+    key(&mut app, "tab");
+    assert!(has_focus(&mut app, "repeat-unit-week"));
     key(&mut app, "space");
     assert_eq!(rule_of(&mut app, "Uno").unwrap().interval, 8);
 }

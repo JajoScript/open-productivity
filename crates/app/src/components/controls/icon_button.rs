@@ -25,6 +25,7 @@ pub struct IconButton {
     /// Side of the square.
     size: f32,
     framed: bool,
+    disabled: bool,
     expanded: Option<bool>,
     on_press: Option<OnPress>,
 }
@@ -39,6 +40,7 @@ impl IconButton {
             focus: None,
             size: ICON_BUTTON,
             framed: false,
+            disabled: false,
             expanded: None,
             on_press: None,
         }
@@ -68,6 +70,12 @@ impl IconButton {
         self
     }
 
+    /// Not pressable and not a stop of Tab, and drawn quiet.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// For a button that opens and closes something.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -90,25 +98,31 @@ impl RenderOnce for IconButton {
         let focused = focus_visible(&handle, window);
         let ink = color(p.ink);
         let (hover, pressed) = (color(p.rule_faint), color(p.rule));
-        let on_press = self.on_press;
+        let disabled = self.disabled;
+        let on_press = self.on_press.filter(|_| !disabled);
         let name = self.name.clone();
         let border = if self.framed { 1. } else { 0. };
 
         Pressable::new(self.id)
             .accessibility_label(self.name)
             .track_focus(&handle)
+            .disabled(disabled)
             .when_some(self.expanded, |this, expanded| this.aria_expanded(expanded))
             .when_some(on_press, |this, on_press| wire_press(this, on_press))
             .relative()
             .flex_none()
             .size(px(self.size))
             .when(self.framed, |this| {
-                this.bg(color(p.sheet)).border_1().border_color(ink)
+                this.bg(color(p.sheet))
+                    .border_1()
+                    .border_color(if disabled { color(p.rule) } else { ink })
             })
-            .cursor_pointer()
-            .text_color(ink)
-            .hover(|style| style.bg(hover))
-            .active(|style| style.bg(pressed))
+            .text_color(if disabled { color(p.rule) } else { ink })
+            .when(!disabled, |this| {
+                this.cursor_pointer()
+                    .hover(|style| style.bg(hover))
+                    .active(|style| style.bg(pressed))
+            })
             .map(|this| match self.glyph {
                 Some(glyph) => this.child(glyph.draw(ink)),
                 None => this.child(Icon::new(self.icon).size(px(ICON))),
