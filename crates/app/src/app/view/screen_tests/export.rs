@@ -234,14 +234,15 @@ fn exporting_is_not_a_change_of_the_workspace(cx: &mut TestAppContext) {
 fn without_a_dialog_the_row_asks_for_a_path_that_is_proposed(cx: &mut TestAppContext) {
     for (locale, l) in [("es", Language::Es), ("en-US", Language::En)] {
         let tmp = tempfile::tempdir().unwrap();
-        let mut app = settings(cx, &tmp, locale, "Mi:casa?", 1, TALL);
+        // A name that a folder can have on both systems and that the file does not keep whole.
+        let mut app = settings(cx, &tmp, locale, ".Mi casa", 1, TALL);
         without_dialog(&mut app);
         assert_eq!(phase(&mut app), (Phase::Idle, true));
         let word = if l == SPANISH { "tareas" } else { "tasks" };
         let proposed = typed(&mut app);
         assert!(Path::new(&proposed).is_absolute(), "{proposed}");
         assert!(
-            proposed.ends_with(&format!("Micasa-{word}-2026-12-12.json")),
+            proposed.ends_with(&format!("Mi casa-{word}-2026-12-12.json")),
             "{proposed}"
         );
         app.cx.update(|window, _| {
