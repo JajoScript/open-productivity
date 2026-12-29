@@ -49,11 +49,12 @@ impl MotionPreference {
 pub enum TaskView {
     #[default]
     List,
+    Kanban,
     Eisenhower,
 }
 
 impl TaskView {
-    pub const ALL: [TaskView; 2] = [TaskView::List, TaskView::Eisenhower];
+    pub const ALL: [TaskView; 3] = [TaskView::List, TaskView::Kanban, TaskView::Eisenhower];
 }
 
 /// How many workspaces the list of recent ones keeps.
@@ -330,18 +331,20 @@ mod tests {
         assert!(!prefs.set_task_view("all", TaskView::Eisenhower));
         assert!(prefs.set_task_view("today", TaskView::Eisenhower));
         assert!(prefs.set_task_view("today", TaskView::List));
+        assert!(prefs.set_task_view("inbox", TaskView::Kanban));
         prefs.save(dir.path()).unwrap();
         let loaded = Preferences::load(dir.path());
         assert_eq!(loaded, prefs);
         assert_eq!(loaded.task_view("all"), TaskView::Eisenhower);
         assert_eq!(loaded.task_view("today"), TaskView::List);
+        assert_eq!(loaded.task_view("inbox"), TaskView::Kanban);
         assert_eq!(loaded.task_view("never"), TaskView::List);
     }
 
     #[test]
     fn an_unknown_view_is_a_list_and_the_rest_of_the_file_stays() {
         let prefs = load_str(
-            r#"{"last_workspace": "/a", "theme": "dark", "task_views": {"all": "kanban", "inbox": "eisenhower", "today": 3}}"#,
+            r#"{"last_workspace": "/a", "theme": "dark", "task_views": {"all": "gantt", "inbox": "eisenhower", "today": 3}}"#,
         );
         assert_eq!(prefs.task_view("all"), TaskView::List);
         assert_eq!(prefs.task_view("today"), TaskView::List);
