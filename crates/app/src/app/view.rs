@@ -44,7 +44,7 @@ use crate::design::motion;
 use crate::design::theme::{self};
 use crate::screens::tasks::controls::row::RowFocus;
 use crate::screens::tasks::{
-    drag, list, motions, move_picker, reschedule, task_detail, task_panel,
+    board, drag, list, motions, move_picker, reschedule, task_detail, task_panel, view_switch,
 };
 use crate::screens::{home, layout, quick_add, sidebar, welcome};
 use crate::state::clock::Moment;
@@ -110,6 +110,10 @@ pub struct AppView {
     /// What is being dragged, and what was measured of the screen to drop it.
     pub(crate) drag: Option<drag::DragState>,
     pub(crate) marks: drag::Marks,
+    /// What the zones of the board of a view keep between frames.
+    pub(crate) board: board::BoardState,
+    /// The menu of views of the list, where there is no room for them in a row.
+    pub(crate) view_menu: view_switch::ViewMenu,
     /// What a screen reader is told of the last thing that was moved.
     pub(crate) announcement: SharedString,
     /// What is arriving, leaving or unfolding on the screens of the tasks.
@@ -294,6 +298,7 @@ impl AppView {
         let moment = time();
         let panel = task_panel::PanelState::new(window, cx);
         let picker = move_picker::PickerState::new(window, cx);
+        let view_menu = view_switch::ViewMenu::new(window, cx);
         let toggle_focus = cx.focus_handle();
         let reschedule = cx.new(|cx| {
             let app = view.clone();
@@ -440,6 +445,8 @@ impl AppView {
             picker,
             drag: None,
             marks: drag::Marks::default(),
+            board: board::BoardState::default(),
+            view_menu,
             announcement: SharedString::default(),
             motions: motions::Motions::default(),
             said: Vec::new(),
