@@ -7,20 +7,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::domain::Language;
 use crate::fsutil::write_atomic;
 
 const FILE_NAME: &str = "preferences.json";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    Es,
-    En,
-}
-
-impl Language {
-    pub const ALL: [Language; 2] = [Language::Es, Language::En];
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -8,7 +8,7 @@ mod storage;
 mod workspace;
 
 pub use domain::week::{Weekday, first_weekday, set_first_weekday};
-pub use domain::{dates, quick_add, recurrence, task_lists};
+pub use domain::{Language, dates, quick_add, recurrence, task_lists};
 pub use recurrence::{Every, Recurrence};
 pub use rusqlite::Connection;
 pub use storage::export::TasksExport;
@@ -20,6 +20,6 @@ pub use storage::{
     Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Version, publish,
 };
 pub use workspace::{
-    Device, Language, MotionPreference, Preferences, RecentWorkspace, ThemePreference, Workspace,
+    Device, MotionPreference, Preferences, RecentWorkspace, ThemePreference, Workspace,
     WorkspaceError, this_device,
 };

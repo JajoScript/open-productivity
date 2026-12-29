@@ -6,7 +6,7 @@ use jiff::ToSpan as _;
 
 pub use jiff::civil::{Date, Time};
 
-use crate::workspace::Language;
+use crate::domain::Language;
 
 /// Monday first, without accents.
 const SPANISH_DAYS: [[&str; 2]; 7] = [

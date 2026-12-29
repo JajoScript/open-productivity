@@ -3,7 +3,10 @@
 //! Business rules, with no SQL and no disk.
 
 pub mod dates;
+mod language;
 pub mod quick_add;
 pub mod recurrence;
 pub mod task_lists;
 pub mod week;
+
+pub use language::Language;
