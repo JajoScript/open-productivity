@@ -135,6 +135,8 @@ pub struct Session {
     groups: Vec<Group>,
     /// The last read of the tasks failed: `tasks` is what was read before, if anything.
     tasks_unread: bool,
+    /// Goes up every time the tasks are read, so what is computed from them can tell.
+    tasks_revision: u64,
     opening: Option<Opening>,
     next_token: u64,
     last_tried: bool,

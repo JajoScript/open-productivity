@@ -198,7 +198,7 @@ impl CellField {
     }
 }
 
-fn paint_cell(origin: Bounds<Pixels>, cell: &Cell, color: Hsla, window: &mut Window) {
+pub(crate) fn paint_cell(origin: Bounds<Pixels>, cell: &Cell, color: Hsla, window: &mut Window) {
     // GPUI rounds each edge and each border to device pixels on its own, which at a scale like
     // 125 % gives neighbouring squares different holes. Hand it values that need no rounding.
     let snapped = snap(cell, window.scale_factor());

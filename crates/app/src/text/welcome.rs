@@ -53,10 +53,6 @@ pub fn python_label(l: Language) -> &'static str {
     )
 }
 
-pub fn path_label(l: Language) -> &'static str {
-    pick(l, "Ruta", "Path")
-}
-
 pub fn picker_prompt(l: Language) -> &'static str {
     pick(l, "Elegir carpeta", "Choose folder")
 }

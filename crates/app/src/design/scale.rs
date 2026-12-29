@@ -9,8 +9,6 @@ pub const TEXT_VIEW_TITLE: f32 = 30.;
 /// The title of a view where the window leaves less room for it.
 pub const TEXT_VIEW_TITLE_COMPACT: f32 = 26.;
 pub const TEXT_VIEW_TITLE_NARROW: f32 = 22.;
-/// What is done now: the name of the workspace in Home.
-pub const TEXT_HEADLINE: f32 = 26.;
 pub const TEXT_DETAIL_TITLE: f32 = 18.;
 /// The date beside the clock.
 pub const TEXT_DATE: f32 = 18.;
@@ -122,3 +120,14 @@ pub const DIALOG_WIDTH: f32 = 440.;
 /// The box to write a task in one line, and how far from the top of the window it sits.
 pub const QUICK_WIDTH: f32 = 560.;
 pub const QUICK_TOP: f32 = 76.;
+
+// Widgets of Home.
+/// The big number of a widget, and where the window leaves less room for it.
+pub const TEXT_WIDGET_NUMBER: f32 = 64.;
+pub const TEXT_WIDGET_NUMBER_NARROW: f32 = 48.;
+/// Room for the label of a row of squares, and for its count.
+pub const CHART_LABEL_WIDTH: f32 = 116.;
+pub const CHART_COUNT_WIDTH: f32 = 32.;
+/// Height of a row of the chart of rows, and of the labels under the columns.
+pub const CHART_ROW: f32 = 35.;
+pub const CHART_AXIS: f32 = 24.;

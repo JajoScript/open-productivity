@@ -938,23 +938,23 @@ fn a_long_path_is_broken_and_not_cut(cx: &mut TestAppContext) {
         let long = "a-folder-with-a-very-long-name-".repeat(5);
         let name = format!("{long}workspace");
         let mut app = start(cx, &tmp, "es", Some(&name), window_size_of(window));
-        let (w, h) = layout::content(window.0, window.1, false);
-        let lay = layout::home(w, h);
         app.cx.update(|win, _| {
             let path = win.find("workspace-path").bounds();
             let cell = win.find("workspace").bounds();
+            let button = win.find("change").bounds();
             assert!(
-                path.right() <= cell.right() - px(27.),
+                path.right() <= cell.right(),
                 "{window:?}: {path:?} in {cell:?}"
             );
             assert!(path.left() >= cell.left(), "{window:?}");
-            // More than one line: it was broken.
-            assert!(path.size.height > px(30.), "{window:?}: {:?}", path.size);
-            assert!(cell.right() <= px(window.0));
+            // Beside the button, or over it where the strip is stacked: never under it.
             assert!(
-                lay.info_w
-                    .is_none_or(|width| cell.size.width <= px(width + 1.))
+                path.right() <= button.left() || path.bottom() <= button.top(),
+                "{window:?}: {path:?} vs {button:?}"
             );
+            // More than one line: it was broken.
+            assert!(path.size.height > px(20.), "{window:?}: {:?}", path.size);
+            assert!(cell.right() <= px(window.0));
         });
         assert_laid_out(&mut app, "home", &ids(&["change"]), window, "long path");
     }
@@ -1093,7 +1093,7 @@ fn a_screen_reader_that_arrives_with_the_motion_stopped_finds_everything(cx: &mu
 }
 
 #[gpui_kit::test]
-fn the_workspace_cell_starts_under_the_top_row_and_the_grid_fills_the_rest(
+fn the_widgets_start_under_the_top_row_and_the_workspace_strip_is_at_the_foot(
     cx: &mut TestAppContext,
 ) {
     for window in [BIG, MEDIUM, SMALL] {
@@ -1105,43 +1105,43 @@ fn the_workspace_cell_starts_under_the_top_row_and_the_grid_fills_the_rest(
             app.frame();
             let (w, h) = layout::content(window.0, window.1, collapsed);
             let lay = layout::home(w, h);
+            let wide = layout::widgets(w, h, lay.top_h);
             let what = format!("{window:?} collapsed={collapsed}");
             app.cx.update(|win, _| {
+                let pending = win.find("pending").bounds();
+                let overdue = win.find("overdue").bounds();
                 let info = win.find("workspace").bounds();
                 let grid = win.find("home-grid").bounds();
-                let left = f32::from(info.left());
+                let left = layout::nav_width(collapsed);
                 let top_row_bottom = layout::TITLE_BAR + lay.top_h + 1.;
-                // Right under the line of the top row, from the sidebar to the cell's width.
                 assert!(
-                    (f32::from(info.top()) - top_row_bottom).abs() < 1.,
-                    "{what}: {info:?} vs {top_row_bottom}"
+                    (f32::from(pending.top()) - top_row_bottom).abs() < 1.,
+                    "{what}: {pending:?} vs {top_row_bottom}"
                 );
-                assert!((left - layout::nav_width(collapsed)).abs() < 1., "{what}");
-                match lay.info_w {
-                    Some(width) => {
-                        assert!((f32::from(info.size.width) - width).abs() < 1., "{what}");
-                        // The grid is beside it, to the right edge, as tall as the cell.
-                        assert!((f32::from(grid.left()) - f32::from(info.right())).abs() < 1.);
-                        assert!((f32::from(grid.top()) - f32::from(info.top())).abs() < 1.);
-                        assert!((f32::from(grid.bottom()) - f32::from(info.bottom())).abs() < 1.);
-                    }
-                    None => {
-                        assert!((f32::from(grid.top()) - f32::from(info.bottom())).abs() < 1.);
-                        assert!((f32::from(grid.left()) - left).abs() < 1., "{what}");
-                    }
+                assert!((f32::from(pending.left()) - left).abs() < 1., "{what}");
+                assert!(
+                    (f32::from(pending.size.height) - wide.h).abs() < 1.,
+                    "{what}"
+                );
+                if wide.stacked {
+                    assert!((f32::from(overdue.top()) - f32::from(pending.bottom())).abs() < 1.);
+                } else {
+                    assert!((f32::from(overdue.left()) - f32::from(pending.right())).abs() < 1.);
+                    assert!((f32::from(overdue.top()) - f32::from(pending.top())).abs() < 1.);
+                    assert!((f32::from(overdue.right()) - window.0).abs() < 1., "{what}");
                 }
+                // The grid fills what is left between the widgets and the strip.
+                assert!(grid.top() >= overdue.bottom() - px(1.), "{what}");
                 assert!(
-                    (f32::from(grid.right()) - window.0).abs() < 1.,
-                    "{what}: {grid:?}"
+                    (f32::from(info.top()) - f32::from(grid.bottom())).abs() < 1.,
+                    "{what}"
                 );
-                // Where nothing scrolls, the cells go down to the bottom edge.
-                if window.1 >= 600. {
+                assert!((f32::from(info.left()) - left).abs() < 1., "{what}");
+                assert!((f32::from(info.right()) - window.0).abs() < 1., "{what}");
+                // Where nothing scrolls, the strip goes down to the bottom edge.
+                if lay.top_h + 1. + wide.h + layout::HOME_FOOTER <= h {
                     assert!(
-                        (f32::from(grid.bottom()) - window.1).abs() < 1.,
-                        "{what}: {grid:?}"
-                    );
-                    assert!(
-                        (f32::from(info.bottom()) - window.1).abs() < 1. || lay.info_w.is_none(),
+                        (f32::from(info.bottom()) - window.1).abs() < 1.,
                         "{what}: {info:?}"
                     );
                 }

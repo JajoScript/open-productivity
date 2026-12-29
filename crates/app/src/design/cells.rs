@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 const DAY_START: f32 = 6.;
 /// End of the day axis.
 const DAY_END: f32 = 24.;
-const DAY_CELL: f32 = 12.;
+/// Side of a square of the day field; the charts of Home draw theirs with the same one.
+pub const DAY_CELL: f32 = 12.;
 /// Columns of both Python drawings; the cell is as wide as the area allows for them.
 pub const PYTHON_COLUMNS: usize = 51;
 /// Rows of the drawings, counting the empty one the text files leave out at the end, so the

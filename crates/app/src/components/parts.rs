@@ -176,11 +176,6 @@ pub fn display_title() -> Div {
     display(TEXT_VIEW_TITLE, 1.)
 }
 
-/// What is done now. One per screen.
-pub fn headline() -> Div {
-    display(TEXT_HEADLINE, 1.06)
-}
-
 /// The title of a cell or a section.
 pub fn title(size: f32) -> Div {
     display(size, 1.15)

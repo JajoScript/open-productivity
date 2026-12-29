@@ -24,6 +24,11 @@ impl Session {
         self.tasks_unread && self.tasks.is_empty()
     }
 
+    /// Changes whenever the tasks are read again, whether or not they came out different.
+    pub fn tasks_revision(&self) -> u64 {
+        self.tasks_revision
+    }
+
     /// `true` if the task, with no date, was added.
     #[cfg(test)]
     pub fn add_task(&mut self, title: &str) -> bool {
@@ -327,6 +332,7 @@ impl Session {
     }
 
     pub(crate) fn finish_task_read(&mut self, read: Result<Vec<Task>, String>) {
+        self.tasks_revision += 1;
         self.tasks_unread = read.is_err();
         match read {
             Ok(tasks) => {

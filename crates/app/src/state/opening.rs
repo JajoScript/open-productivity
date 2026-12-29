@@ -94,6 +94,7 @@ impl Session {
             tasks: Vec::new(),
             groups: Vec::new(),
             tasks_unread: false,
+            tasks_revision: 0,
             opening: None,
             next_token: 0,
             last_tried: false,
