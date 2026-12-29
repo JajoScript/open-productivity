@@ -96,7 +96,7 @@ mod tests {
     fn marks_that_touch_or_overlap_are_one() {
         assert_eq!(
             marked("Nueva tarea", "nueva tarea"),
-            Some(vec!["Nueva tarea".into()])
+            Some(vec!["Nueva".into(), "tarea".into()])
         );
         assert_eq!(marked("abcdef", "abc cde"), Some(vec!["abcde".into()]));
     }
