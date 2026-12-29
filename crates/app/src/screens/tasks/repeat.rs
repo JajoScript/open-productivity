@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use gpui_kit::base::Popup;
 use gpui_kit::component::{
-    StyledExt as _,
-    input::{Escape, Input, InputEvent, InputState},
+    IconName, StyledExt as _,
+    input::{Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -24,7 +24,10 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::recurrence::{self, MAX_INTERVAL};
 use open_productivity_core::{Every, Recurrence, Weekday};
 
+use crate::components::controls::OnPress;
+use crate::components::controls::choice::{ChoiceItem, choice_group};
 use crate::components::controls::glyph::Glyph;
+use crate::components::controls::icon_button::IconButton;
 use crate::components::controls::menu::MenuItem;
 use crate::components::controls::segmented::{Segment, segmented};
 use crate::components::date_picker::{DateSettings, field_box};
@@ -138,6 +141,28 @@ impl Props {
             .into_iter()
             .find(|choice| self.usual(*choice).as_ref() == Some(rule))
             .unwrap_or(Choice::Custom)
+    }
+
+    /// The dates the rule gives from the one of the task, each as if the one before were
+    /// completed on its day; from the day of completion, only the one that completing today
+    /// would give. With each, the day the rule wanted when the month is too short for it.
+    pub(super) fn upcoming(&self, rule: &Recurrence) -> Vec<(Date, Option<u8>)> {
+        let Some(due) = self.due else {
+            return Vec::new();
+        };
+        let today = self.settings.today;
+        if rule.from == recurrence::From::Done {
+            let next = rule.next(due, today);
+            return vec![(next, rule.adjusted_day(next, today))];
+        }
+        let mut dates = Vec::new();
+        let (mut from, mut done) = (due, today);
+        for _ in 0..3 {
+            let next = rule.next(from, done);
+            dates.push((next, rule.adjusted_day(next, from)));
+            (from, done) = (next, next);
+        }
+        dates
     }
 
     /// The rule that "Customize" starts from: each week, on the day of the date.
@@ -538,13 +563,19 @@ impl RepeatField {
         let current = self.props.choice();
         let base = self.props.base();
         let item = |at: usize, choice: Choice| {
-            let (id, label): (&'static str, &'static str) = match choice {
-                Choice::Never => ("repeat-never", text::no_repeat(l)),
-                Choice::Day => ("repeat-day", text::repeat_every_day(l)),
-                Choice::Week => ("repeat-week", text::repeat_every_week(l)),
-                Choice::Month => ("repeat-month", text::repeat_every_month(l)),
-                Choice::Year => ("repeat-year", text::repeat_every_year(l)),
-                Choice::Custom => ("repeat-custom", text::repeat_customize(l)),
+            let (id, label): (&'static str, String) = match choice {
+                Choice::Never => ("repeat-never", text::no_repeat(l).to_string()),
+                Choice::Day => ("repeat-day", text::repeat_every_day(l).to_string()),
+                Choice::Week => ("repeat-week", text::repeat_option_week(l, weekday_of(base))),
+                Choice::Month => (
+                    "repeat-month",
+                    text::repeat_option_month(l, base.day() as u8),
+                ),
+                Choice::Year => (
+                    "repeat-year",
+                    text::repeat_option_year(l, base.month() as u8, base.day() as u8),
+                ),
+                Choice::Custom => ("repeat-custom", text::repeat_other(l).to_string()),
             };
             let view = view.clone();
             let item = MenuItem::new(id, label, self.items[at].clone(), move |window, cx| {
@@ -554,16 +585,10 @@ impl RepeatField {
             // The arrows move between them, and Tab leaves the menu.
             .roving()
             .inert(open.is_none());
-            match choice {
-                Choice::Week => item.hint(text::weekday_short(l, weekday_of(base))),
-                Choice::Month => item.hint(text::repeat_month_day(l, base.day() as u8)),
-                Choice::Year => item.hint(text::repeat_year_day(
-                    l,
-                    base.month() as u8,
-                    base.day() as u8,
-                )),
-                Choice::Custom => item.ruled(),
-                Choice::Never | Choice::Day => item,
+            if choice == Choice::Custom {
+                item.ruled()
+            } else {
+                item
             }
         };
         let width = self.field_bounds.get().size.width;
@@ -600,9 +625,41 @@ impl RepeatField {
             .into_any_element()
     }
 
-    /// The options of "Customize": the count and its unit, the days, where the count starts
-    /// and when the next one comes.
-    fn customize(&self, rule: &Recurrence, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The count the buttons start from: what is written if it is a number, else the stored one.
+    fn counted(&self, rule: &Recurrence, cx: &App) -> u16 {
+        digits(&self.number.read(cx).value()).unwrap_or(rule.interval)
+    }
+
+    /// One more or one less, from what is written, saved at once.
+    fn step(&mut self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rule) = self.current() else {
+            return;
+        };
+        if self.props.completed {
+            return;
+        }
+        let n = (i32::from(self.counted(&rule, cx)) + by).clamp(1, i32::from(MAX_INTERVAL)) as u16;
+        let shown = n.to_string();
+        self.number.update(cx, |input, cx| {
+            if input.value().as_ref() != shown {
+                input.set_value(shown, window, cx);
+            }
+        });
+        if n != rule.interval {
+            let rule = self.props.with_interval(&rule, n);
+            self.change(Some(rule), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The options of "Other frequency": the count and its unit, the days, how the next date
+    /// is counted and which dates come.
+    fn customize(
+        &self,
+        rule: &Recurrence,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = theme::palette(cx);
         let l = self.props.settings.language;
         let view = cx.entity();
@@ -619,8 +676,7 @@ impl RepeatField {
         .into_iter()
         .collect();
         let unit_row = segmented("repeat-unit", text::repeat_unit_label(l), cx)
-            .flex_1()
-            .min_w_0()
+            .w_full()
             .children(Unit::ALL.into_iter().enumerate().map(|(index, this)| {
                 let view = view.clone();
                 let shown = text::repeat_unit(l, this, n);
@@ -631,17 +687,38 @@ impl RepeatField {
                         view.update(cx, |field, cx| field.set_unit(this, window, cx))
                     })
             }));
+
+        let counted = self.counted(rule, cx);
+        let less_view = view.clone();
+        let more_view = view.clone();
         let count = div()
             .h_flex()
             .items_start()
-            // Both borders in the same place.
+            // The borders of neighbours are in the same place.
+            .child(
+                IconButton::new("repeat-less", text::repeat_less(l), IconName::Minus)
+                    .framed()
+                    .size(FIELD_HEIGHT)
+                    .disabled(counted <= 1)
+                    .on_press(move |window, cx| {
+                        less_view.update(cx, |field, cx| field.step(-1, window, cx))
+                    }),
+            )
             .child(
                 div()
                     .flex_none()
-                    .mr(px(-1.))
+                    .mx(px(-1.))
                     .child(self.number_box(window, cx)),
             )
-            .child(unit_row);
+            .child(
+                IconButton::new("repeat-more", text::repeat_more(l), IconName::Plus)
+                    .framed()
+                    .size(FIELD_HEIGHT)
+                    .disabled(counted >= MAX_INTERVAL)
+                    .on_press(move |window, cx| {
+                        more_view.update(cx, |field, cx| field.step(1, window, cx))
+                    }),
+            );
 
         let days = match &rule.every {
             Every::Weeks(days) if rule.from == recurrence::From::Due => {
@@ -675,45 +752,78 @@ impl RepeatField {
             _ => None,
         };
 
-        let from_ids: Rc<[ElementId]> = ["repeat-from-due", "repeat-from-done"]
-            .map(ElementId::from)
-            .into_iter()
-            .collect();
-        let from = segmented("repeat-from", text::repeat_count_from(l), cx)
-            .w_full()
-            .children(
-                [
-                    (recurrence::From::Due, text::repeat_from_due(l)),
-                    (recurrence::From::Done, text::repeat_from_done(l)),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, (from, name))| {
-                    let view = view.clone();
-                    Segment::new(from_ids[index].clone(), name, name, rule.from == from)
-                        .first(index == 0)
-                        .arrows(from_ids.clone(), index)
-                        .on_press(move |window, cx| {
-                            view.update(cx, |field, cx| field.set_from(from, window, cx))
-                        })
-                }),
-            );
+        let first = self.props.settings.first_weekday;
+        let by_due = rule.from == recurrence::From::Due;
+        let kept = self.props.with_from(rule, recurrence::From::Due);
+        let counted_from_done = self.props.with_from(rule, recurrence::From::Done);
+        let choose = |from: recurrence::From| -> OnPress {
+            let view = view.clone();
+            Rc::new(move |window, cx| view.update(cx, |field, cx| field.set_from(from, window, cx)))
+        };
+        let from = choice_group(
+            "repeat-from".into(),
+            text::repeat_when_done(l).into(),
+            vec![
+                ChoiceItem {
+                    id: "repeat-from-due".into(),
+                    name: text::repeat_keep_dates(l).into(),
+                    detail: text::repeat_keep_explained(l, &kept, first, self.props.due).into(),
+                    chosen: by_due,
+                    on_choose: choose(recurrence::From::Due),
+                },
+                ChoiceItem {
+                    id: "repeat-from-done".into(),
+                    name: text::repeat_count_from_done(l).into(),
+                    detail: text::repeat_done_explained(l, &counted_from_done).into(),
+                    chosen: !by_due,
+                    on_choose: choose(recurrence::From::Done),
+                },
+            ],
+            window,
+            cx,
+        );
 
-        let today = self.props.settings.today;
-        let next = self.props.due.map(|due| {
-            let said = text::repeat_next(
-                l,
-                rule.from == recurrence::From::Done,
-                rule.next(due, today),
-            );
+        let upcoming = self.props.upcoming(rule);
+        let next = (!upcoming.is_empty()).then(|| {
+            let heading = if by_due {
+                text::repeat_upcoming(l)
+            } else {
+                text::repeat_if_today(l)
+            };
+            let lines: Vec<String> = upcoming
+                .iter()
+                .map(|(date, adjusted)| {
+                    let mut line = text::date_short(l, *date);
+                    if let Some(wanted) = adjusted {
+                        line = format!(
+                            "{line}, {}",
+                            text::repeat_adjusted(l, date.month() as u8, *wanted)
+                        );
+                    }
+                    line
+                })
+                .collect();
             div()
                 .id("repeat-next")
                 .test_support()
-                .role(Role::Label)
-                .aria_label(said.clone())
-                .text_size(px(TEXT_SECONDARY))
-                .text_color(color(p.ink_soft))
-                .child(said)
+                .role(Role::Group)
+                .aria_label(heading)
+                .v_flex()
+                .gap(px(LABEL_GAP))
+                .pt(px(CONTROL_GAP))
+                .border_t_1()
+                .border_color(color(p.rule))
+                .child(label_text(p).child(heading))
+                .children(lines.into_iter().enumerate().map(|(at, line)| {
+                    div()
+                        .id(("repeat-next-date", at))
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(line.clone())
+                        .text_size(px(TEXT_SECONDARY))
+                        .text_color(color(p.ink))
+                        .child(line)
+                }))
         });
 
         let bounds = self.options_bounds.clone();
@@ -729,14 +839,15 @@ impl RepeatField {
                     .size_full(),
             )
             .role(Role::Group)
-            .aria_label(text::repeat_customize(l).trim_end_matches('…').to_string())
+            .aria_label(text::repeat_other(l).trim_end_matches('…').to_string())
             .track_focus(&self.options)
             .v_flex()
             .gap(px(CONTROL_GAP))
             .child(labelled(text::repeat_every(l), p, count.into_any_element()))
+            .child(unit_row)
             .children(days)
             .child(labelled(
-                text::repeat_count_from(l),
+                text::repeat_when_done(l),
                 p,
                 from.into_any_element(),
             ))
@@ -753,14 +864,25 @@ impl RepeatField {
             .flex_none()
             .w(px(REPEAT_NUMBER_WIDTH))
             .h(px(FIELD_HEIGHT + 2.))
+            // The padding is the input's own: both would leave less than a digit.
+            .px(px(0.))
             .on_action(cx.listener(Self::revert_number))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                cx.stop_propagation();
+                this.step(1, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                cx.stop_propagation();
+                this.step(-1, window, cx);
+            }))
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&self.number)
                         .id("repeat-number")
                         .aria_label(text::repeat_every(l))
                         .appearance(false)
-                        .text_size(px(TEXT)),
+                        .text_size(px(TEXT))
+                        .px(px(ROW_PAD)),
                 ),
             )
     }

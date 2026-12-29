@@ -103,7 +103,7 @@ pub const LIST_MIN_WIDTH: f32 = 440.;
 pub const DETAIL_WIDTH: f32 = 360.;
 pub const TIME_WIDTH: f32 = 100.;
 /// The number of days, weeks, months or years a rule counts.
-pub const REPEAT_NUMBER_WIDTH: f32 = 56.;
+pub const REPEAT_NUMBER_WIDTH: f32 = 84.;
 /// The most a menu of the detail takes before it scrolls.
 pub const REPEAT_MENU_HEIGHT: f32 = 240.;
 pub const CALENDAR_WIDTH: f32 = 280.;

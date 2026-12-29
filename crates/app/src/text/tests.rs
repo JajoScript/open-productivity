@@ -5,6 +5,7 @@ use super::*;
 use crate::state::cause::{Cause, ProblemKind};
 use crate::state::undo::Undoable;
 use open_productivity_core::dates::Date;
+use open_productivity_core::recurrence;
 use open_productivity_core::{Every, Language, Recurrence, Weekday};
 use std::path::PathBuf;
 
@@ -378,4 +379,92 @@ fn the_widgets_of_home_are_written_in_both_languages() {
         pending_rest(Language::Es, 1, 2, 3),
         pending_rest(Language::En, 1, 2, 3)
     );
+}
+
+#[test]
+fn the_menu_and_the_options_of_repeating_say_whole_phrases() {
+    let (es, en) = (Language::Es, Language::En);
+    assert_eq!(
+        repeat_option_week(es, Weekday::Tuesday),
+        "Cada semana, el martes"
+    );
+    assert_eq!(
+        repeat_option_week(en, Weekday::Tuesday),
+        "Every week, on Tuesday"
+    );
+    assert_eq!(repeat_option_month(es, 29), "Cada mes, el día 29");
+    assert_eq!(repeat_option_month(en, 22), "Every month, on the 22nd");
+    assert_eq!(
+        repeat_option_year(es, 12, 29),
+        "Cada año, el 29 de diciembre"
+    );
+    assert_eq!(repeat_option_year(en, 12, 29), "Every year, on December 29");
+    assert_eq!(repeat_other(es), "Otra frecuencia…");
+    assert_eq!(repeat_other(en), "Other frequency…");
+
+    let rule = |interval, every, from| Recurrence {
+        interval,
+        every,
+        from,
+    };
+    let due = recurrence::From::Due;
+    let done = recurrence::From::Done;
+    let first = Weekday::Monday;
+    let day = Some(Date::constant(2026, 12, 29));
+    let keep = |l, r: &Recurrence| repeat_keep_explained(l, r, first, day);
+    let two = rule(
+        2,
+        Every::Weeks(vec![Weekday::Thursday, Weekday::Tuesday]),
+        due,
+    );
+    assert_eq!(keep(es, &two), "La siguiente sigue siendo martes o jueves.");
+    assert_eq!(keep(en, &two), "The next one is still Tuesday or Thursday.");
+    let month = rule(1, Every::Months { day: 29 }, due);
+    assert_eq!(keep(es, &month), "La siguiente sigue siendo el día 29.");
+    assert_eq!(keep(en, &month), "The next one is still the 29th.");
+    let year = rule(1, Every::Years { month: 12, day: 29 }, due);
+    assert_eq!(
+        keep(es, &year),
+        "La siguiente sigue siendo el 29 de diciembre."
+    );
+    assert_eq!(keep(en, &year), "The next one is still December 29.");
+    let days = rule(120, Every::Days, due);
+    assert_eq!(
+        keep(es, &days),
+        "La siguiente se cuenta desde el mar 2026-12-29."
+    );
+    assert_eq!(
+        keep(en, &days),
+        "The next one is counted from Tue 2026-12-29."
+    );
+    assert_eq!(
+        repeat_keep_explained(es, &days, first, None),
+        "La siguiente se cuenta desde la fecha prevista."
+    );
+
+    // Singular with 1, plural with more, and the feminine week.
+    let after = |l, n, every| repeat_done_explained(l, &rule(n, every, done));
+    assert_eq!(
+        after(es, 1, Every::Months { day: 1 }),
+        "La siguiente será un mes después de ese día."
+    );
+    assert_eq!(
+        after(es, 1, Every::Weeks(vec![])),
+        "La siguiente será una semana después de ese día."
+    );
+    assert_eq!(
+        after(es, 120, Every::Days),
+        "La siguiente será 120 días después de ese día."
+    );
+    assert_eq!(
+        after(en, 1, Every::Days),
+        "The next one will be a day after that day."
+    );
+    assert_eq!(
+        after(en, 2, Every::Weeks(vec![])),
+        "The next one will be 2 weeks after that day."
+    );
+
+    assert_eq!(repeat_adjusted(es, 2, 29), "porque febrero no tiene 29");
+    assert_eq!(repeat_adjusted(en, 4, 31), "because April has no 31st");
 }

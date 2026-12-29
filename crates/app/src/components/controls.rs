@@ -10,6 +10,7 @@
 pub(crate) mod button;
 pub(crate) mod checkbox;
 pub(crate) mod chip;
+pub(crate) mod choice;
 pub(crate) mod day_cell;
 pub(crate) mod disclosure;
 pub(crate) mod glyph;
