@@ -1295,6 +1295,8 @@ mod motion_rows;
 #[cfg(test)]
 mod recent;
 #[cfg(test)]
+mod repeat;
+#[cfg(test)]
 mod subtasks;
 mod sync;
 #[cfg(test)]

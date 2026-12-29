@@ -862,3 +862,87 @@ fn a_step_that_leaves_out_of_view_is_not_waited_for(cx: &mut TestAppContext) {
     });
     assert!(step_look(&mut app, first).is_none());
 }
+
+/// The task made to repeat each day from today, without the interface.
+fn repeating(app: &mut Started, id: TaskId) {
+    use open_productivity_core::recurrence::From as Count;
+    use open_productivity_core::{Due, Every, Recurrence, TaskChange};
+    app.view.clone().update(app.cx, |v, cx| {
+        let today = v.today();
+        v.session.update_task(
+            &id,
+            TaskChange::Due(Some(Due {
+                date: today,
+                time: None,
+            })),
+        );
+        let every = Recurrence {
+            interval: 1,
+            every: Every::Days,
+            from: Count::Due,
+        };
+        v.session.set_task_recurrence(&id, Some(every), today);
+        v.changed(cx);
+        cx.notify();
+    });
+    app.frame();
+}
+
+#[gpui_kit::test]
+fn the_next_of_one_that_repeats_arrives_as_the_completed_one_leaves_and_the_notice_comes(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = inbox(cx, &tmp, BIG, &["Uno", "Dos"]);
+    let one = id_of(&mut app, "Uno");
+    repeating(&mut app, one);
+    run(&mut app, DONE);
+    assert!(!app.present("notice"));
+    toggle(&mut app, one);
+    assert!(app.present("notice"));
+    let next = app.view.read_with(app.cx, |v, _| {
+        let tasks = v.session.tasks();
+        let next = tasks
+            .iter()
+            .find(|task| task.title == "Uno" && task.completed_at.is_none());
+        next.expect("the next one").id
+    });
+    // The completed one goes as any other, and the next comes in with the same piece.
+    assert!(ghost(&mut app, one).is_some());
+    run(&mut app, 60 * MS);
+    let arriving = look(&mut app, next, false).unwrap();
+    assert!(arriving.open > 0. && arriving.open < 1., "{arriving:?}");
+    run(&mut app, DONE);
+    app.frame();
+    assert_eq!(look(&mut app, next, false).unwrap().open, 1.);
+    assert!(ghost(&mut app, one).is_none());
+    assert!(app.present(row_id(next)));
+    assert!(!asks_for_frames(&mut app));
+}
+
+#[gpui_kit::test]
+fn the_next_does_not_arrive_in_a_list_it_does_not_belong_to(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = inbox(cx, &tmp, BIG, &["Uno", "Dos"]);
+    let one = id_of(&mut app, "Uno");
+    repeating(&mut app, one);
+    click(&mut app, "nav-today");
+    run(&mut app, DONE);
+    assert!(app.present(row_id(one)));
+    toggle(&mut app, one);
+    let next = app.view.read_with(app.cx, |v, _| {
+        let tasks = v.session.tasks();
+        let next = tasks
+            .iter()
+            .find(|task| task.title == "Uno" && task.completed_at.is_none());
+        next.expect("the next one").id
+    });
+    // Tomorrow's is not for today's list: it is never drawn, and the completed one leaves.
+    for _ in 0..5 {
+        assert!(look(&mut app, next, false).is_none());
+        assert!(look(&mut app, next, true).is_none());
+        run(&mut app, 100 * MS);
+    }
+    assert!(!app.present(row_id(next)));
+    assert!(app.present("notice"));
+}
