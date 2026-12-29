@@ -13,8 +13,17 @@ pub struct Undo(pub(crate) Action);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
-    Completed { id: TaskId, completed_at: i64 },
-    Reopened(Reopened),
+    Completed {
+        id: TaskId,
+        completed_at: i64,
+    },
+    Reopened(Box<Reopened>),
+    /// The progress as saved before and after, known or not.
+    Progress {
+        id: TaskId,
+        before: String,
+        after: String,
+    },
     Deleted(Gone),
     Rescheduled(Vec<Moved>),
     StepDeleted(GoneStep),
@@ -30,6 +39,8 @@ pub(crate) struct Reopened {
     /// What the task had before, and what it has right after.
     pub(crate) rule: (RawRule, RawRule),
     pub(crate) due: RawDue,
+    /// The progress it had and the one reopening left it with.
+    pub(crate) progress: (String, String),
     /// The next task that reopening removed.
     pub(crate) next: Option<Gone>,
 }
@@ -91,15 +102,20 @@ impl Undo {
         next_was_there: bool,
         next: Option<Gone>,
     ) -> Option<Undo> {
-        Some(Undo(Action::Reopened(Reopened {
+        Some(Undo(Action::Reopened(Box::new(Reopened {
             id,
             completed_at: before.completed_at?,
             next_id,
             next_was_there,
             rule: (before.rule.clone(), after.rule.clone()),
             due: after.due.clone(),
+            progress: (before.progress.clone(), after.progress.clone()),
             next,
-        })))
+        }))))
+    }
+
+    pub(crate) fn progressed(id: TaskId, before: String, after: String) -> Undo {
+        Undo(Action::Progress { id, before, after })
     }
 
     pub(crate) fn deleted(gone: Gone) -> Undo {

@@ -26,6 +26,9 @@ pub struct Task {
     pub title: String,
     pub created_at: i64,
     pub completed_at: Option<i64>,
+    /// How far a pending task is. A completed task keeps the one it had when it was
+    /// completed, so that reopening it (or taking the completion back) leaves it where it was.
+    pub progress: Progress,
     pub note: String,
     pub due: Option<Due>,
     pub urgent: bool,
@@ -38,6 +41,39 @@ pub struct Task {
     pub subtasks: Vec<Subtask>,
     /// `None` also when the rule that is saved cannot be read: it stays saved, untouched.
     pub recurrence: Option<Recurrence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Progress {
+    #[default]
+    Todo,
+    Doing,
+}
+
+impl Progress {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Todo => "todo",
+            Self::Doing => "doing",
+        }
+    }
+
+    /// A value that is not known (as another version would write) reads as `Todo`; the
+    /// saved text is not touched by reading it.
+    pub(crate) fn from_text(text: &str) -> Self {
+        match text {
+            "doing" => Self::Doing,
+            _ => Self::Todo,
+        }
+    }
+}
+
+/// Where a task can be put on the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Column {
+    Todo,
+    Doing,
+    Done,
 }
 
 /// Local, without a time zone. Times are kept to the minute.
@@ -103,6 +139,7 @@ pub(crate) type RawRule = (Option<String>, Option<String>);
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Raw {
     pub completed_at: Option<i64>,
+    pub progress: String,
     pub due: RawDue,
     pub rule: RawRule,
 }

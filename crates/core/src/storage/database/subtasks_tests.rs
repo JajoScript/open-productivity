@@ -449,7 +449,7 @@ fn write_schema_5(file: &Path, ws: &Workspace, author: &Device) -> Vec<Vec<Value
 }
 
 fn assert_migrated(db: &Database, before: &[Vec<Value>]) {
-    assert_eq!(user_version(&db.conn).unwrap(), 7);
+    assert_eq!(user_version(&db.conn).unwrap(), 8);
     assert_eq!(rows(&db.conn, SCHEMA_5_COLUMNS, "1"), before);
     assert_eq!(
         rows(&db.conn, "id", "parent_id IS NULL").len(),

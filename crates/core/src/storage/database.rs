@@ -50,6 +50,8 @@ mod fixes;
 #[cfg(test)]
 mod groups_tests;
 #[cfg(test)]
+mod progress_tests;
+#[cfg(test)]
 mod quick_add_tests;
 #[cfg(test)]
 mod recurrence_tests;
@@ -366,7 +368,7 @@ mod tests {
         assert!(!root.join("data/open-productivity.db").exists());
 
         let conn = &db.conn;
-        assert_eq!(user_version(conn).unwrap(), 7);
+        assert_eq!(user_version(conn).unwrap(), 8);
         let fk: bool = conn
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
@@ -424,7 +426,7 @@ mod tests {
 
         match Database::open(&data, &ws, &device("A")) {
             Err(DatabaseError::NewerSchema { found, supported }) => {
-                assert_eq!((found, supported), (99, 7));
+                assert_eq!((found, supported), (99, 8));
             }
             other => panic!("unexpected: {:?}", other.map(|_| ())),
         }
