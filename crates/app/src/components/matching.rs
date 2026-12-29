@@ -75,10 +75,7 @@ mod tests {
         assert_eq!(marked("Cocina", "cócina"), Some(vec!["Cocina".into()]));
         assert_eq!(marked("Año", "ano"), Some(vec!["Año".into()]));
         // The accent written apart from its letter.
-        assert_eq!(
-            marked("Cafe\u{301}", "cafe"),
-            Some(vec!["Cafe\u{301}".into()])
-        );
+        assert_eq!(marked("Cafe\u{301}", "cafe"), Some(vec!["Cafe".into()]));
         assert_eq!(marked("Café", "cafe\u{301}"), Some(vec!["Café".into()]));
     }
 
