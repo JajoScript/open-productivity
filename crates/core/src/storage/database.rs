@@ -13,7 +13,6 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
-use crate::device::Device;
 use crate::domain::dates::Date;
 use crate::domain::recurrence::{self, Recurrence};
 use crate::domain::task_lists::day_of;
@@ -22,6 +21,7 @@ use crate::storage::group::{self, Group, GroupError, GroupId};
 use crate::storage::subtask::{self, Subtask};
 use crate::storage::task::{self, Due, Task, TaskChange, TaskError, TaskId};
 use crate::storage::undo::{self, Undo, Undone};
+use crate::workspace::Device;
 use crate::workspace::Workspace;
 
 // What the tests in this folder reach through `super::*`.

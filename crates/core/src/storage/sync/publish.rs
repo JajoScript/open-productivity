@@ -10,12 +10,12 @@ use uuid::Uuid;
 
 use super::backup::copy_synced;
 use super::lock::Lock;
-use crate::device::Device;
 use crate::fsutil::{Scratch, remove_stale};
 use crate::storage::database::{
     DB_FILE, DatabaseError, ReviewFailure, check_version, read_state, review_copy, snapshot,
     workspace_dir,
 };
+use crate::workspace::Device;
 use crate::workspace::Workspace;
 
 const LOCK: &str = "publish.lock";
