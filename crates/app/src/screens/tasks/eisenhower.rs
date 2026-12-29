@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Context, Window};
 
-use open_productivity_core::{GroupId, Quadrant, Task, TaskId, quadrants};
+use open_productivity_core::{GroupId, Progress, Quadrant, Task, TaskId, quadrants};
 
 use crate::app::view::AppView;
 use crate::screens::tasks::board::{BoardRow, BoardSpec, Zone};
@@ -74,7 +74,7 @@ impl AppView {
                     drop_label: text::drop_here(l, note),
                     rows: tasks
                         .into_iter()
-                        .map(|task| row_of(task, list, &paths, today, first_weekday, l))
+                        .map(|task| row_of(task, list, &paths, today, first_weekday, l, true))
                         .collect(),
                 }
             })
@@ -120,15 +120,19 @@ impl AppView {
     }
 }
 
-/// What a row of the board says of a task. The quadrant already says its marks.
-fn row_of(
+/// What a row of the board says of a task. A zone says what the board is sorted by: with
+/// `by_marks` the quadrant says the marks, else (columns of progress) it says the progress
+/// and the row says the marks.
+pub(crate) fn row_of(
     task: &Task,
     list: TaskList,
     paths: &HashMap<GroupId, String>,
     today: open_productivity_core::dates::Date,
     first_weekday: open_productivity_core::Weekday,
     l: open_productivity_core::Language,
+    by_marks: bool,
 ) -> BoardRow {
+    let in_progress = by_marks && task.progress == Progress::Doing;
     let due = task.due.map(|due| {
         let said = text::due_short(l, due.date, due.time, today);
         (said, due.date < today)
@@ -157,8 +161,14 @@ fn row_of(
         (task.urgent, task.important),
         summary.as_deref(),
     );
+    let said = if in_progress {
+        text::and_in_progress(l, said)
+    } else {
+        said
+    };
     BoardRow {
         id: task.id,
+        completed: false,
         said,
         title: task.title.clone(),
         detail: RowDetail {
@@ -167,8 +177,9 @@ fn row_of(
             steps: steps
                 .map(|(done, count)| (done * 1000 + count, format!("{done}/{count}").into())),
             repeats: summary.map(Into::into),
-            urgent: None,
-            important: None,
+            doing: in_progress.then(|| text::doing(l).into()),
+            urgent: (!by_marks && task.urgent).then(|| text::urgent(l).into()),
+            important: (!by_marks && task.important).then(|| text::important(l).into()),
         },
     }
 }

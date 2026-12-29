@@ -40,6 +40,8 @@ pub struct RowDetail {
     pub due: Option<(SharedString, bool)>,
     /// How many of its steps are done, as "2/5", and a number that grows with it.
     pub steps: Option<(usize, SharedString)>,
+    /// "In progress", for a pending task that is under way and is not in a column that says it.
+    pub doing: Option<SharedString>,
     /// How it repeats, when it is pending and does.
     pub repeats: Option<SharedString>,
     /// The name of each mark the task has.
@@ -241,7 +243,8 @@ impl RenderOnce for TaskRow {
             .when(on_box, |this| {
                 this.child(focus_line(Line::Outside(ink, 0.)))
             });
-        let place = detail.place;
+        let (doing, place) = (detail.doing, detail.place);
+        let more = detail.due.is_some() || detail.steps.is_some() || detail.repeats.is_some();
         let repeats = detail.repeats;
         // The icon of a task that repeats, as small as the ones of the steps.
         let repeat_icon = |name: SharedString, tint: Hsla| {
@@ -356,7 +359,11 @@ impl RenderOnce for TaskRow {
                     .child(self.shown),
             )
             .when(
-                place.is_some() || due.is_some() || steps.is_some() || lone_repeat.is_some(),
+                doing.is_some()
+                    || place.is_some()
+                    || due.is_some()
+                    || steps.is_some()
+                    || lone_repeat.is_some(),
                 |this| {
                     this.child(
                         div()
@@ -364,13 +371,27 @@ impl RenderOnce for TaskRow {
                             .flex_wrap()
                             .items_center()
                             .gap(px(INLINE_GAP))
+                            .children(doing.map(|doing| {
+                                let said = if place.is_some() || more {
+                                    format!("{doing} ·")
+                                } else {
+                                    doing.to_string()
+                                };
+                                // Said with more weight than the rest of the line.
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(TEXT_SECONDARY))
+                                    .line_height(relative(1.3))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(soft)
+                                    .child(said)
+                            }))
                             .children(place.map(|place| {
-                                let said =
-                                    if due.is_some() || steps.is_some() || lone_repeat.is_some() {
-                                        format!("{place} ·")
-                                    } else {
-                                        place.to_string()
-                                    };
+                                let said = if more {
+                                    format!("{place} ·")
+                                } else {
+                                    place.to_string()
+                                };
                                 div()
                                     .min_w_0()
                                     .text_size(px(TEXT_SECONDARY))

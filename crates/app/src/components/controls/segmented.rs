@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::accesskit::Toggled;
 use gpui_kit::base::Button as Pressable;
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::{Icon, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Div, ElementId, FocusHandle, FontWeight, Role, SharedString, Stateful, Window, div, px,
@@ -25,6 +25,8 @@ pub struct Segment {
     name: SharedString,
     /// What is drawn.
     shown: SharedString,
+    /// Drawn before it, in its color.
+    icon: Option<gpui_kit::assets::IconName>,
     chosen: bool,
     first: bool,
     /// One of several that can be on at once, not one of which only one is.
@@ -46,12 +48,18 @@ impl Segment {
             id: id.into(),
             name: name.into(),
             shown: shown.into(),
+            icon: None,
             chosen,
             first: false,
             several: false,
             arrows: None,
             on_press: None,
         }
+    }
+
+    pub fn icon(mut self, icon: Option<gpui_kit::assets::IconName>) -> Self {
+        self.icon = icon;
+        self
     }
 
     pub fn first(mut self, first: bool) -> Self {
@@ -138,7 +146,18 @@ impl RenderOnce for Segment {
                         .hover(|style| style.bg(hover))
                 }
             })
-            .child(div().min_w_0().child(self.shown))
+            .child(
+                div()
+                    .min_w_0()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(INLINE_GAP))
+                    .children(
+                        self.icon
+                            .map(|icon| Icon::new(icon).size(px(ICON)).flex_none()),
+                    )
+                    .child(self.shown),
+            )
             .when(focused, |this| {
                 this.child(focus_line(Line::Inside(if chosen { paper } else { ink })))
             })

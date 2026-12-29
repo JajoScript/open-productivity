@@ -15,19 +15,20 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent,
-    Pixels, Role, ScrollHandle, Stateful, Subscription, TestSupportExt as _, Window, canvas, div,
-    px, relative,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
+    KeyDownEvent, Pixels, Role, ScrollHandle, Stateful, Subscription, TestSupportExt as _, Window,
+    canvas, div, px, relative,
 };
 
 use open_productivity_core::dates::{Date, Time};
-use open_productivity_core::{Due, Recurrence, Task, TaskChange, TaskId};
+use open_productivity_core::{Column, Due, Progress, Recurrence, Task, TaskChange, TaskId};
 
 use crate::app::view::AppView;
 use crate::components::controls::checkbox::CheckBox;
 use crate::components::controls::chip::{Chip, ChipLook};
 use crate::components::controls::glyph::Glyph;
 use crate::components::controls::icon_button::IconButton;
+use crate::components::controls::segmented::{Segment, segmented};
 use crate::components::controls::toggle::Toggle;
 use crate::components::date_picker::{DateField, DateSettings, TimeField};
 use crate::components::parts::label_text;
@@ -581,6 +582,10 @@ impl AppView {
             .px(px(PANEL_PAD))
             .py(px(BLOCK_GAP))
             .child(title_row)
+            .children(
+                (task.completed_at.is_none())
+                    .then(|| labelled(text::progress_label(l), p, self.progress_field(&task, cx))),
+            )
             .child(self.steps_section(detail, &task, window, cx))
             .child(labelled(
                 text::group_label(l),
@@ -700,6 +705,37 @@ impl AppView {
                 .child(footer)
                 .into_any_element(),
         )
+    }
+
+    /// To do and In progress, for a pending task.
+    fn progress_field(&self, task: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let l = self.session.language();
+        let id = task.id;
+        let columns = [Column::Todo, Column::Doing];
+        let ids: Rc<[ElementId]> = columns
+            .iter()
+            .map(|column| ElementId::Name(format!("detail-progress-{column:?}").into()))
+            .collect();
+        let current = match task.progress {
+            Progress::Todo => Column::Todo,
+            Progress::Doing => Column::Doing,
+        };
+        let segments = columns.iter().enumerate().map(|(at, &column)| {
+            let app = cx.weak_entity();
+            let name = text::progress_column(l, column);
+            Segment::new(ids[at].clone(), name, name, column == current)
+                .first(at == 0)
+                .arrows(ids.clone(), at)
+                .on_press(move |window, cx| {
+                    app.update(cx, |this, cx| this.set_progress(id, column, window, cx))
+                        .ok();
+                })
+        });
+        segmented("detail-progress", text::progress_label(l), cx)
+            .test_support()
+            .w_full()
+            .children(segments)
+            .into_any_element()
     }
 
     /// Where the task is, and the list to move it when it hangs from this field.

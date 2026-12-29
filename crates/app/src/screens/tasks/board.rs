@@ -31,6 +31,8 @@ use crate::text;
 /// What a row of the board says and shows of a task.
 pub(crate) struct BoardRow {
     pub id: TaskId,
+    /// Drawn struck out, with its box ticked.
+    pub completed: bool,
     /// What a screen reader says of the row.
     pub said: String,
     pub title: String,
@@ -187,7 +189,7 @@ impl AppView {
                     row.said,
                     text::complete_task(l, &row.title),
                     breakable_name(&row.title),
-                    false,
+                    row.completed,
                     focus,
                 )
                 .neighbours(previous, next)

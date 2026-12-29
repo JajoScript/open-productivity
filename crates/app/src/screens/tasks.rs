@@ -8,6 +8,7 @@ pub(crate) mod controls;
 pub(crate) mod drag;
 pub(crate) mod drop_target;
 pub(crate) mod eisenhower;
+pub(crate) mod kanban;
 pub(crate) mod list;
 pub(crate) mod motions;
 pub(crate) mod move_picker;

@@ -213,14 +213,12 @@ impl AppView {
             // Its zones scroll each on its own: no scroll for the whole.
             self.motions.tasks = Default::default();
             // An absolute box gives the zones a height to share, which a percentage does not.
-            rows.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .child(self.eisenhower(list, area_w, window, cx)),
-            )
+            rows.child(div().absolute().top_0().left_0().size_full().child(
+                match self.session.task_view(list) {
+                    TaskView::Kanban => self.kanban(list, window, cx),
+                    _ => self.eisenhower(list, area_w, window, cx),
+                },
+            ))
         } else {
             let body = if unknown {
                 self.motions.tasks = Default::default();
@@ -461,6 +459,8 @@ impl AppView {
                 .as_ref()
                 .filter(|_| !completed)
                 .map(|rule| text::repeat_summary(l, rule, first_weekday));
+            let in_progress =
+                !completed && task.progress == open_productivity_core::Progress::Doing;
             let name = text::task_row_name(
                 l,
                 &task.title,
@@ -470,7 +470,13 @@ impl AppView {
                 (task.urgent, task.important),
                 summary.as_deref(),
             );
+            let name = if in_progress {
+                text::and_in_progress(l, name)
+            } else {
+                name
+            };
             let detail = RowDetail {
+                doing: in_progress.then(|| text::doing(l).into()),
                 place: place_name.map(|name| name.clone().into()),
                 due: due.map(|(said, past)| (said.into(), past)),
                 steps: steps

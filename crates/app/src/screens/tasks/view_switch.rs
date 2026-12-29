@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::Popup;
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::{Icon, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, Bounds, Context, ElementId, FocusHandle, KeyDownEvent, MouseDownEvent,
@@ -24,6 +24,14 @@ use crate::design::theme::{self, color};
 use crate::screens::tasks::controls::place_field::PlaceField;
 use crate::state::TaskList;
 use crate::text;
+
+/// The icon of a view that has one.
+fn view_icon(view: TaskView) -> Option<gpui_kit::assets::IconName> {
+    match view {
+        TaskView::Kanban => Some(gpui_kit::assets::IconName::SquareKanban),
+        TaskView::List | TaskView::Eisenhower => None,
+    }
+}
 
 /// The menu of views: whether it is open and where its parts are.
 pub(crate) struct ViewMenu {
@@ -160,6 +168,7 @@ impl AppView {
                 let app = cx.weak_entity();
                 let name = text::view_name(l, view);
                 Segment::new(ids[at].clone(), name, name, view == current)
+                    .icon(view_icon(view))
                     .first(at == 0)
                     .arrows(ids.clone(), at)
                     .on_press(move |_, cx| {
@@ -187,7 +196,7 @@ impl AppView {
                 disabled: false,
                 name: text::view_name(l, current).into(),
                 said: text::view_button(l, current).into(),
-                icon: None,
+                icon: view_icon(current).map(|icon| Icon::new(icon).size(px(ICON)).flex_none()),
                 glyph: None,
                 open: self.view_menu.open,
                 focus: self.view_menu.button.clone(),
