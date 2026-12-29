@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{Context, Window};
-use open_productivity_core::{TaskView, ThemePreference};
+use open_productivity_core::ThemePreference;
 
 use super::AppView;
 use super::actions::{NewTask, Numbered, OpenSearch, OpenSettings, ToggleSidebar, UndoLast};
@@ -16,6 +16,7 @@ use crate::design::theme;
 use crate::screens::tasks::task_panel::{
     GROUP_ICON, INBOX_ICON, LINES_ICON, SCHEDULED_ICON, SUBGROUP_ICON, TODAY_ICON,
 };
+use crate::screens::tasks::view_switch::view_icon;
 use crate::state::{Section, TaskList};
 use crate::text;
 
@@ -177,12 +178,12 @@ impl AppView {
         .key(OpenSettings)]);
         if let Section::Tasks(list) = self.session.section {
             let now = self.session.task_view(list);
-            for view in TaskView::ALL {
+            for view in self.session.task_views(list) {
                 all.push(
                     Command::new(
                         text::command_view_as(l, view),
                         View,
-                        Icon::default().data(LINES_ICON),
+                        view_icon(view),
                         move |this, window, cx| {
                             this.choose_view(list, view, cx);
                             // The row that had the focus is not drawn any more.

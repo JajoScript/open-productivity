@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, Context, Window};
 use open_productivity_core::{GroupId, Quadrant, Task, TaskId, quadrants};
 
 use crate::app::view::AppView;
-use crate::screens::tasks::board::{BoardRow, BoardSpec, Zone};
+use crate::screens::tasks::board::{BoardRow, BoardSpec, Look, Zone};
 use crate::screens::tasks::controls::row::RowDetail;
 use crate::screens::tasks::list::{Part, board_tasks};
 use crate::state::TaskList;
@@ -23,6 +23,15 @@ pub(crate) fn part_of(quadrant: Quadrant) -> Part {
 }
 
 impl AppView {
+    /// The path of each group, for the rows that say where a task is.
+    pub(crate) fn group_paths(&self) -> HashMap<GroupId, String> {
+        self.session
+            .groups()
+            .iter()
+            .map(|group| (group.id, self.group_path(group.id)))
+            .collect()
+    }
+
     /// The pending tasks of the list in the quadrants, in the order of `Quadrant::ALL`.
     pub(crate) fn quadrant_rows(&self, list: TaskList) -> Vec<(Part, TaskId)> {
         let tasks = board_tasks(
@@ -56,10 +65,7 @@ impl AppView {
         let groups = self.session.groups().to_vec();
         self.task_focus
             .retain(|id, _| tasks.iter().any(|task| task.id == *id));
-        let paths: HashMap<GroupId, String> = groups
-            .iter()
-            .map(|group| (group.id, self.group_path(group.id)))
-            .collect();
+        let paths = self.group_paths();
         let first_weekday = self.session.first_weekday();
         let dealt = quadrants(board_tasks(&tasks, &groups, list, today));
         let zones = dealt
@@ -70,11 +76,24 @@ impl AppView {
                 let note = text::quadrant_note(l, quadrant);
                 Zone {
                     name: name.into(),
+                    said_name: None,
                     note: note.into(),
+                    look: Look::Plain,
+                    accepts: true,
                     drop_label: text::drop_here(l, note),
                     rows: tasks
                         .into_iter()
-                        .map(|task| row_of(task, list, &paths, today, first_weekday, l))
+                        .map(|task| {
+                            let at = RowAt {
+                                list,
+                                today,
+                                first_weekday,
+                                language: l,
+                                dated: Dated::Whole,
+                                marks: false,
+                            };
+                            row_of(task, &paths, &at)
+                        })
                         .collect(),
                 }
             })
@@ -100,6 +119,7 @@ impl AppView {
                 } else {
                     2
                 },
+                stacked: 0,
                 on_drop,
             },
             window,
@@ -120,19 +140,46 @@ impl AppView {
     }
 }
 
-/// What a row of the board says of a task. The quadrant already says its marks.
-fn row_of(
-    task: &Task,
-    list: TaskList,
-    paths: &HashMap<GroupId, String>,
-    today: open_productivity_core::dates::Date,
-    first_weekday: open_productivity_core::Weekday,
-    l: open_productivity_core::Language,
-) -> BoardRow {
+/// How a row says when a task is due.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dated {
+    /// The day and the time, as the list says it.
+    Whole,
+    /// Only the time: the column is the day.
+    TimeOnly,
+}
+
+/// What a row is drawn for.
+pub(crate) struct RowAt {
+    pub list: TaskList,
+    pub today: open_productivity_core::dates::Date,
+    pub first_weekday: open_productivity_core::Weekday,
+    pub language: open_productivity_core::Language,
+    pub dated: Dated,
+    /// Whether the row shows the marks urgent and important: not where the zone says them.
+    pub marks: bool,
+}
+
+/// What a row of the board says of a task.
+pub(crate) fn row_of(task: &Task, paths: &HashMap<GroupId, String>, at: &RowAt) -> BoardRow {
+    let RowAt {
+        list,
+        today,
+        first_weekday,
+        language: l,
+        ..
+    } = *at;
     let due = task.due.map(|due| {
         let said = text::due_short(l, due.date, due.time, today);
         (said, due.date < today)
     });
+    let shown_due = match at.dated {
+        Dated::Whole => due.clone(),
+        Dated::TimeOnly => task
+            .due
+            .and_then(|due| due.time)
+            .map(|time| (text::time_of_day(l, time), false)),
+    };
     // Where it is, unless the list is that place.
     let place = match task.group {
         Some(group) if list == TaskList::Group(group) => None,
@@ -163,12 +210,12 @@ fn row_of(
         title: task.title.clone(),
         detail: RowDetail {
             place: place.map(Into::into),
-            due: due.map(|(said, past)| (said.into(), past)),
+            due: shown_due.map(|(said, past)| (said.into(), past)),
             steps: steps
                 .map(|(done, count)| (done * 1000 + count, format!("{done}/{count}").into())),
             repeats: summary.map(Into::into),
-            urgent: None,
-            important: None,
+            urgent: (at.marks && task.urgent).then(|| text::urgent(l).into()),
+            important: (at.marks && task.important).then(|| text::important(l).into()),
         },
     }
 }

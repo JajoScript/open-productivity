@@ -213,14 +213,13 @@ impl AppView {
             // Its zones scroll each on its own: no scroll for the whole.
             self.motions.tasks = Default::default();
             // An absolute box gives the zones a height to share, which a percentage does not.
-            rows.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .child(self.eisenhower(list, area_w, window, cx)),
-            )
+            rows.child(div().absolute().top_0().left_0().size_full().child(
+                if self.session.task_view(list) == TaskView::Week {
+                    self.week(list, area_w, window, cx)
+                } else {
+                    self.eisenhower(list, area_w, window, cx)
+                },
+            ))
         } else {
             let body = if unknown {
                 self.motions.tasks = Default::default();

@@ -4,6 +4,7 @@
 
 pub mod board;
 pub mod dates;
+pub mod days;
 pub(crate) mod export;
 pub(crate) mod group;
 mod language;

@@ -299,6 +299,24 @@ pub fn cause(l: Language, c: &Cause) -> String {
                 (Language::En, n) => format!("Rescheduled: {n} tasks to {when}."),
             }
         }
+        Cause::Unscheduled { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!("Sin fecha: «{title}»."),
+                Language::En => format!("No date: “{title}”."),
+            }
+        }
+        Cause::KeepsItsDate { title } => {
+            let title = shorten(title, TITLE_IN_NOTICE);
+            match l {
+                Language::Es => format!(
+                    "«{title}» se repite y necesita una fecha: no puede quedar sin fecha."
+                ),
+                Language::En => format!(
+                    "“{title}” repeats and needs a date: it cannot be left without one."
+                ),
+            }
+        }
         Cause::Marked {
             title,
             urgent,

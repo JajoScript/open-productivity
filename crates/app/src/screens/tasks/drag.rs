@@ -299,7 +299,7 @@ impl AppView {
             scrolled |= scroll_near_edge(&self.panel.scroll, view, pointer, elapsed);
         }
         if matches!(item, Dragged::Task(_)) && self.board_shown() {
-            for zone in 0..4 {
+            for zone in 0..self.board.shown.len() {
                 if let (Some(view), Some(scroll)) = (
                     self.marks.get(Mark::ZoneRows(zone)),
                     self.board.scroll_of(zone),
@@ -467,6 +467,10 @@ impl AppView {
             (Dragged::Task(id), None) if self.board_shown() => {
                 // Where it already is, nothing would change.
                 let zone = self.zone_under(pointer)?;
+                // A zone that takes no task, like the late ones, is not a destination.
+                if !self.board.accepts(zone) {
+                    return None;
+                }
                 (self.board.zone_of(id) != Some(zone)).then_some((Target::Zone(zone), None))
             }
             (Dragged::Task(id), None) => {

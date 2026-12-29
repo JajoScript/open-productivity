@@ -119,6 +119,9 @@ pub struct AppView {
     pub(crate) marks: drag::Marks,
     /// What the zones of the board of a view keep between frames.
     pub(crate) board: board::BoardState,
+    /// Days the range of the week view starts after today, and how many it showed last.
+    pub(crate) week_offset: i64,
+    pub(crate) week_days: usize,
     /// The menu of views of the list, where there is no room for them in a row.
     pub(crate) view_menu: view_switch::ViewMenu,
     /// What a screen reader is told of the last thing that was moved.
@@ -479,6 +482,8 @@ impl AppView {
             drag: None,
             marks: drag::Marks::default(),
             board: board::BoardState::default(),
+            week_offset: 0,
+            week_days: 1,
             view_menu,
             announcement: SharedString::default(),
             motions: motions::Motions::default(),

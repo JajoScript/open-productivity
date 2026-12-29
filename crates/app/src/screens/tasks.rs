@@ -18,3 +18,4 @@ pub(crate) mod subtasks;
 pub(crate) mod task_detail;
 pub(crate) mod task_panel;
 pub(crate) mod view_switch;
+pub(crate) mod week;

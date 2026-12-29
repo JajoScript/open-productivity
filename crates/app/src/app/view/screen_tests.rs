@@ -1320,3 +1320,4 @@ mod sync;
 mod task_detail;
 mod tasks;
 mod undo;
+mod week;

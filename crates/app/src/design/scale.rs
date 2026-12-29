@@ -99,6 +99,8 @@ pub const PANEL_WIDTH: f32 = 200.;
 pub const PANEL_OVERLAY_WIDTH: f32 = 240.;
 /// The least a list of tasks takes with something beside it.
 pub const LIST_MIN_WIDTH: f32 = 440.;
+/// The least a column of a day takes in the week view.
+pub const WEEK_DAY_MIN_WIDTH: f32 = 150.;
 /// The detail of a task when it sits beside the list.
 pub const DETAIL_WIDTH: f32 = 360.;
 pub const TIME_WIDTH: f32 = 100.;
@@ -109,6 +111,8 @@ pub const REPEAT_MENU_HEIGHT: f32 = 240.;
 pub const CALENDAR_WIDTH: f32 = 280.;
 /// One option of a segmented control.
 pub const SEGMENT_WIDTH: f32 = 96.;
+/// A segment of the views of a list, with its icon: "Eisenhower" fits in it.
+pub const VIEW_SEGMENT_WIDTH: f32 = 124.;
 /// An action of the welcome, and the narrowest it gets beside the other one.
 pub const ACTION_WIDTH: f32 = 216.;
 pub const ACTION_WIDTH_MIN: f32 = 168.;

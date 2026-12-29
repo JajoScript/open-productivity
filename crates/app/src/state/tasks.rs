@@ -10,7 +10,7 @@ use open_productivity_core::quick_add::QuickTask;
 
 use super::Session;
 use super::cause::Cause;
-use super::notices::Notice;
+use super::notices::{Notice, NoticeKind};
 use super::undo::Undoable;
 
 impl Session {
@@ -122,6 +122,47 @@ impl Session {
                 true
             }
             Ok((_, None)) => false,
+            Err(e) => {
+                self.task_failed(&e);
+                false
+            }
+        }
+    }
+
+    /// Takes the task to a day, keeping its time, or to no date. `true` if it moved; where it
+    /// already is, nothing is saved or said. One that repeats cannot lose its date: the
+    /// notice says so. The notice of a move can undo it.
+    pub fn move_task_to_day(&mut self, id: &TaskId, day: Option<Date>) -> bool {
+        let Some(db) = self.database.as_mut() else {
+            return false;
+        };
+        match db.move_task_to_day(id, day) {
+            Ok((task, Some(undo))) => {
+                self.task_saved();
+                let cause = match day {
+                    Some(date) => Cause::Rescheduled { count: 1, date },
+                    None => Cause::Unscheduled { title: task.title },
+                };
+                self.remember(undo, Undoable::Rescheduled(1), cause);
+                true
+            }
+            Ok((_, None)) => false,
+            Err(TaskError::RepeatsNeedADate) => {
+                let title = self
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == *id)
+                    .map(|task| task.title.clone())
+                    .unwrap_or_default();
+                self.show_toast(
+                    Notice {
+                        kind: NoticeKind::Warning,
+                        cause: Cause::KeepsItsDate { title },
+                    },
+                    false,
+                );
+                false
+            }
             Err(e) => {
                 self.task_failed(&e);
                 false

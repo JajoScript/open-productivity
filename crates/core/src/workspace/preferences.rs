@@ -49,11 +49,17 @@ impl MotionPreference {
 pub enum TaskView {
     #[default]
     List,
+    Week,
     Eisenhower,
 }
 
 impl TaskView {
-    pub const ALL: [TaskView; 2] = [TaskView::List, TaskView::Eisenhower];
+    pub const ALL: [TaskView; 3] = [TaskView::List, TaskView::Week, TaskView::Eisenhower];
+
+    /// Whether the list can be shown this way. Today has a single day: no week.
+    pub fn fits_today(self) -> bool {
+        self != TaskView::Week
+    }
 }
 
 /// How many workspaces the list of recent ones keeps.
