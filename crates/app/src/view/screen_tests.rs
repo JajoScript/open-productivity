@@ -1293,6 +1293,8 @@ mod lists;
 mod motion;
 mod motion_rows;
 #[cfg(test)]
+mod quick_add;
+#[cfg(test)]
 mod recent;
 #[cfg(test)]
 mod repeat;
