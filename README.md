@@ -131,8 +131,18 @@ Todo lo que va después del subcomando se pasa a cargo. El script necesita WSL c
 
 ## Estructura
 
-- `crates/core`: reglas y datos (workspaces, preferencias, base de datos). No depende de la interfaz y tiene sus pruebas.
+- `crates/core`: reglas y datos. No depende de la interfaz y tiene sus pruebas.
+  - `domain/`: las reglas de negocio (tareas, grupos, pasos, fechas, repetición, alta rápida, deshacer), sin SQL ni disco.
+  - `storage/`: SQLite. La base de datos, las consultas de tareas, grupos y pasos, y en `sync/` las copias entre equipos (llegada, publicación, respaldo y bloqueo).
+  - `workspace/`: la carpeta de trabajo, este equipo, las preferencias y el archivo de tareas exportado.
+  - `domain` no usa `storage` ni `workspace`, y `workspace` no usa `storage`; una prueba lo comprueba.
 - `crates/app`: aplicación con su interfaz.
+  - `app/`: la ventana: `AppView`, acciones y atajos, navegación y trabajo en segundo plano.
+  - `state/`: la sesión: apertura, tareas, grupos y avisos.
+  - `screens/`: una carpeta o archivo por pantalla (welcome, conflict, home, settings, sidebar, quick_add); `tasks/` tiene las piezas de Tareas.
+  - `components/`: piezas reutilizables que no saben de tareas (botón, campo, menú, selector de fecha...).
+  - `design/`: tema, escala, fuentes, logo, movimiento y transiciones.
+  - `text/`: los textos en los dos idiomas, por área.
 - `scripts/`: utilidades de desarrollo.
 - `.github/workflows/`: integración continua.
 

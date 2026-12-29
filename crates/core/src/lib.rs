@@ -2,33 +2,27 @@
 
 //! Rules and data for Open Productivity. No UI dependencies: every path is a parameter.
 
-mod database;
-pub mod dates;
-mod device;
-mod export;
+#[cfg(test)]
+mod dependency_rules;
+mod domain;
 mod fsutil;
-mod group;
-mod preferences;
-pub mod quick_add;
-pub mod recurrence;
-mod subtask;
-mod task;
-pub mod task_lists;
-mod undo;
-mod week;
+mod storage;
 mod workspace;
 
-pub use database::{
-    Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Version, publish,
-};
-pub use device::{Device, this_device};
-pub use export::TasksExport;
-pub use group::{Group, GroupError, GroupId};
-pub use preferences::{Language, MotionPreference, Preferences, RecentWorkspace, ThemePreference};
+pub use domain::export::TasksExport;
+pub use domain::group::{Group, GroupError, GroupId};
+pub use domain::subtask::Subtask;
+pub use domain::task::{Due, Task, TaskChange, TaskError, TaskId};
+pub use domain::undo::{Undo, Undone};
+pub use domain::week::Weekday;
+pub use domain::{Language, dates, quick_add, recurrence, task_lists};
 pub use recurrence::{Every, Recurrence};
 pub use rusqlite::Connection;
-pub use subtask::Subtask;
-pub use task::{Due, Task, TaskChange, TaskError, TaskId};
-pub use undo::{Undo, Undone};
-pub use week::{Weekday, first_weekday, set_first_weekday};
-pub use workspace::{Workspace, WorkspaceError};
+pub use storage::{
+    Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Version,
+    first_weekday, publish, set_first_weekday,
+};
+pub use workspace::{
+    Device, MotionPreference, Preferences, RecentWorkspace, ThemePreference, Workspace,
+    WorkspaceError, this_device,
+};
