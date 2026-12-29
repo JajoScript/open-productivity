@@ -34,7 +34,7 @@ use crate::components::parts::label_text;
 use crate::design::scale::*;
 use crate::design::theme::{self, Palette, color};
 use crate::design::transitions;
-use crate::screens::tasks::controls::PlaceField;
+use crate::screens::tasks::controls::place_field::PlaceField;
 use crate::screens::tasks::drag::Mark;
 use crate::screens::tasks::move_picker;
 use crate::screens::tasks::repeat::{Props as RepeatProps, RepeatField};

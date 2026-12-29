@@ -33,7 +33,7 @@ use crate::design::fonts;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions;
-use crate::screens::tasks::controls::{GroupRow, OnKey, leaving_subgroup};
+use crate::screens::tasks::controls::group_row::{GroupRow, OnKey, leaving_subgroup};
 use crate::screens::tasks::drag::{DragSource, Dragged, Mark};
 use crate::screens::tasks::list::pending_in;
 use crate::screens::tasks::motions::FoldKey;

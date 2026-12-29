@@ -31,7 +31,7 @@ use crate::design::theme::{self, Palette, color};
 use crate::design::ticks::{self, Ticker};
 use crate::design::transitions;
 use crate::screens::layout;
-use crate::screens::tasks::controls::{RowDetail, RowFocus, TaskRow};
+use crate::screens::tasks::controls::row::{RowDetail, RowFocus, TaskRow};
 use crate::screens::tasks::drag::{DragSource, Dragged, Mark};
 use crate::screens::tasks::motions::FoldKey;
 use crate::screens::tasks::move_picker;

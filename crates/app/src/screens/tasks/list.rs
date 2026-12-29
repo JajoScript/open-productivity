@@ -15,7 +15,7 @@ use open_productivity_core::dates::Date;
 use open_productivity_core::{Group, GroupId, Task, TaskId, task_lists};
 
 use crate::app::view::AppView;
-use crate::screens::tasks::controls::{RowDetail, RowFocus};
+use crate::screens::tasks::controls::row::{RowDetail, RowFocus};
 use crate::screens::tasks::move_picker;
 use crate::state::{Section, TaskList};
 use crate::text;

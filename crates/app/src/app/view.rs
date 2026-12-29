@@ -39,8 +39,9 @@ use crate::components::date_picker;
 use crate::design::cells::Field;
 use crate::design::motion;
 use crate::design::theme::{self};
+use crate::screens::tasks::controls::row::RowFocus;
 use crate::screens::tasks::{
-    controls, drag, list, motions, move_picker, reschedule, task_detail, task_panel,
+    drag, list, motions, move_picker, reschedule, task_detail, task_panel,
 };
 use crate::screens::{home, layout, quick_add, sidebar, welcome};
 use crate::state::clock::Moment;
@@ -83,7 +84,7 @@ pub struct AppView {
     clear_quick: bool,
     pub(crate) task_scroll: ScrollHandle,
     /// The focus handle of each task's row, kept while the task is there.
-    pub(crate) task_focus: HashMap<TaskId, controls::RowFocus>,
+    pub(crate) task_focus: HashMap<TaskId, RowFocus>,
     /// The place of a row just added, to be scrolled into view when it is drawn.
     pub(crate) task_reveal: Option<usize>,
     /// Whether the completed tasks are shown, and the overdue ones of today. Not saved.

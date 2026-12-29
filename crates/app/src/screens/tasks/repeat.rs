@@ -32,7 +32,7 @@ use crate::components::parts::label_text;
 use crate::design::scale::*;
 use crate::design::theme::{self, color};
 use crate::design::transitions::{self, Transition};
-use crate::screens::tasks::controls::PlaceField;
+use crate::screens::tasks::controls::place_field::PlaceField;
 use crate::text::{self, Unit};
 
 type OnChange = Rc<dyn Fn(Option<Recurrence>, &mut Window, &mut App)>;
