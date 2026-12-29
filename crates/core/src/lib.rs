@@ -12,12 +12,13 @@ pub use domain::group::{Group, GroupError, GroupId};
 pub use domain::subtask::Subtask;
 pub use domain::task::{Due, Task, TaskChange, TaskError, TaskId};
 pub use domain::undo::{Undo, Undone};
-pub use domain::week::{Weekday, first_weekday, set_first_weekday};
+pub use domain::week::Weekday;
 pub use domain::{Language, dates, quick_add, recurrence, task_lists};
 pub use recurrence::{Every, Recurrence};
 pub use rusqlite::Connection;
 pub use storage::{
-    Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Version, publish,
+    Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Database, DatabaseError, Version,
+    first_weekday, publish, set_first_weekday,
 };
 pub use workspace::{
     Device, MotionPreference, Preferences, RecentWorkspace, ThemePreference, Workspace,

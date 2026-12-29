@@ -10,5 +10,5 @@ mod sync;
 pub(crate) mod task;
 pub(crate) mod undo;
 
-pub use database::{Database, DatabaseError};
+pub use database::{Database, DatabaseError, first_weekday, set_first_weekday};
 pub use sync::{Arrival, ArrivalStatus, CopyProblem, CopyProblemKind, Version, publish};
