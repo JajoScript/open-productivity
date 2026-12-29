@@ -46,7 +46,6 @@ impl Session {
         self.toast = None;
     }
 
-    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }

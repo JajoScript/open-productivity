@@ -54,14 +54,14 @@ pub(crate) const LINES_ICON: &[u8] =
     icon!(r#"<path d="M5.5 3.5h9M5.5 8h9M5.5 12.5h9M1.5 3.5h1.5M1.5 8h1.5M1.5 12.5h1.5"/>"#);
 
 /// A calendar with a day.
-const TODAY_ICON: &[u8] = icon!(
+pub(crate) const TODAY_ICON: &[u8] = icon!(
     r#"<rect x="1.5" y="3" width="13" height="11.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3"/><rect x="6" y="9" width="4" height="3"/>"#
 );
 
 pub(crate) const INBOX_ICON: &[u8] =
     icon!(r#"<path d="M1.5 9.5 3.5 2.5h9l2 7V14h-13z"/><path d="M1.5 9.5h4l1 2h3l1-2h4"/>"#);
 
-const SCHEDULED_ICON: &[u8] = icon!(
+pub(crate) const SCHEDULED_ICON: &[u8] = icon!(
     r#"<rect x="1.5" y="3" width="13" height="11.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3M4.5 9.5h2M9.5 9.5h2M4.5 12h2"/>"#
 );
 
@@ -496,6 +496,11 @@ impl AppView {
         cx.stop_propagation();
         next.focus(window, cx);
         cx.notify();
+    }
+
+    /// The row to write the name of a new group, at the top level.
+    pub(crate) fn begin_group_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_edit(Target::New(None), window, cx);
     }
 
     fn start_edit(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {

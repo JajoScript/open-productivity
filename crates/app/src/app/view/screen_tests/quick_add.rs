@@ -59,7 +59,7 @@ fn today() -> Date {
 }
 
 #[gpui_kit::test]
-fn ctrl_n_and_the_button_open_it_on_every_screen_with_the_focus_in_the_line(
+fn ctrl_n_and_the_command_open_it_on_every_screen_with_the_focus_in_the_line(
     cx: &mut TestAppContext,
 ) {
     for (locale, language) in [("es", Language::Es), ("en-US", Language::En)] {
@@ -88,9 +88,11 @@ fn ctrl_n_and_the_button_open_it_on_every_screen_with_the_focus_in_the_line(
             key(&mut app, "escape");
             assert!(!is_open(&mut app));
         }
-        // The button, at the foot of the sidebar, says its shortcut.
-        assert_eq!(app.label("nav-new-task"), text::new_task(language));
-        click(&mut app, "nav-new-task");
+        // "Commands", at the foot of the sidebar, leads to it: "New task" is its first command.
+        assert_eq!(app.label("nav-commands"), text::commands(language));
+        click(&mut app, "nav-commands");
+        assert!(!is_open(&mut app));
+        key(&mut app, "enter");
         assert!(is_open(&mut app));
         assert!(writing(&mut app));
     }
@@ -102,7 +104,7 @@ fn it_does_not_open_on_the_welcome_nor_while_a_workspace_opens(cx: &mut TestAppC
     let mut app = start(cx, &tmp, "es", None, window_size(BIG.0, BIG.1));
     key(&mut app, "ctrl-n");
     assert!(!is_open(&mut app));
-    assert!(!app.present("nav-new-task"));
+    assert!(!app.present("nav-commands"));
 }
 
 #[gpui_kit::test]
@@ -110,8 +112,9 @@ fn with_the_sidebar_collapsed_only_the_icon_stays_with_its_name(cx: &mut TestApp
     let tmp = tempfile::tempdir().unwrap();
     let mut app = start(cx, &tmp, "en-US", Some("Mine"), window_size(BIG.0, BIG.1));
     key(&mut app, "ctrl-b");
-    assert_eq!(app.label("nav-new-task"), "New task");
-    click(&mut app, "nav-new-task");
+    assert_eq!(app.label("nav-commands"), "Commands");
+    click(&mut app, "nav-commands");
+    key(&mut app, "enter");
     assert!(is_open(&mut app));
 }
 

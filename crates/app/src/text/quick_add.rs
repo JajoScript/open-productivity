@@ -10,8 +10,6 @@ pub fn new_task(l: Language) -> &'static str {
     pick(l, "Nueva tarea", "New task")
 }
 
-pub const NEW_TASK_SHORTCUT: &str = "Ctrl+N";
-
 pub fn quick_field_label(l: Language) -> &'static str {
     pick(l, "Escribe la tarea", "Write the task")
 }

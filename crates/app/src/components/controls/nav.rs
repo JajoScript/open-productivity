@@ -31,8 +31,6 @@ pub struct NavItem {
     on_press: Option<OnPress>,
     /// A drop now would go into it.
     target: bool,
-    /// The key that does the same, at the right.
-    hint: Option<SharedString>,
     /// An action, not a place of the tree.
     action: bool,
 }
@@ -56,14 +54,8 @@ impl NavItem {
             focus: None,
             on_press: None,
             target: false,
-            hint: None,
             action: false,
         }
-    }
-
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
     }
 
     /// It does something instead of going somewhere: it is a button, not a place of the tree.
@@ -128,7 +120,6 @@ impl RenderOnce for NavItem {
         };
         let count = self.count.filter(|_| !collapsed);
         let action = self.action;
-        let hint = self.hint.filter(|_| !collapsed);
 
         Pressable::new(self.id)
             .accessibility_label(name)
@@ -177,18 +168,6 @@ impl RenderOnce for NavItem {
                         .text_size(px(TEXT_SECONDARY))
                         .text_color(color(quiet))
                         .child(Ticker::new(counted, count, count.to_string())),
-                )
-            })
-            .when_some(hint, |this, hint| {
-                this.child(
-                    div()
-                        .flex_1()
-                        .h_flex()
-                        .justify_end()
-                        .text_size(px(TEXT_SECONDARY))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(color(quiet))
-                        .child(hint),
                 )
             })
             // Collapsed, the name appears next to the icon under the cursor.
