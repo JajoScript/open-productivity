@@ -1256,6 +1256,7 @@ fn the_errors_of_the_core_have_a_text_a_person_understands() {
         E::InvalidChoice,
         E::DamagedCopy("integrity check".into()),
         E::NotInWal,
+        E::UpgradeBackup("disk full".into()),
         E::Io(std::io::Error::other("disk")),
     ];
     for error in &errors {

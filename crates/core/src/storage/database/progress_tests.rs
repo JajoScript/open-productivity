@@ -382,11 +382,11 @@ fn progress_travels_to_another_computer() {
     assert_eq!(get(&a, doing).progress, Progress::Todo);
 }
 
-const SCHEMA_7_COLUMNS: &str = "id, title, created_at, updated_at, completed_at, deleted_at, \
+pub(super) const SCHEMA_7_COLUMNS: &str = "id, title, created_at, updated_at, completed_at, deleted_at, \
      note, due_date, due_time, urgent, important, group_id, position, parent_id, \
      repeat_rule, repeat_from, next_id";
 
-fn rows(conn: &Connection, columns: &str) -> Vec<Vec<Value>> {
+pub(super) fn rows(conn: &Connection, columns: &str) -> Vec<Vec<Value>> {
     let sql = format!("SELECT {columns} FROM task ORDER BY id");
     let mut stmt = conn.prepare(&sql).unwrap();
     let width = stmt.column_count();
@@ -398,7 +398,7 @@ fn rows(conn: &Connection, columns: &str) -> Vec<Vec<Value>> {
 
 /// A database from the previous version (schema 7) with a pending, a completed, a deleted and
 /// a repeating task and a step. Returns its task rows.
-fn write_schema_7(file: &Path, ws: &Workspace, author: &Device) -> Vec<Vec<Value>> {
+pub(super) fn write_schema_7(file: &Path, ws: &Workspace, author: &Device) -> Vec<Vec<Value>> {
     let conn = Connection::open(file).unwrap();
     for sql in &MIGRATIONS[..7] {
         conn.execute_batch(sql).unwrap();

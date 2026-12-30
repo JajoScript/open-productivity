@@ -145,6 +145,14 @@ pub fn cause(l: Language, c: &Cause) -> String {
             "This workspace's database on this computer is from a newer version of Open Productivity. Update the application.",
         )
         .into(),
+        Cause::UpgradeBackup(detail) => match l {
+            Language::Es => format!(
+                "Esta versión necesita actualizar la base de datos de este equipo, pero no pudo guardar antes una copia. No se modificó nada. Revisa el espacio en disco y abre el workspace de nuevo. ({detail})"
+            ),
+            Language::En => format!(
+                "This version needs to upgrade this computer's database, but could not save a copy first. Nothing was changed. Check the disk space and open the workspace again. ({detail})"
+            ),
+        },
         Cause::DatabaseOpen(detail) => match l {
             Language::Es => format!("No se pudo abrir la base de datos de este equipo: {detail}"),
             Language::En => format!("Could not open this computer's database: {detail}"),

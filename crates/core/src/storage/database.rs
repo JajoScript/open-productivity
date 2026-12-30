@@ -14,7 +14,8 @@ use crate::storage::sync::lock::Lock;
 use crate::workspace::{Device, Workspace};
 
 pub(super) use open::{
-    DB_FILE, ReviewFailure, check_version, review_copy, snapshot, supported_version, workspace_dir,
+    BACKUPS_DIR, DB_FILE, ReviewFailure, check_version, review_copy, snapshot, supported_version,
+    workspace_dir,
 };
 pub use settings::{first_weekday, set_first_weekday};
 pub(super) use tasks::reopen;
@@ -63,6 +64,8 @@ mod subtasks_tests;
 mod tasks_tests;
 #[cfg(test)]
 mod undo_tests;
+#[cfg(test)]
+mod upgrade_tests;
 
 pub(super) const APPLY_LOCK: &str = "apply.lock";
 /// How long a change waits for another process that is loading a version.
@@ -94,6 +97,8 @@ pub enum DatabaseError {
     DamagedCopy(String),
     /// The database is not in WAL mode after loading a version.
     NotInWal,
+    /// The copy made before changing the schema failed, so the schema was not changed.
+    UpgradeBackup(String),
     Sqlite(rusqlite::Error),
     Io(io::Error),
 }
@@ -111,6 +116,12 @@ impl fmt::Display for DatabaseError {
             Self::InvalidChoice => write!(f, "that version cannot be chosen"),
             Self::DamagedCopy(detail) => write!(f, "damaged copy: {detail}"),
             Self::NotInWal => write!(f, "the database is not in WAL mode"),
+            Self::UpgradeBackup(detail) => {
+                write!(
+                    f,
+                    "could not back up the database before upgrading it: {detail}"
+                )
+            }
             Self::Sqlite(e) => write!(f, "database error: {e}"),
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }

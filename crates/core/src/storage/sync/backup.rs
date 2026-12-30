@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Backups of what a load or a resolution replaces, in `<workspace dir>/backups/`.
+//! Backups of what a load, a resolution or an upgrade replaces, in `<workspace dir>/backups/`.
 
 use std::fs;
 use std::io::{self, Write};
@@ -22,15 +22,18 @@ pub(in crate::storage) enum Kind {
     Load,
     /// Part of resolving a conflict.
     Conflict,
+    /// The database as it was before this version changed its schema.
+    Upgrade,
 }
 
 impl Kind {
-    const ALL: [Kind; 2] = [Kind::Load, Kind::Conflict];
+    const ALL: [Kind; 3] = [Kind::Load, Kind::Conflict, Kind::Upgrade];
 
     fn name(self) -> &'static str {
         match self {
             Kind::Load => "load",
             Kind::Conflict => "conflict",
+            Kind::Upgrade => "upgrade",
         }
     }
 

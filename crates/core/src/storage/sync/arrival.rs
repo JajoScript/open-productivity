@@ -19,8 +19,8 @@ use super::backup::{Batch, Kind};
 use super::lock::Lock;
 use crate::fsutil::{Scratch, remove_stale};
 use crate::storage::database::{
-    APPLY_LOCK, Database, DatabaseError, ReviewFailure, State, merge_counters, record_change,
-    review_copy,
+    APPLY_LOCK, BACKUPS_DIR, Database, DatabaseError, ReviewFailure, State, merge_counters,
+    record_change, review_copy,
 };
 use crate::workspace::Device;
 
@@ -132,7 +132,7 @@ fn maximal(states: &[&State]) -> Vec<usize> {
 
 impl Database {
     fn backups_dir(&self) -> PathBuf {
-        self.dir.join("backups")
+        self.dir.join(BACKUPS_DIR)
     }
 
     /// Compares the local data with every valid copy in `<workspace>/data/`. Changes neither

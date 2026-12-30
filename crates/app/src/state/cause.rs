@@ -29,6 +29,8 @@ pub enum Cause {
     InvalidManifest(String),
     WorkspaceIo(String),
     NewerSchema,
+    /// The copy made before upgrading the database failed: it was not upgraded.
+    UpgradeBackup(String),
     DatabaseOpen(String),
     DatabaseIo(String),
     /// This computer's identity could not be prepared: no workspace can be opened.
@@ -232,6 +234,7 @@ impl From<&DatabaseError> for Cause {
             DatabaseError::InvalidChoice => Cause::InvalidChoice,
             DatabaseError::DamagedCopy(_) => Cause::DamagedCopy,
             DatabaseError::NotInWal => Cause::NotInWal,
+            DatabaseError::UpgradeBackup(detail) => Cause::UpgradeBackup(detail.clone()),
             DatabaseError::Sqlite(e) => Cause::DatabaseOpen(e.to_string()),
             DatabaseError::Io(e) => Cause::DatabaseIo(e.to_string()),
         }

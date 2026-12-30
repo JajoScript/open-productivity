@@ -136,6 +136,7 @@ fn every_cause_reads_differently_in_each_language() {
         Cause::InvalidManifest("bad".into()),
         Cause::WorkspaceIo("disk".into()),
         Cause::NewerSchema,
+        Cause::UpgradeBackup("disk".into()),
         Cause::DatabaseOpen("sqlite".into()),
         Cause::DatabaseIo("disk".into()),
         Cause::LastWorkspaceFailed {

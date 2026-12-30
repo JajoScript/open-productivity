@@ -11,6 +11,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use super::{Database, DatabaseError, MAX_COUNTER, State, read_state, record_change};
+use crate::storage::sync::backup::{Batch, Kind};
 use crate::workspace::{Device, Workspace};
 
 /// Migration N is at index N-1 and sets `user_version` to N.
@@ -27,6 +28,7 @@ pub(super) const MIGRATIONS: [&str; 8] = [
 /// The first version that has the tables a copy needs to be compared.
 const FIRST_SYNCABLE: u32 = 2;
 pub(in crate::storage) const DB_FILE: &str = "open-productivity.db";
+pub(in crate::storage) const BACKUPS_DIR: &str = "backups";
 
 impl Database {
     /// Opens (creating if needed) `<data_dir>/workspaces/<id>/open-productivity.db` and migrates it.
@@ -42,10 +44,11 @@ impl Database {
         conn.pragma_update(None, "trusted_schema", false)?;
 
         // Checked before any pragma that could write to the file.
-        check_version(&conn)?;
+        let found = check_version(&conn)?;
 
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
         conn.pragma_update(None, "foreign_keys", true)?;
+        back_up_before_migrating(&conn, found, &dir)?;
         migrate(&mut conn)?;
         ensure_state(&mut conn, ws, device)?;
         Ok(Database {
@@ -77,6 +80,25 @@ pub(in crate::storage) fn check_version(conn: &Connection) -> Result<u32, Databa
         return Err(DatabaseError::NewerSchema { found, supported });
     }
     Ok(found)
+}
+
+/// A database that is about to change its schema is copied first to `backups/`: the version
+/// that wrote it cannot open it afterwards. A new one (version 0) has nothing to keep.
+fn back_up_before_migrating(
+    conn: &Connection,
+    found: u32,
+    dir: &Path,
+) -> Result<(), DatabaseError> {
+    if found == 0 || found == supported_version() {
+        return Ok(());
+    }
+    let mut batch = Batch::new(dir.join(BACKUPS_DIR))
+        .map_err(|e| DatabaseError::UpgradeBackup(e.to_string()))?;
+    batch
+        .add_snapshot(conn, Kind::Upgrade, &format!("v{found}"))
+        .map_err(|e| DatabaseError::UpgradeBackup(e.to_string()))?;
+    batch.prune();
+    Ok(())
 }
 
 fn migrate(conn: &mut Connection) -> Result<(), DatabaseError> {
