@@ -4,7 +4,19 @@ Aplicación de escritorio de productividad. Es local: funciona sin cuenta ni nub
 
 ## Estado
 
-Versión 0.2, en desarrollo. Tiene workspaces (una carpeta elegida por ti, que puedes llevar a otro equipo), tareas con grupos, fechas, repetición y pasos, listas (Hoy, Programadas, Entrada y Todas), creación rápida, y ajustes de idioma, tema y primer día de la semana. Los módulos de productividad restantes se van sumando.
+Versión 0.2.0. Incluye:
+
+- **Workspaces:** una carpeta elegida por ti, que puedes llevar a otro equipo.
+- **Tareas:** grupos y subgrupos, fecha y hora, repetición, subtareas, marcas de urgente e importante, y avance (Por hacer, En curso, Hecho).
+- **Listas:** Hoy, Entrada, Programadas, Todas y una por grupo.
+- **Vistas:** cada lista se puede ver como lista, Eisenhower, Semana (salvo Hoy) o Kanban, y recuerda la que elegiste.
+- **Creación rápida:** una tarea con su fecha y grupo escrita en una línea.
+- **Búsqueda:** por título, nota o subtarea, sin distinguir mayúsculas ni acentos.
+- **Paleta de comandos:** encuentra y ejecuta las acciones de la aplicación.
+- **Deshacer**, resumen de pendientes y atrasadas en Inicio, y exportación de las tareas a JSON.
+- **Ajustes:** idioma (español e inglés), tema, movimiento y primer día de la semana.
+
+Los demás módulos de productividad se irán sumando.
 
 ## Descargar y usar
 
@@ -39,6 +51,24 @@ sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 lib
 | Windows | `%LOCALAPPDATA%\open-productivity` | `%LOCALAPPDATA%\open-productivity` |
 
 Tu workspace es la carpeta que elegiste al crearlo; ahí no se guarda la base de datos activa de este equipo. Para borrar la aplicación basta con borrar la carpeta descomprimida; para borrar sus datos, las carpetas de la tabla.
+
+**Al actualizar**
+
+Si una versión nueva cambia el formato de la base de datos, antes guarda una copia de la anterior en `backups/`, junto a la base activa, con un nombre como `<fecha>-upgrade-v7.db`. Si no puede guardarla, no cambia la base y avisa. Una versión anterior de la aplicación no abre una base ya actualizada: para volver atrás, cierra la aplicación y reemplaza `open-productivity.db` por esa copia (borra también `open-productivity.db-wal` y `open-productivity.db-shm`, si existen). Los cambios hechos después de actualizar no están en la copia.
+
+## Atajos
+
+| Atajo | Acción |
+| --- | --- |
+| Ctrl+Shift+P | Paleta de comandos |
+| Ctrl+N | Nueva tarea |
+| Ctrl+F | Buscar tareas |
+| Ctrl+Z | Deshacer |
+| Ctrl+1 a Ctrl+4 | Hoy, Entrada, Programadas y Todas; en la bienvenida, los workspaces recientes |
+| Ctrl+B | Mostrar u ocultar la barra lateral |
+| Ctrl+, | Configuración |
+| Alt+flechas | Mover la tarea, la subtarea o el grupo enfocado; en Eisenhower, Semana y Kanban, a otra columna o cuadrante |
+| Ctrl+Shift+M | Mover la tarea enfocada a otro grupo |
 
 ## Requisitos
 
