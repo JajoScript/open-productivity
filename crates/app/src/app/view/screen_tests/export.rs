@@ -426,10 +426,10 @@ fn a_failure_in_the_dialog_flow_leaves_an_older_file_whole(cx: &mut TestAppConte
     fs::remove_dir_all(&dir).unwrap();
     fs::create_dir(&dir).unwrap();
     fs::write(&file, &first).unwrap();
-    let mut readonly = fs::metadata(&dir).unwrap().permissions();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let mut readonly = fs::metadata(&dir).unwrap().permissions();
         readonly.set_mode(0o555);
         fs::set_permissions(&dir, readonly.clone()).unwrap();
         // The test may run as root, which can write anyway.
